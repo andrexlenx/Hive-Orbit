@@ -1,0 +1,355 @@
+import { Application, Container, FillGradient, Graphics, Text } from "pixi.js";
+import { anomalyTowards, orbitPoint, type Point } from "./orbits.ts";
+import type { Body, BodyKind, Init } from "./protocol.ts";
+import type { Frame, Selection, World } from "./world.ts";
+
+// Colours taken from the Orbit tokens.
+const COLOR = {
+  space: 0x060d1f, star: 0xe8f4ff, label: 0x9fb3cc, orbit: 0x22d3ee, brightCyan: 0x7ff6ff,
+  sunCore: 0xfff4c2, sunMid: 0xffc23d, sunEdge: 0xff7a1a, corona: 0xffb347,
+  hull: 0xf2f5f8, hullShade: 0x8a95a3, hullDeep: 0x323b48, yellow: 0xffd36b, lost: 0xff3b30,
+};
+const ASTEROID_COLOR = { C: 0x5d6471, S: 0xb58a63, M: 0xa9b7c6 } as const;
+const HULL_COLOR: Record<string, number> = { hauler: COLOR.hull, miner: COLOR.yellow };
+
+// Everything is drawn to scale. When zoomed out, things too small to see keep a minimum
+// size in pixels, chosen so that ships and stations still look smaller than planets.
+const MIN_BODY_RADIUS_PX: Record<BodyKind, number> = { star: 8, planet: 4, moon: 2.2, asteroid: 1.2, station: 2.8 };
+const MIN_SHIP_LENGTH_PX = 6;
+const SHIP_LENGTH = 1.22; // units, from the Orbit hauler
+const DYSON_SEGMENT_LENGTH = 0.76;
+const DRAWING_RADIUS = 200; // bodies are drawn at this radius: PixiJS picks circle smoothness from it
+const MAX_ZOOM = 220; // pixels per unit
+
+interface BodyNode { node: Container; label: Text | null }
+
+/** Deterministic generator: the shape of an asteroid depends only on its seed. */
+function seededRandom(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+/** Stops are [offset, colour, alpha]. */
+const radialGradient = (stops: [number, number, number][]) => new FillGradient({
+  type: "radial", center: { x: 0.5, y: 0.5 }, innerRadius: 0, outerCenter: { x: 0.5, y: 0.5 }, outerRadius: 0.5,
+  textureSpace: "local",
+  colorStops: stops.map(([offset, c, alpha]) => ({
+    offset, color: `rgba(${c >> 16},${(c >> 8) & 255},${c & 255},${alpha})`,
+  })),
+});
+
+/** Draws a body with radius DRAWING_RADIUS: the scene then scales it to pixels. */
+function drawBody(b: Body): Container {
+  const g = new Graphics();
+  const circle = (x: number, y: number, r: number) => g.circle(x * DRAWING_RADIUS, y * DRAWING_RADIUS, r * DRAWING_RADIUS);
+  const polygon = (points: number[]) => g.poly(points.map((v) => v * DRAWING_RADIUS));
+  switch (b.kind) {
+    case "star":
+      circle(0, 0, 2.1).fill(radialGradient([[0, COLOR.corona, 0.75], [0.46, COLOR.corona, 0.5], [0.62, COLOR.corona, 0.16], [1, COLOR.corona, 0]]));
+      circle(0, 0, 1).fill(radialGradient([[0, COLOR.sunCore, 1], [0.55, COLOR.sunMid, 1], [1, COLOR.sunEdge, 1]]));
+      break;
+    case "planet":
+    case "moon":
+      circle(0, 0, 1.18).fill({ color: COLOR.star, alpha: 0.12 });
+      circle(0, 0, 1).fill(b.color ?? "#b3b0a6");
+      circle(-0.28, -0.32, 0.55).fill({ color: 0xffffff, alpha: 0.14 });
+      break;
+    case "asteroid": {
+      const random = seededRandom(b.shapeSeed ?? 0), points: number[] = [];
+      const f1 = random() * 6.28, f2 = random() * 6.28, sides = 22;
+      for (let k = 0; k < sides; k++) {
+        const th = (k / sides) * 2 * Math.PI;
+        const d = 0.88 + 0.1 * Math.sin(2 * th + f1) + 0.06 * Math.sin(3 * th + f2) + 0.07 * (random() - 0.5);
+        points.push(d * Math.cos(th), d * Math.sin(th));
+      }
+      polygon(points).fill(ASTEROID_COLOR[b.spectralClass ?? "C"]);
+      circle(-0.2, 0.15, 0.2).fill({ color: 0x000814, alpha: 0.3 });
+      circle(0.3, -0.25, 0.13).fill({ color: 0x000814, alpha: 0.3 });
+      break;
+    }
+    case "station": {
+      const octagon = (r: number) => Array.from({ length: 8 }, (_, k) => {
+        const th = Math.PI / 8 + (k * Math.PI) / 4;
+        return [r * Math.cos(th), r * Math.sin(th)];
+      }).flat();
+      polygon([-0.95, -0.09, 0.95, -0.09, 0.95, 0.09, -0.95, 0.09]).fill(COLOR.hullShade);
+      polygon([-0.09, -0.95, 0.09, -0.95, 0.09, 0.95, -0.09, 0.95]).fill(COLOR.hullShade);
+      polygon(octagon(0.6)).fill(COLOR.hull);
+      polygon(octagon(0.38)).fill(COLOR.hullDeep);
+      circle(0, 0, 0.2).fill(COLOR.brightCyan);
+      break;
+    }
+  }
+  return g;
+}
+
+/** Ship of length 1, nose to the right. Placeholder until the Orbit sprites. */
+function drawShip(hull: string): Container {
+  const g = new Graphics();
+  g.poly([0.5, 0, 0.12, -0.17, -0.42, -0.17, -0.5, -0.1, -0.5, 0.1, -0.42, 0.17, 0.12, 0.17]).fill(HULL_COLOR[hull] ?? COLOR.hull);
+  g.rect(-0.36, -0.09, 0.4, 0.18).fill(COLOR.hullDeep);
+  return g;
+}
+
+export class Scene {
+  selection: Selection = null;
+  following = false;
+  private world: World | null = null;
+  private center: Point = { x: 0, y: 0 };
+  private zoom = 1; // pixels per unit
+  private readonly app: Application;
+  private readonly onSelect: (s: Selection) => void;
+  private readonly onFrame: (f: Frame) => void;
+  private readonly background = new Graphics();
+  private readonly lines = new Graphics();
+  private readonly bodyLayer = new Container();
+  private readonly shipLayer = new Container();
+  private readonly marker = new Graphics();
+  private readonly labelLayer = new Container();
+  private bodyNodes: BodyNode[] = [];
+  private readonly shipNodes = new Map<number, Container>();
+  private lastFrame: Frame | null = null;
+  private readonly listeners = new AbortController();
+
+  static async create(
+    host: HTMLElement, onSelect: (s: Selection) => void, onFrame: (f: Frame) => void,
+  ): Promise<Scene> {
+    const app = new Application();
+    await app.init({ resizeTo: host, background: COLOR.space, antialias: true, autoDensity: true, resolution: Math.min(devicePixelRatio, 2) });
+    host.append(app.canvas);
+    return new Scene(app, onSelect, onFrame);
+  }
+
+  private constructor(app: Application, onSelect: (s: Selection) => void, onFrame: (f: Frame) => void) {
+    this.app = app;
+    this.onSelect = onSelect;
+    this.onFrame = onFrame;
+    app.stage.addChild(this.background, this.lines, this.bodyLayer, this.shipLayer, this.marker, this.labelLayer);
+    this.drawBackground();
+    app.renderer.on("resize", () => this.drawBackground());
+    this.listen(app.canvas);
+    app.ticker.add(() => this.render());
+  }
+
+  destroy(): void {
+    this.listeners.abort();
+    this.app.destroy({ removeView: true }, { children: true });
+  }
+
+  load(world: World): void {
+    this.world = world;
+    this.lastFrame = null;
+    for (const layer of [this.bodyLayer, this.shipLayer, this.labelLayer]) {
+      for (const child of layer.removeChildren()) child.destroy({ children: true });
+    }
+    this.shipNodes.clear();
+    this.bodyNodes = world.init.bodies.map((b) => {
+      const node = this.bodyLayer.addChild(drawBody(b));
+      const label = b.kind === "asteroid" || b.kind === "star" ? null : this.labelLayer.addChild(new Text({
+        text: b.name,
+        style: { fill: COLOR.label, fontSize: 12, fontFamily: '"Space Grotesk", system-ui, sans-serif' },
+      }));
+      return { node, label };
+    });
+    // star, planets and stations stay above the asteroids
+    world.init.bodies.forEach((b, i) => { if (b.kind !== "asteroid") this.bodyLayer.addChild(this.bodyNodes[i]!.node); });
+    this.showAll();
+  }
+
+  /** Labels are the only text in the scene: call it after `load` and when the language changes. */
+  setLabels(bodyName: (name: string) => string): void {
+    this.world?.init.bodies.forEach((b, i) => {
+      const label = this.bodyNodes[i]?.label;
+      if (label) label.text = bodyName(b.name);
+    });
+  }
+
+  receive(...args: Parameters<World["receive"]>): void {
+    this.world?.receive(...args);
+  }
+
+  /** The whole world on screen. */
+  showAll(): void {
+    this.following = false;
+    this.center = { x: 0, y: 0 };
+    this.zoom = this.minZoom() * 2;
+  }
+
+  zoomToSelection(): void {
+    const s = this.selection;
+    if (!this.world || !s) return;
+    const r = s.type === "body" ? this.world.init.bodies[s.id]!.radius : SHIP_LENGTH;
+    this.zoom = Math.min(MAX_ZOOM, Math.min(this.app.screen.width, this.app.screen.height) / (r * 8));
+    this.following = true;
+  }
+
+  private minZoom(): number {
+    const { width, height } = this.app.screen;
+    return (0.24 * Math.min(width, height)) / (this.world?.init.boundary ?? 1);
+  }
+
+  private toScreen(p: Point): Point {
+    // world y points up, screen y points down
+    return {
+      x: (p.x - this.center.x) * this.zoom + this.app.screen.width / 2,
+      y: (this.center.y - p.y) * this.zoom + this.app.screen.height / 2,
+    };
+  }
+
+  private drawBackground(): void {
+    const { width, height } = this.app.screen, random = seededRandom(7);
+    this.background.clear();
+    for (let k = 0; k < (width * height) / 5000; k++) {
+      this.background.circle(random() * width, random() * height, 0.4 + random() * 0.5)
+        .fill({ color: COLOR.star, alpha: 0.12 + random() * 0.35 });
+    }
+  }
+
+  private position(s: Selection, f: Frame): Point | undefined {
+    if (!s) return undefined;
+    return s.type === "body" ? f.bodies[s.id] : f.ships.find((n) => n.id === s.id);
+  }
+
+  private bodyRadiusPx(b: Body): number {
+    return Math.max(b.radius * this.zoom, MIN_BODY_RADIUS_PX[b.kind]);
+  }
+
+  private shipLengthPx(): number {
+    return Math.max(SHIP_LENGTH * this.zoom, MIN_SHIP_LENGTH_PX);
+  }
+
+  private radiusPx(s: NonNullable<Selection>): number {
+    return s.type === "ship" ? this.shipLengthPx() / 2 : this.bodyRadiusPx(this.world!.init.bodies[s.id]!);
+  }
+
+  private render(): void {
+    const world = this.world, f = world?.frame(performance.now());
+    if (!world || !f) return;
+    this.lastFrame = f;
+    const selected = this.position(this.selection, f);
+    if (this.following && selected) this.center = { x: selected.x, y: selected.y };
+
+    this.drawLines(world.init, f);
+    this.bodyNodes.forEach(({ node, label }, k) => {
+      const body = world.init.bodies[k]!, p = this.toScreen(f.bodies[k]!), r = this.bodyRadiusPx(body);
+      node.position.set(p.x, p.y);
+      node.scale.set(r / DRAWING_RADIUS);
+      if (label) {
+        const parent = body.parent >= 0 ? this.toScreen(f.bodies[body.parent]!) : null;
+        // moons and stations drawn against their planet have no room for a name
+        label.visible = !parent || Math.hypot(p.x - parent.x, p.y - parent.y) > 34;
+        label.position.set(Math.round(p.x + r * 1.18 + 6), Math.round(p.y - 8));
+      }
+    });
+    for (const s of f.ships) {
+      let node = this.shipNodes.get(s.id);
+      if (!node) {
+        node = this.shipLayer.addChild(drawShip(world.init.ships[s.id]?.hull ?? "hauler"));
+        this.shipNodes.set(s.id, node);
+      }
+      const p = this.toScreen(s);
+      node.position.set(p.x, p.y);
+      node.scale.set(this.shipLengthPx());
+      node.rotation = -s.heading;
+      node.tint = s.lost ? COLOR.lost : 0xffffff;
+    }
+    this.marker.clear();
+    if (selected) {
+      const p = this.toScreen(selected);
+      this.marker.circle(p.x, p.y, this.radiusPx(this.selection!) + 7).stroke({ color: COLOR.brightCyan, width: 1.5 });
+    }
+    this.onFrame(f);
+  }
+
+  private drawLines(init: Init, f: Frame): void {
+    const g = this.lines.clear();
+    const o = this.toScreen({ x: 0, y: 0 });
+    g.circle(o.x, o.y, init.boundary * this.zoom).stroke({ color: COLOR.label, width: 1, alpha: 0.25 });
+    init.bodies.forEach((b, k) => {
+      const isSelected = this.selection?.type === "body" && this.selection.id === k;
+      if (!b.orbit || (b.kind === "asteroid" && !isSelected)) return;
+      const center = f.bodies[b.parent]!, steps = 360;
+      // vertices are denser near the centre of the view, so the line stays smooth at any zoom
+      const here = anomalyTowards(b.orbit, { x: this.center.x - center.x, y: this.center.y - center.y });
+      const points: number[] = [];
+      for (let j = 0; j < steps; j++) {
+        const u = (2 * j) / steps - 1;
+        const q = orbitPoint(b.orbit, here + Math.PI * u ** 3);
+        const p = this.toScreen({ x: center.x + q.x, y: center.y + q.y });
+        points.push(p.x, p.y);
+      }
+      g.poly(points, true).stroke({ color: COLOR.orbit, width: 1, alpha: isSelected ? 0.7 : 0.22 });
+    });
+    this.drawRing(g, init, f);
+  }
+
+  /** The Dyson ring: a line from afar, one mark per slot from nearby. */
+  private drawRing(g: Graphics, init: Init, f: Frame): void {
+    if (!init.ring) return;
+    const { parent, radius, slotCount, n } = init.ring;
+    const c = this.toScreen(f.bodies[parent]!), r = radius * this.zoom, pitch = (2 * Math.PI) / slotCount;
+    const slotsVisible = pitch * r > 10;
+    g.circle(c.x, c.y, r).stroke({ color: COLOR.orbit, width: slotsVisible ? 1 : 2, alpha: slotsVisible ? 0.25 : 0.55 });
+    if (!slotsVisible) return;
+    const half = Math.max(DYSON_SEGMENT_LENGTH / radius, 3 / r) / 2; // half the angle a segment covers
+    for (let k = 0; k < slotCount; k++) {
+      const a = -(n * f.tick + (k + 0.5) * pitch);
+      g.moveTo(c.x + r * Math.cos(a - half), c.y + r * Math.sin(a - half));
+      g.lineTo(c.x + r * Math.cos(a + half), c.y + r * Math.sin(a + half));
+    }
+    g.stroke({ color: COLOR.orbit, width: 2.5, alpha: 0.8 });
+  }
+
+  private listen(canvas: HTMLCanvasElement): void {
+    const options = { signal: this.listeners.signal };
+    let grab: { x: number; y: number; moved: number } | null = null;
+    canvas.style.touchAction = "none";
+    canvas.addEventListener("pointerdown", (e) => {
+      grab = { x: e.clientX, y: e.clientY, moved: 0 };
+      canvas.setPointerCapture(e.pointerId);
+    }, options);
+    canvas.addEventListener("pointermove", (e) => {
+      if (!grab) return;
+      const dx = e.clientX - grab.x, dy = e.clientY - grab.y;
+      grab = { x: e.clientX, y: e.clientY, moved: grab.moved + Math.hypot(dx, dy) };
+      if (grab.moved < 4) return;
+      this.following = false;
+      this.center = { x: this.center.x - dx / this.zoom, y: this.center.y + dy / this.zoom };
+    }, options);
+    canvas.addEventListener("pointerup", (e) => {
+      if (grab && grab.moved < 4) this.pick(e.offsetX, e.offsetY);
+      grab = null;
+    }, options);
+    canvas.addEventListener("pointercancel", () => { grab = null; }, options);
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const lines = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+      const next = Math.min(MAX_ZOOM, Math.max(this.minZoom(), this.zoom * Math.exp(-e.deltaY * lines * 0.0015)));
+      if (!this.following) { // the point under the cursor stays put
+        const dx = e.offsetX - this.app.screen.width / 2, dy = e.offsetY - this.app.screen.height / 2;
+        const k = 1 / this.zoom - 1 / next;
+        this.center = { x: this.center.x + dx * k, y: this.center.y - dy * k };
+      }
+      this.zoom = next;
+    }, { ...options, passive: false });
+  }
+
+  private pick(x: number, y: number): void {
+    const f = this.lastFrame;
+    if (!f || !this.world) return;
+    let best: Selection = null, lowest = Infinity;
+    const consider = (s: NonNullable<Selection>, p: Point) => {
+      const q = this.toScreen(p), d = Math.hypot(q.x - x, q.y - y), r = this.radiusPx(s);
+      // among overlapping things the smallest wins: a ship over its planet stays selectable
+      if (d <= r + 8 && Math.max(d, r) < lowest) { lowest = Math.max(d, r); best = s; }
+    };
+    f.ships.forEach((s) => consider({ type: "ship", id: s.id }, s));
+    f.bodies.forEach((p, id) => consider({ type: "body", id }, p));
+    this.onSelect(best);
+  }
+}

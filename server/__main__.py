@@ -1,19 +1,21 @@
-"""Avvio: python -m server [--scenario base] [--seed 1] [--porta 8000]"""
+"""Usage: python -m server [--scenario base] [--seed 1] [--world-scale 8] [--port 8000]"""
 
 import argparse
 
 import uvicorn
 
-from fisica.scenario import elenco_scenari
+from physics.scenario import list_scenarios
 
-from .app import crea_app
-from .sessione import Sessione
+from .app import create_app
+from .session import Session
 
 p = argparse.ArgumentParser(prog="python -m server")
-p.add_argument("--scenario", choices=elenco_scenari(), default="base")
+p.add_argument("--scenario", choices=list_scenarios(), default="base")
 p.add_argument("--seed", type=int, default=1)
-p.add_argument("--porta", type=int, default=8000)
+p.add_argument("--world-scale", type=float, help="how much larger the world is than ships and stations")
+p.add_argument("--port", type=int, default=8000)
 a = p.parse_args()
 
-print(f"Apri http://localhost:{a.porta} nel browser")
-uvicorn.run(crea_app(Sessione(a.scenario, a.seed)), host="127.0.0.1", port=a.porta, log_level="warning")
+print(f"Open http://localhost:{a.port} in the browser")
+app = create_app(Session(a.scenario, a.seed, a.world_scale))
+uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")

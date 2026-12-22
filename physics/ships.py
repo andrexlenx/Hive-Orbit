@@ -1,0 +1,38 @@
+"""State of all ships, in parallel numpy arrays (one row per ship)."""
+
+from __future__ import annotations
+
+from enum import IntEnum
+
+import numpy as np
+
+
+class ShipStatus(IntEnum):
+    IN_FLIGHT = 0
+    LOST = 1  # left the world or fell onto a body
+
+
+class Ships:
+    def __init__(self) -> None:
+        self.hull: list[str] = []
+        self.pos = np.zeros((0, 2))
+        self.vel = np.zeros((0, 2))
+        self.heading = np.zeros(0)
+        self.mass = np.zeros(0)
+        self.radius = np.zeros(0)
+        self.thrust = np.zeros((0, 2))  # acceleration requested for the next tick
+        self.status = np.zeros(0, dtype=np.int64)
+
+    def __len__(self) -> int:
+        return len(self.hull)
+
+    def add(self, hull: str, pos: np.ndarray, vel: np.ndarray, mass: float, radius: float) -> int:
+        self.hull.append(hull)
+        self.pos = np.vstack([self.pos, pos])
+        self.vel = np.vstack([self.vel, vel])
+        self.heading = np.append(self.heading, np.arctan2(vel[1], vel[0]))
+        self.mass = np.append(self.mass, mass)
+        self.radius = np.append(self.radius, radius)
+        self.thrust = np.vstack([self.thrust, np.zeros(2)])
+        self.status = np.append(self.status, ShipStatus.IN_FLIGHT)
+        return len(self) - 1

@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
-import "./stile.css";
+import "./style.css";
 
-createRoot(document.getElementById("radice")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<App />);

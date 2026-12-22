@@ -1,0 +1,134 @@
+"""Tree of celestial bodies: analytic positions, gravity, dominant body.
+
+Every body orbits its parent (moon -> planet -> star). Positions are exact at any
+tick, so one can ask where a target will be in the future without simulating.
+Bodies attract ships but do not disturb each other.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from .orbits import Vectors, mean_motion, relative_state
+from .scenario import Body
+
+
+class BodySystem:
+    def __init__(self, bodies: Sequence[Body]) -> None:
+        self.bodies = tuple(bodies)
+        self.index = {b.name: i for i, b in enumerate(self.bodies)}
+        if len(self.index) != len(self.bodies):
+            raise ValueError("two bodies share the same name")
+        n = len(self.bodies)
+
+        self.parent = np.full(n, -1)
+        for i, b in enumerate(self.bodies):
+            if (b.parent is None) != (b.orbit is None):
+                raise ValueError(f"{b.name}: parent and orbit must be given together")
+            if b.parent is not None:
+                if b.parent not in self.index:
+                    raise ValueError(f"{b.name}: unknown parent {b.parent!r}")
+                self.parent[i] = self.index[b.parent]
+
+        self.depth = np.array([self._depth(i) for i in range(n)])
+        self.mu = np.array([b.mu for b in self.bodies], float)
+        self.radius = np.array([b.radius for b in self.bodies], float)
+        self.keep_out_radius = np.array(
+            [b.radius if b.keep_out_radius is None else b.keep_out_radius for b in self.bodies], float
+        )
+
+        self._a = np.zeros(n)
+        self._e = np.zeros(n)
+        self._omega = np.zeros(n)
+        self._m0 = np.zeros(n)
+        self.mean_motion = np.zeros(n)
+        self.influence_radius = np.full(n, np.inf)
+        for i, b in enumerate(self.bodies):
+            if b.orbit is None:
+                continue
+            parent_mu = self.mu[self.parent[i]]
+            if parent_mu <= 0:
+                raise ValueError(f"{b.name}: its parent {b.parent} has no mass")
+            o = b.orbit
+            self._a[i], self._e[i], self._omega[i], self._m0[i] = o.a, o.e, o.omega, o.m0
+            self.mean_motion[i] = o.direction * mean_motion(parent_mu, o.a)
+            # Laplace sphere of influence at periapsis; 0 for a massless body
+            self.influence_radius[i] = o.a * (1 - o.e) * (b.mu / parent_mu) ** 0.4
+
+        self.attractors = np.flatnonzero(self.mu > 0)
+        # deepest in the tree first: the first one that contains a point wins
+        self._by_dominance = self.attractors[
+            np.argsort(-self.depth[self.attractors], kind="stable")
+        ]
+
+    def _depth(self, i: int) -> int:
+        d, seen = 0, {i}
+        while self.parent[i] >= 0:
+            i = int(self.parent[i])
+            if i in seen:
+                raise ValueError(f"cycle of parents through {self.bodies[i].name}")
+            seen.add(i)
+            d += 1
+        return d
+
+    def __len__(self) -> int:
+        return len(self.bodies)
+
+    def period(self, i: int) -> float:
+        n = abs(self.mean_motion[i])
+        return float("inf") if n == 0 else float(2 * np.pi / n)
+
+    def state(self, t: ArrayLike, idx: ArrayLike | None = None) -> tuple[Vectors, Vectors]:
+        """Absolute position and velocity of bodies `idx` (all if None) at times `t`.
+
+        With t of shape S and k bodies the result has shape S + (k, 2).
+        """
+        i = np.arange(len(self)) if idx is None else np.atleast_1d(np.asarray(idx, int))
+        t = np.asarray(t, float)[..., None]
+        pos = np.zeros(np.broadcast_shapes(t.shape, i.shape) + (2,))
+        vel = np.zeros_like(pos)
+        while True:
+            active = np.flatnonzero(i >= 0)
+            active = active[self.parent[i[active]] >= 0]
+            if active.size == 0:
+                return pos, vel
+            k = i[active]
+            p, v = relative_state(
+                self._a[k], self._e[k], self._omega[k], self._m0[k], self.mean_motion[k], t
+            )
+            pos[..., active, :] += p
+            vel[..., active, :] += v
+            i = np.where(i >= 0, self.parent[i], -1)
+
+    def gravity(self, p: Vectors, t: float) -> Vectors:
+        """Acceleration at points p (m, 2): sum over all bodies with mass."""
+        centres, _ = self.state(t, self.attractors)
+        d = centres[None, :, :] - p[:, None, :]
+        r2 = np.einsum("mkc,mkc->mk", d, d)
+        return np.einsum("mk,mkc->mc", self.mu[self.attractors] / (r2 * np.sqrt(r2)), d)
+
+    def dynamical_time(self, p: Vectors, t: float) -> NDArray[np.float64]:
+        """Shortest characteristic time among the attractors: how finely to integrate."""
+        centres, _ = self.state(t, self.attractors)
+        r = np.linalg.norm(centres[None, :, :] - p[:, None, :], axis=-1)
+        r = np.maximum(r, self.radius[self.attractors])
+        return np.sqrt(r**3 / self.mu[self.attractors]).min(axis=1)
+
+    def dominant(self, p: Vectors, t: float) -> NDArray[np.int64]:
+        """Index of the body that dominates gravity at each point (sphere of influence)."""
+        centres, _ = self.state(t, self._by_dominance)
+        r = np.linalg.norm(centres[None, :, :] - p[:, None, :], axis=-1)
+        inside = r <= self.influence_radius[self._by_dominance]
+        return self._by_dominance[inside.argmax(axis=1)]
+
+    def circular_velocity(self, p: Vectors, t: float) -> Vectors:
+        """Velocity of the counter-clockwise circular orbit around the dominant body."""
+        dom = self.dominant(p, t)
+        c, vc = self.state(t)
+        d = p - c[dom]
+        r = np.linalg.norm(d, axis=1, keepdims=True)
+        tangent = np.stack([-d[:, 1], d[:, 0]], axis=1) / r
+        return vc[dom] + tangent * np.sqrt(self.mu[dom][:, None] / r)

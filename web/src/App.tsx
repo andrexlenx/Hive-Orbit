@@ -1,148 +1,171 @@
-import { useEffect, useRef, useState } from "react";
-import { Connessione } from "./connessione.ts";
-import { Mondo, type Istante, type Selezione } from "./mondo.ts";
-import { PROTOCOLLO, type Comando, type Init, type Messaggio } from "./protocollo.ts";
-import { Scena } from "./scena.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Connection } from "./connection.ts";
+import { createI18n, initialLocale, locales, saveLocale, type I18n } from "./i18n/index.ts";
+import { PROTOCOL_VERSION, type Command, type Init, type Message, type ServerError, type WorldEvent } from "./protocol.ts";
+import { Scene } from "./scene.ts";
+import { World, type Frame, type Selection } from "./world.ts";
 
-const numero = (x: number, cifre = 1) => x.toLocaleString("it-IT", { minimumFractionDigits: cifre, maximumFractionDigits: cifre, useGrouping: "always" });
-const TIPI = { stella: "Stella", pianeta: "Pianeta", luna: "Luna", asteroide: "Asteroide", stazione: "Stazione" };
-const CLASSI = { C: "C, carbonio", S: "S, silicati", M: "M, metalli" };
-const SCENARI: Record<string, string> = { base: "Base", planetario: "Sistema planetario" };
+const WORLD_SCALES = [1, 4, 8, 16, 32];
+
+/** Kept as data, so that it changes language with the rest of the interface. */
+type Notice = WorldEvent | ServerError | { type: "protocol_mismatch" };
 
 export function App() {
-  const contenitore = useRef<HTMLDivElement>(null);
-  const scena = useRef<Scena | null>(null);
-  const connessione = useRef<Connessione | null>(null);
+  const host = useRef<HTMLDivElement>(null);
+  const scene = useRef<Scene | null>(null);
+  const connection = useRef<Connection | null>(null);
+  const [locale, setLocale] = useState(initialLocale);
   const [init, setInit] = useState<Init | null>(null);
-  const [istante, setIstante] = useState<Istante | null>(null);
-  const [collegato, setCollegato] = useState(false);
-  const [inPausa, setInPausa] = useState(false);
-  const [velocita, setVelocita] = useState(1);
-  const [selezione, setSelezione] = useState<Selezione>(null);
-  const [segui, setSegui] = useState(false);
-  const [avviso, setAvviso] = useState<string | null>(null);
+  const [frame, setFrame] = useState<Frame | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [selection, setSelection] = useState<Selection>(null);
+  const [following, setFollowing] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const i18n = useMemo(() => createI18n(locale), [locale]);
+  const { t, number } = i18n;
 
   useEffect(() => {
-    let vivo = true, ultimoPannello = 0;
-    const scegli = (s: Selezione) => {
-      if (scena.current) { scena.current.selezione = s; scena.current.segui = false; }
-      setSelezione(s);
+    let alive = true, lastPanel = 0;
+    const select = (s: Selection) => {
+      if (scene.current) { scene.current.selection = s; scene.current.following = false; }
+      setSelection(s);
     };
-    const ricevi = (m: Messaggio) => {
-      const s = scena.current!;
-      switch (m.tipo) {
+    const receive = (m: Message) => {
+      switch (m.type) {
         case "init":
-          if (m.protocollo !== PROTOCOLLO) { setAvviso("Server e interfaccia hanno versioni diverse: ricompila il frontend."); return; }
-          scegli(null);
-          setAvviso(null);
+          if (m.protocol !== PROTOCOL_VERSION) { setNotice({ type: "protocol_mismatch" }); return; }
+          select(null);
+          setNotice(null);
+          scene.current?.load(new World(m));
           setInit(m);
-          s.carica(new Mondo(m));
           break;
         case "snapshot":
-          s.mondo?.ricevi(m, performance.now());
-          setInPausa(m.inPausa);
-          setVelocita(m.velocita);
+          scene.current?.receive(m, performance.now());
+          setPaused(m.paused);
+          setSpeed(m.speed);
           break;
-        case "event":
-          setAvviso(m.evento === "impatto"
-            ? `Tick ${m.tick}: la nave ${m.nave + 1} è caduta su ${String(m.dati.corpo)}`
-            : `Tick ${m.tick}: la nave ${m.nave + 1} è uscita dal mondo`);
-          break;
-        case "errore":
-          setAvviso(m.testo);
-          break;
+        default:
+          setNotice(m);
       }
     };
-    void Scena.crea(contenitore.current!, scegli, (i) => {
-      const ora = performance.now();
-      if (ora - ultimoPannello < 150) return; // i pannelli non servono a 60 Hz
-      ultimoPannello = ora;
-      setIstante(i);
-      setSegui(scena.current?.segui ?? false);
+    void Scene.create(host.current!, select, (f) => {
+      const now = performance.now();
+      if (now - lastPanel < 150) return; // panels do not need 60 Hz
+      lastPanel = now;
+      setFrame(f);
+      setFollowing(scene.current?.following ?? false);
     }).then((s) => {
-      if (!vivo) { s.distruggi(); return; }
-      scena.current = s;
-      connessione.current = new Connessione(ricevi, setCollegato);
+      if (!alive) { s.destroy(); return; }
+      scene.current = s;
+      connection.current = new Connection(receive, setConnected);
     });
     return () => {
-      vivo = false;
-      connessione.current?.chiudi();
-      scena.current?.distruggi();
-      scena.current = null;
+      alive = false;
+      connection.current?.close();
+      scene.current?.destroy();
+      scene.current = null;
     };
   }, []);
 
-  const invia = (c: Comando) => connessione.current?.invia(c);
+  useEffect(() => { scene.current?.setLabels(i18n.bodyName); }, [i18n, init]);
+  useEffect(() => { document.documentElement.lang = i18n.locale; }, [i18n]);
+
+  const send = (c: Command) => connection.current?.send(c);
+  const scales = init ? [...new Set([...WORLD_SCALES, init.worldScale])].sort((a, b) => a - b) : [];
 
   return (
     <main>
-      <div ref={contenitore} className="scena" />
-      <section className="pannello controlli" aria-label="Simulazione">
-        <h1>Hive-Orbit</h1>
-        {!collegato && <p className="avviso">In attesa del server…</p>}
+      <div ref={host} className="scene" />
+      <section className="panel controls" aria-label={t.simulation}>
+        <h1>{t.title}</h1>
+        {!connected && <p className="notice">{t.waitingForServer}</p>}
         {init && (
           <>
             <label>
-              Scenario
-              <select value={init.scenario} onChange={(e) => invia({ comando: "riavvia", scenario: e.target.value })}>
-                {init.scenari.map((s) => <option key={s} value={s}>{SCENARI[s] ?? s}</option>)}
+              {t.scenario}
+              <select value={init.scenario} onChange={(e) => send({ command: "restart", scenario: e.target.value })}>
+                {init.scenarios.map((s) => <option key={s} value={s}>{t.scenarios[s] ?? s}</option>)}
               </select>
             </label>
-            <div className="riga">
-              <button onClick={() => invia({ comando: "pausa", valore: !inPausa })}>{inPausa ? "Riprendi" : "Pausa"}</button>
-              <div className="gruppo" role="group" aria-label="Velocità">
-                {init.velocitaPossibili.map((v) => (
-                  <button key={v} aria-pressed={v === velocita} onClick={() => invia({ comando: "velocita", valore: v })}>{v}×</button>
+            <label>
+              {t.worldScale}
+              <select value={init.worldScale} onChange={(e) => send({ command: "restart", worldScale: Number(e.target.value) })}>
+                {scales.map((s) => <option key={s} value={s}>{number(s, Number.isInteger(s) ? 0 : 1)}×</option>)}
+              </select>
+            </label>
+            <div className="row">
+              <button onClick={() => send({ command: "pause", value: !paused })}>{paused ? t.resume : t.pause}</button>
+              <div className="group" role="group" aria-label={t.speed}>
+                {init.speeds.map((v) => (
+                  <button key={v} aria-pressed={v === speed} onClick={() => send({ command: "speed", value: v })}>{v}×</button>
                 ))}
               </div>
             </div>
             <dl>
-              <dt>Tick</dt><dd>{numero(Math.floor(istante?.tick ?? 0), 0)}</dd>
-              <dt>Corpi</dt><dd>{init.corpi.length}</dd>
-              <dt>Navi</dt><dd>{init.navi.length}</dd>
+              <dt>{t.tick}</dt><dd>{number(Math.floor(frame?.tick ?? 0))}</dd>
+              <dt>{t.bodies}</dt><dd>{number(init.bodies.length)}</dd>
+              <dt>{t.ships}</dt><dd>{number(init.ships.length)}</dd>
             </dl>
-            <button onClick={() => scena.current?.inquadra()}>Mostra tutto</button>
+            <button onClick={() => scene.current?.showAll()}>{t.showAll}</button>
           </>
         )}
-        {avviso && <p className="avviso" role="status">{avviso}</p>}
+        {Object.keys(locales).length > 1 && (
+          <label>
+            {t.languageLabel}
+            <select value={i18n.locale} onChange={(e) => { saveLocale(e.target.value); setLocale(e.target.value); }}>
+              {Object.entries(locales).map(([code, m]) => <option key={code} value={code}>{m.language}</option>)}
+            </select>
+          </label>
+        )}
+        {notice && <p className="notice" role="status">{noticeText(notice, init, i18n)}</p>}
       </section>
-      {init && istante && selezione && (
-        <Dettagli init={init} istante={istante} selezione={selezione} segui={segui}
-          suSegui={() => scena.current?.avvicina()} />
+      {init && frame && selection && (
+        <Details init={init} frame={frame} selection={selection} following={following} i18n={i18n}
+          onFollow={() => scene.current?.zoomToSelection()} />
       )}
     </main>
   );
 }
 
-function Dettagli({ init, istante, selezione, segui, suSegui }: {
-  init: Init; istante: Istante; selezione: NonNullable<Selezione>; segui: boolean; suSegui: () => void;
+function noticeText(n: Notice, init: Init | null, { t, number, bodyName, shipName }: I18n): string {
+  if (n.type === "protocol_mismatch") return t.protocolMismatch;
+  if (n.type === "error") return t.errors[n.code];
+  const tick = number(n.tick), ship = shipName(init?.ships[n.ship]?.hull ?? "", n.ship);
+  return n.kind === "impact" ? t.events.impact(tick, ship, bodyName(n.data.body)) : t.events.left_world(tick, ship);
+}
+
+function Details({ init, frame, selection, following, i18n, onFollow }: {
+  init: Init; frame: Frame; selection: NonNullable<Selection>; following: boolean; i18n: I18n; onFollow: () => void;
 }) {
-  const righe: [string, string][] = [];
-  let titolo = "";
-  if (selezione.genere === "corpo") {
-    const c = init.corpi[selezione.id], p = istante.corpi[selezione.id];
-    if (!c || !p) return null;
-    titolo = c.nome;
-    righe.push(["Tipo", TIPI[c.tipo]]);
-    if (c.dati.classe) righe.push(["Classe", CLASSI[c.dati.classe]]);
-    righe.push(["Raggio", `${numero(c.raggio)} u`]);
-    const g = init.corpi[c.genitore], pg = istante.corpi[c.genitore];
-    if (c.orbita && g && pg) {
-      righe.push(["Orbita attorno a", g.nome], ["Distanza", `${numero(Math.hypot(p.x - pg.x, p.y - pg.y))} u`],
-        ["Eccentricità", numero(c.orbita.e, 2)], ["Periodo", `${numero(2 * Math.PI / Math.abs(c.orbita.n), 0)} tick`]);
+  const { t, number, bodyName, shipName } = i18n;
+  const rows: [string, string][] = [];
+  let title = "";
+  if (selection.type === "body") {
+    const b = init.bodies[selection.id], p = frame.bodies[selection.id];
+    if (!b || !p) return null;
+    title = bodyName(b.name);
+    rows.push([t.kind, t.kinds[b.kind]]);
+    if (b.spectralClass) rows.push([t.spectralClass, t.spectralClasses[b.spectralClass]]);
+    rows.push([t.radius, t.units(number(b.radius, 1))]);
+    const parent = init.bodies[b.parent], q = frame.bodies[b.parent];
+    if (b.orbit && parent && q) {
+      rows.push([t.orbits, bodyName(parent.name)], [t.distance, t.units(number(Math.hypot(p.x - q.x, p.y - q.y), 1))],
+        [t.eccentricity, number(b.orbit.e, 2)], [t.period, t.ticks(number(2 * Math.PI / Math.abs(b.orbit.n)))]);
     }
   } else {
-    const n = istante.navi.find((k) => k.id === selezione.id), info = init.navi[selezione.id];
-    if (!n || !info) return null;
-    titolo = `${info.scafo === "miner" ? "Miner" : "Hauler"} ${n.id + 1}`;
-    righe.push(["Stato", n.persa ? "Persa" : "In volo, motori spenti"],
-      ["Distanza dalla stella", `${numero(Math.hypot(n.x, n.y))} u`], ["Velocità", `${numero(n.velocita, 3)} u/tick`]);
+    const s = frame.ships.find((k) => k.id === selection.id), info = init.ships[selection.id];
+    if (!s || !info) return null;
+    title = shipName(info.hull, s.id);
+    rows.push([t.status, s.lost ? t.lost : t.coasting],
+      [t.distanceFromStar, t.units(number(Math.hypot(s.x, s.y), 1))], [t.velocity, t.unitsPerTick(number(s.speed, 2))]);
   }
   return (
-    <section className="pannello dettagli" aria-label="Selezione">
-      <h2>{titolo}</h2>
-      <dl>{righe.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      <button onClick={suSegui} disabled={segui}>{segui ? "Vista agganciata" : "Avvicina e segui"}</button>
+    <section className="panel details" aria-label={t.selection}>
+      <h2>{title}</h2>
+      <dl>{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <button onClick={onFollow} disabled={following}>{following ? t.following : t.zoomAndFollow}</button>
     </section>
   );
 }

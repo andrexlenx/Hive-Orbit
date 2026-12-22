@@ -1,4 +1,4 @@
-"""FastAPI: un WebSocket su /ws e i file del frontend compilato."""
+"""FastAPI: a WebSocket on /ws and the files of the compiled frontend."""
 
 from __future__ import annotations
 
@@ -13,64 +13,66 @@ from typing import Any
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
-from .sessione import ComandoNonValido, Sessione
+from .session import InvalidCommand, Session
 
-INTERVALLO = 0.1  # secondi tra due snapshot
-CARTELLA_WEB = Path(__file__).resolve().parent.parent / "web" / "dist"
+SNAPSHOT_INTERVAL = 0.1  # seconds between two snapshots
+WEB_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
 log = logging.getLogger("uvicorn.error")
 
 
-def crea_app(sessione: Sessione | None = None) -> FastAPI:
-    sessione = sessione or Sessione()
-    client: set[WebSocket] = set()
+def create_app(session: Session | None = None) -> FastAPI:
+    session = session or Session()
+    clients: set[WebSocket] = set()
 
-    async def trasmetti(messaggi: list[dict[str, Any]]) -> None:
-        for m in messaggi:
-            testo = json.dumps(m, separators=(",", ":"))
-            for ws in list(client):
+    async def broadcast(messages: list[dict[str, Any]]) -> None:
+        for m in messages:
+            text = json.dumps(m, separators=(",", ":"))
+            for ws in list(clients):
                 try:
-                    await ws.send_text(testo)
+                    await ws.send_text(text)
                 except (WebSocketDisconnect, RuntimeError):
-                    client.discard(ws)
+                    clients.discard(ws)
 
-    async def ciclo() -> None:
-        prossimo = time.monotonic()
+    async def loop() -> None:
+        due = time.monotonic()
         while True:
-            if client:  # senza nessuno collegato il mondo resta fermo
-                await trasmetti(sessione.passo())
-            prossimo = max(prossimo + INTERVALLO, time.monotonic())
-            await asyncio.sleep(prossimo - time.monotonic())
+            if clients:  # the world stands still while nobody is connected
+                await broadcast(session.advance())
+            due = max(due + SNAPSHOT_INTERVAL, time.monotonic())
+            await asyncio.sleep(due - time.monotonic())
 
-    def controlla(attivita: asyncio.Task[None]) -> None:
-        if not attivita.cancelled() and attivita.exception():
-            log.error("la simulazione si è fermata", exc_info=attivita.exception())
+    def report_failure(task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and task.exception():
+            log.error("the simulation stopped", exc_info=task.exception())
 
     @contextlib.asynccontextmanager
-    async def durata(_: FastAPI):
-        attivita = asyncio.create_task(ciclo())
-        attivita.add_done_callback(controlla)
+    async def lifespan(_: FastAPI):
+        task = asyncio.create_task(loop())
+        task.add_done_callback(report_failure)
         yield
-        attivita.cancel()
+        task.cancel()
 
-    app = FastAPI(title="Hive-Orbit", lifespan=durata)
+    app = FastAPI(title="Hive-Orbit", lifespan=lifespan)
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:
         await websocket.accept()
-        await websocket.send_json(sessione.init())
-        await websocket.send_json(sessione.snapshot())
-        client.add(websocket)
+        await websocket.send_json(session.init())
+        await websocket.send_json(session.snapshot())
+        clients.add(websocket)
         try:
             while True:
                 try:
-                    await trasmetti(sessione.comando(json.loads(await websocket.receive_text())))
-                except (ComandoNonValido, json.JSONDecodeError) as errore:
-                    await websocket.send_json({"tipo": "errore", "testo": str(errore)})
+                    await broadcast(session.command(json.loads(await websocket.receive_text())))
+                except json.JSONDecodeError:
+                    await websocket.send_json({"type": "error", "code": "invalid_command"})
+                except InvalidCommand as error:
+                    await websocket.send_json({"type": "error", "code": error.code})
         except WebSocketDisconnect:
             pass
         finally:
-            client.discard(websocket)
+            clients.discard(websocket)
 
-    if CARTELLA_WEB.is_dir():
-        app.mount("/", StaticFiles(directory=CARTELLA_WEB, html=True), name="web")
+    if WEB_DIR.is_dir():
+        app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
     return app

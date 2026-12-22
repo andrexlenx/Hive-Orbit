@@ -1,1 +1,1 @@
-"""Server locale: legge lo stato del motore e lo manda al browser."""
+"""Local server: reads the engine state and sends it to the browser."""

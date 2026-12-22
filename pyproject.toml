@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hive-orbit"
 version = "0.1.0"
-description = "Simulazione multi-agente: asteroidi, navi autonome e sciame di Dyson"
+description = "Multi-agent simulation: asteroids, autonomous ships and a Dyson swarm"
 requires-python = ">=3.12"
 dependencies = ["numpy>=2.0"]
 
@@ -14,8 +14,8 @@ server = ["fastapi>=0.115", "uvicorn[standard]>=0.30"]
 dev = ["pytest>=8", "httpx>=0.27"]
 
 [tool.setuptools]
-packages = ["fisica", "server"]
+packages = ["physics", "server"]
 
 [tool.pytest.ini_options]
-testpaths = ["test"]
+testpaths = ["tests"]
 pythonpath = ["."]

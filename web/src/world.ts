@@ -1,0 +1,54 @@
+import { bodyPositions, hermite, type Point } from "./orbits.ts";
+import { SHIP_LOST, type Init, type ShipRow, type Snapshot } from "./protocol.ts";
+
+export type Selection = { type: "body" | "ship"; id: number } | null;
+export interface DrawnShip extends Point { id: number; heading: number; lost: boolean; speed: number }
+export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[] }
+
+/** Keeps the last two snapshots and rebuilds the world between them. */
+export class World {
+  readonly init: Init;
+  private from: Snapshot | null = null;
+  private to: Snapshot | null = null;
+  private arrival = 0;
+  private duration = 100; // ms between the last two snapshots
+
+  constructor(init: Init) { this.init = init; }
+
+  receive(s: Snapshot, now: number): void {
+    if (this.to && s.tick > this.to.tick) {
+      this.duration = Math.min(Math.max(now - this.arrival, 50), 250);
+      this.from = this.to;
+    } else {
+      this.from = s; // pause or speed change: there is no stretch to travel
+    }
+    this.arrival = now;
+    this.to = s;
+  }
+
+  frame(now: number): Frame | null {
+    const { from, to } = this;
+    if (!from || !to) return null;
+    const u = Math.min((now - this.arrival) / this.duration, 1);
+    const dt = to.tick - from.tick, tick = from.tick + u * dt;
+    const before = new Map(from.ships.map((r) => [r[0], r]));
+    return {
+      tick,
+      bodies: bodyPositions(this.init.bodies, tick),
+      ships: to.ships.map((r) => this.ship(before.get(r[0]) ?? r, r, dt, u)),
+    };
+  }
+
+  private ship(r0: ShipRow, r1: ShipRow, dt: number, u: number): DrawnShip {
+    const turn = Math.atan2(Math.sin(r1[5] - r0[5]), Math.cos(r1[5] - r0[5]));
+    const lost = r1[6] === SHIP_LOST;
+    return {
+      id: r1[0],
+      x: lost ? r1[1] : hermite(r0[1], r0[3], r1[1], r1[3], dt, u),
+      y: lost ? r1[2] : hermite(r0[2], r0[4], r1[2], r1[4], dt, u),
+      heading: r0[5] + turn * u,
+      lost,
+      speed: Math.hypot(r1[3], r1[4]),
+    };
+  }
+}

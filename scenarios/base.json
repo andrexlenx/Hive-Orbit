@@ -1,0 +1,108 @@
+{
+  "world_scale": 8,
+  "boundary": 130,
+  "bodies": [
+    {
+      "name": "Sun",
+      "kind": "star",
+      "radius": 8,
+      "mu": 0.44,
+      "keep_out_radius": 22
+    },
+    {
+      "name": "MegaStation",
+      "kind": "station",
+      "radius": 3,
+      "parent": "Sun",
+      "orbit": {
+        "a": 40
+      }
+    }
+  ],
+  "belts": [
+    {
+      "prefix": "AST",
+      "parent": "Sun",
+      "count": 90,
+      "a": [
+        70,
+        110
+      ],
+      "radius": [
+        1,
+        3
+      ],
+      "classes": {
+        "C": 0.5,
+        "S": 0.3,
+        "M": 0.2
+      }
+    }
+  ],
+  "ring": {
+    "parent": "Sun",
+    "radius": 16,
+    "slot_count": 120
+  },
+  "hulls": {
+    "miner": {
+      "radius": 0.65,
+      "empty_mass": 1.0,
+      "capacity": 2.0,
+      "thrust": 0.01
+    },
+    "hauler": {
+      "radius": 0.65,
+      "empty_mass": 1.0,
+      "capacity": 2.0,
+      "thrust": 0.01
+    }
+  },
+  "ships": [
+    {
+      "hull": "hauler",
+      "parent": "Sun",
+      "orbit": {
+        "a": 55,
+        "e": 0.2,
+        "omega": 0.5,
+        "m0": 1.0
+      }
+    },
+    {
+      "hull": "hauler",
+      "parent": "Sun",
+      "orbit": {
+        "a": 60,
+        "e": 0.35,
+        "omega": 2.6,
+        "m0": 3.0
+      }
+    },
+    {
+      "hull": "miner",
+      "parent": "Sun",
+      "orbit": {
+        "a": 75,
+        "e": 0.4,
+        "omega": 4.0,
+        "m0": 0.4
+      }
+    },
+    {
+      "hull": "miner",
+      "parent": "Sun",
+      "orbit": {
+        "a": 85,
+        "e": 0.1,
+        "omega": 5.3,
+        "m0": 5.0
+      }
+    }
+  ],
+  "parameters": {
+    "communication_radius": 25.0,
+    "transfer_efficiency": 0.6,
+    "ship_value": 1.0
+  }
+}
