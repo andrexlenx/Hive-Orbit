@@ -1,0 +1,183 @@
+"""Trips from start to end: the way out of a station, the flight, the lane where it ends.
+
+`guidance.py` finds the flight; here it meets the rest of the world: who is where, which
+places are free, how much energy the ship needs. Nothing changes until a ship leaves.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import NDArray
+
+from . import docking
+from .geometry import polar, turn_between
+from .guidance import GRID, Planner, Target, around
+from .integrator import advance
+from .legs import Leg, Trip, join
+from .orbits import Vectors
+from .ships import ShipStatus
+from .swarm import APPROACH_HEIGHT, GATE_HEIGHT
+from .world import GONE, GUIDED_PACE, STILL, World
+
+BERTH_SPACING = 2.6  # between the centres of two ships parked side by side
+MEETING_GAP = 0.4  # between two hulls that exchange energy or cargo
+MEETING_HORIZON = 2000  # a ship does not chase a derelict for longer than this
+
+
+class Planning:
+    def __init__(self, world: World) -> None:
+        self.world = world
+        self.planner = Planner(world.bodies)
+
+    def estimate_trip(self, ship: int, target: int, pace: float, mass: float | None = None) -> Trip | None:
+        """See `Engine.estimate_trip`."""
+        w = self.world
+        if w.bodies.mu[target] > 0:
+            raise ValueError("ships can only stop beside asteroids and stations")
+        distance = self.planner.berth_distance(target, w.ships.radius[ship])
+
+        def states(t: NDArray[np.int64]) -> tuple[Vectors, Vectors]:
+            p, v = w.bodies.state(t.astype(float), target)
+            return p[:, 0], v[:, 0]
+
+        if target in w.harbors:
+            columns = np.array([polar(1.0, a) for a in docking.COLUMNS])
+
+            def places(side: Vectors, arrival: int) -> list[Vectors]:
+                harbor = w.harbors[target]
+                return [distance * columns[c] for c in np.argsort(-(columns @ side), kind="stable")
+                        if harbor.open_ring(int(c), arrival) is not None]
+        else:
+            taken = w.berths(target, but=ship)
+            if len(taken) >= w.sites(target):
+                return None
+
+            def places(side: Vectors, arrival: int) -> list[Vectors]:
+                return around(side, distance, taken, BERTH_SPACING)
+
+        return self._plan(ship, Target(states, distance, places, target), pace, mass)
+
+    def estimate_meeting(self, ship: int, other: int, pace: float) -> Trip | None:
+        """See `Engine.estimate_meeting`."""
+        w, s = self.world, self.world.ships
+        if s.status[other] != ShipStatus.DERELICT or ship == other:
+            return None
+        if w.helper(other) not in (-1, ship):
+            return None  # somebody else is taking care of it
+        distance = float(s.radius[ship] + s.radius[other] + MEETING_GAP)
+
+        def places(side: Vectors, arrival: int) -> list[Vectors]:
+            return around(side, distance, np.zeros((0, 2)), 0.0)
+
+        target = Target(lambda t: self._drift(other, t), distance, places, horizon=MEETING_HORIZON)
+        return self._plan(ship, target, pace, None, partner=other)
+
+    def estimate_slot(self, ship: int, slot: int, pace: float) -> Trip | None:
+        """See `Engine.estimate_slot`."""
+        w = self.world
+        ring = w.ring
+        if ring is None or not w.scenario.hulls[w.ships.hull[ship]].collector:
+            raise ValueError("only collectors go to the Dyson ring, if there is one")
+        if ring.slots[slot] not in (docking.FREE, ship):
+            return None
+        target = Target(
+            lambda t: ring.state(slot, t, GATE_HEIGHT), 0.0, lambda side, arrival: [np.zeros(2)],
+            closer=(ring.parent, ring.radius + APPROACH_HEIGHT),
+        )
+        return self._plan(ship, target, pace, None, ring_slot=slot)
+
+    def assemble(
+        self, ship: int, legs: list[Leg], offset: Vectors, mass: float, body: int,
+        partner: int = -1, slot: tuple[int, int] | None = None, terminal: int | None = None,
+        ring_slot: int = -1,
+    ) -> Trip:
+        """One trip out of legs that follow each other, with the energy it takes."""
+        w = self.world
+        whole = join(legs)
+        guided = np.concatenate([np.full(leg.duration, leg.guided) for leg in legs] + [[legs[-1].guided]])
+        rate = mass * w.scenario.parameters.energy_per_impulse
+        total = float(whole.delta_v[-1])
+        return Trip(
+            ship, body, w.tick, total * rate, offset, whole.pos, whole.vel,
+            (total - whole.delta_v) * rate, guided, partner, slot, terminal, ring_slot,
+        )
+
+    def lane_clear(self, ship: int, station: int, pos: Vectors) -> bool:
+        """Whether a ship can follow `pos`, a place for each tick from now, without meeting
+        another one on the lanes of the station."""
+        w = self.world
+        size = 2 * w.ships.radius[ship] + 0.1
+        for other in w.trips.values():
+            if other.ship == ship or not other.guided.any() or other.target != station and other.partner >= 0:
+                continue
+            k = np.minimum(w.tick - other.start + np.arange(len(pos)), other.duration)
+            if np.linalg.norm(pos - other.pos[k], axis=1).min() < size:
+                return False
+        return True
+
+    def _plan(
+        self, ship: int, target: Target, pace: float, mass: float | None, partner: int = -1,
+        ring_slot: int = -1,
+    ) -> Trip | None:
+        w = self.world
+        s, station = w.ships, target.body if target.body in w.harbors else -1
+        if s.status[ship] in (*GONE, ShipStatus.BRAKING, ShipStatus.INSTALLED):
+            return None
+        mass = s.mass[ship] if mass is None else mass
+        max_acc = w.scenario.hulls[s.hull[ship]].thrust / mass
+        p, v, tick, legs, here = s.pos[ship], s.vel[ship], w.tick, [], int(s.body[ship])
+        if ship in w.trips and w.trips[ship].guided[tick - w.trips[ship].start]:
+            return None  # no change of mind on a reserved lane
+        resting = here >= 0 and s.status[ship] in STILL and ship not in w.trips
+        if resting and here in w.harbors:
+            if here == target.body:
+                return None
+            harbor, slot = w.harbors[here], w.harbors[here].slot_of(ship)
+            if slot is not None and np.any(harbor.slots[slot[0], slot[1] + 1:] != docking.FREE):
+                return None  # another ship waits behind this one
+            outside = self.planner.berth_distance(here, s.radius[ship])
+            out = docking.way_out(s.offset[ship], outside, GUIDED_PACE * max_acc)
+            legs.append(self.planner.absolute(out, here, tick))
+            if harbor.bay == ship and not self.lane_clear(ship, here, legs[0].pos):
+                return None  # the lane of the bay crosses the inner circle
+            p, v, tick = legs[0].pos[-1], legs[0].vel[-1], tick + legs[0].duration
+        found = self.planner.plan(
+            p, v, tick, target, max_acc, pace, s.radius[ship], w.scenario.boundary,
+            start_body=here if resting else -1, beside=w.berths(here, but=ship) if resting else None,
+            occupied=w.occupied(ship),
+        )
+        if found is None:
+            return None
+        flight, offset = found
+        legs += flight
+        slot = None
+        if ring_slot >= 0:
+            arrival = w.tick + sum(leg.duration for leg in legs)
+            legs.append(w.ring.descent(ring_slot, arrival, max_acc))
+        if station >= 0:
+            arrival = w.tick + sum(leg.duration for leg in legs)
+            column = int(np.argmin([abs(turn_between(np.arctan2(offset[1], offset[0]), a))
+                                    for a in docking.COLUMNS]))
+            ring = w.harbors[station].open_ring(column, arrival)
+            slot = (column, ring)
+            inside = docking.way_in(column, ring, float(np.linalg.norm(offset)), GUIDED_PACE * max_acc)
+            legs.append(self.planner.absolute(inside, station, arrival))
+            offset = docking.slot_position(column, ring)
+        return self.assemble(ship, legs, offset, mass, target.body, partner, slot, ring_slot=ring_slot)
+
+    def _drift(self, ship: int, ticks: NDArray[np.int64]) -> tuple[Vectors, Vectors]:
+        """Where a derelict will be at some ticks, all multiples of GRID."""
+        w = self.world
+        if ship not in w.drifts or w.tick - w.drifts[ship][0] > MEETING_HORIZON:
+            w.drifts[ship] = (w.tick, [w.ships.pos[ship].copy()], [w.ships.vel[ship].copy()])
+        start, pos, vel = w.drifts[ship]
+        first = GRID - start % GRID  # to the next multiple of GRID, then a sample for each
+        needed = (int(ticks[-1]) - start - first) // GRID + 2
+        while len(pos) < needed:
+            t = start if len(pos) == 1 else start + first + (len(pos) - 2) * GRID
+            p, v = advance(w.bodies, pos[-1][None], vel[-1][None], np.zeros((1, 2)), float(t),
+                           float(first if len(pos) == 1 else GRID))
+            pos.append(p[0])
+            vel.append(v[0])
+        k = (ticks - start - first) // GRID + 1
+        return np.array(pos)[k], np.array(vel)[k]

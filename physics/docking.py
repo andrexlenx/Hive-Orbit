@@ -15,11 +15,10 @@ free up. No waiting ship ever stands in the way of another one.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import numpy as np
-from numpy.typing import NDArray
 
+from .geometry import polar, turn_between
+from .legs import Leg, arc, join, line
 from .orbits import Vectors
 
 TERMINALS = np.radians([90.0, -90.0])  # direction of each terminal from the centre
@@ -31,69 +30,6 @@ _HALF = np.radians(np.linspace(-73, 73, 8))
 COLUMNS = np.concatenate([_HALF, _HALF + np.pi])
 ZONE_RADIUS = float(RINGS[-1]) + 0.65  # closed to ships that are only passing by
 FREE = -1
-
-
-@dataclass(frozen=True)
-class Leg:
-    """A stretch of a trip, one row per tick, both ends included."""
-
-    pos: Vectors
-    vel: Vectors
-    delta_v: NDArray[np.float64]  # spent since the start of the leg
-    guided: bool = False  # on a reserved lane: the others give way, the station supplies the energy
-
-    @property
-    def duration(self) -> int:
-        return len(self.pos) - 1
-
-
-def join(legs: list[Leg]) -> Leg:
-    """Legs in a row: each one starts where the previous one ends."""
-    spent = np.cumsum([0.0] + [leg.delta_v[-1] for leg in legs])
-    return Leg(
-        np.concatenate([legs[0].pos[:1]] + [leg.pos[1:] for leg in legs]),
-        np.concatenate([legs[0].vel[:1]] + [leg.vel[1:] for leg in legs]),
-        np.concatenate([[0.0]] + [leg.delta_v[1:] + s for leg, s in zip(legs, spent, strict=False)]),
-        all(leg.guided for leg in legs),
-    )
-
-
-def polar(r: float, angle: float) -> Vectors:
-    return r * np.array([np.cos(angle), np.sin(angle)])
-
-
-def progress(effort: float, limit: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Smooth step s^3 (10 - 15 s + 6 s^2) from rest to rest, and its rate per tick."""
-    duration = max(int(np.ceil(np.sqrt(effort / limit))), 2)
-    s = np.arange(duration + 1) / duration
-    return s**3 * (10 - 15 * s + 6 * s**2), 30 * s**2 * (1 - s) ** 2 / duration
-
-
-def _leg(pos: Vectors, vel: Vectors, guided: bool) -> Leg:
-    # the station powers the moves on its lanes, so a ship without energy never blocks them
-    steps = np.linalg.norm(np.diff(vel, axis=0), axis=1) * (not guided)
-    return Leg(pos, vel, np.append(0.0, np.cumsum(steps)), guided)
-
-
-def line(a: Vectors, b: Vectors, limit: float) -> Leg:
-    """Straight move between two points at rest, with acceleration below `limit`."""
-    d = b - a
-    s, rate = progress(5.774 * float(np.linalg.norm(d)), limit)
-    return _leg(a + s[:, None] * d, rate[:, None] * d, True)
-
-
-def arc(start: Vectors, angle: float, limit: float, guided: bool = True) -> Leg:
-    """Turn around the origin by `angle`, from rest to rest."""
-    r, th0 = float(np.linalg.norm(start)), np.arctan2(start[1], start[0])
-    s, rate = progress(r * (5.774 * abs(angle) + (1.875 * angle) ** 2), limit)
-    th = th0 + angle * s
-    out = np.stack([np.cos(th), np.sin(th)], axis=1)
-    return _leg(r * out, (r * angle * rate)[:, None] * np.stack([-out[:, 1], out[:, 0]], axis=1), guided)
-
-
-def turn_between(a: float, b: float) -> float:
-    """Signed angle from direction a to direction b, in (-pi, pi]."""
-    return float(np.arctan2(np.sin(b - a), np.cos(b - a)))
 
 
 class Harbor:

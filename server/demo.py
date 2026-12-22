@@ -11,9 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from physics import Engine
-from physics.engine import Event
-from physics.guidance import Trip
+from physics import Engine, Event, Trip
 from physics.ships import ShipStatus
 
 MINING, SERVICE = (30, 120), (40, 80)  # ticks spent at an asteroid and in a terminal

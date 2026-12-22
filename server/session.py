@@ -10,8 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from physics import Engine, load_scenario
-from physics.guidance import Trip
+from physics import Engine, Trip, load_scenario
 from physics.scenario import WorldScaleTooSmall, list_scenarios
 
 from .demo import Shuttle

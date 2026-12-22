@@ -36,6 +36,20 @@ To work on the interface, keep `python -m server` running and start `npm --prefi
 | `art/` | scripts that make the drawings, and [how to animate them](art/README.md) |
 | `tests/` | tests of the engine, the server and the drawings |
 
+Inside `physics/`, each module only imports the ones above it:
+
+| Module | Contents |
+| --- | --- |
+| `orbits`, `scenario`, `bodies`, `integrator`, `ships` | the basis: orbits, worlds, gravity, integration, arrays of the ships |
+| `geometry`, `legs` | plane geometry, stretches of a trip |
+| `docking`, `swarm`, `traffic`, `guidance` | places at a station, Dyson ring, avoidance, search of a route |
+| `world` | the state shared by the modules below |
+| `planning`, `orders`, `arrivals` | a trip from the estimate to its end |
+| `control`, `motion`, `contacts` | what moves the ships at each tick |
+| `engine` | what agents and server use |
+
+`python -m tests.trace_engine` prints a fingerprint of some whole simulations: a refactoring must not change it.
+
 ## Proportions
 
 Lengths are in units of 1,000 Orbit ship units: a Hauler is 1.22 long and the MegaStation about 5.5.
