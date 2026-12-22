@@ -1,13 +1,17 @@
 import { bodyPositions, hermite, type Point } from "./orbits.ts";
-import { SHIP_LOST, type Init, type ShipRow, type Snapshot } from "./protocol.ts";
+import { SHIP_LOST, type Init, type Route, type ShipRow, type Snapshot, type WorldEvent } from "./protocol.ts";
 
 export type Selection = { type: "body" | "ship"; id: number } | null;
-export interface DrawnShip extends Point { id: number; heading: number; lost: boolean; speed: number }
+export interface DrawnShip extends Point {
+  id: number; heading: number; lost: boolean; speed: number;
+  energy: number; load: number; parkedAt: number; route: Route | null;
+}
 export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[] }
 
 /** Keeps the last two snapshots and rebuilds the world between them. */
 export class World {
   readonly init: Init;
+  private readonly routes = new Map<number, Route>();
   private from: Snapshot | null = null;
   private to: Snapshot | null = null;
   private arrival = 0;
@@ -25,6 +29,11 @@ export class World {
     this.arrival = now;
     this.to = s;
   }
+
+  setRoute(r: Route): void { this.routes.set(r.ship, r); }
+
+  /** Whatever happens to a ship on its way, its trip is over. */
+  handle(e: WorldEvent): void { this.routes.delete(e.ship); }
 
   frame(now: number): Frame | null {
     const { from, to } = this;
@@ -49,6 +58,10 @@ export class World {
       heading: r0[5] + turn * u,
       lost,
       speed: Math.hypot(r1[3], r1[4]),
+      energy: r1[7],
+      load: r1[8],
+      parkedAt: r1[9],
+      route: this.routes.get(r1[0]) ?? null,
     };
   }
 }

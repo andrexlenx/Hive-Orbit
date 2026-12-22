@@ -57,8 +57,8 @@ def create_app(session: Session | None = None) -> FastAPI:
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:
         await websocket.accept()
-        await websocket.send_json(session.init())
-        await websocket.send_json(session.snapshot())
+        for message in session.hello():
+            await websocket.send_json(message)
         clients.add(websocket)
         try:
             while True:

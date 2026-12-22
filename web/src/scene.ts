@@ -1,7 +1,7 @@
 import { Application, Container, FillGradient, Graphics, Text } from "pixi.js";
 import { anomalyTowards, orbitPoint, type Point } from "./orbits.ts";
-import type { Body, BodyKind, Init } from "./protocol.ts";
-import type { Frame, Selection, World } from "./world.ts";
+import type { Body, BodyKind, Init, Route } from "./protocol.ts";
+import type { DrawnShip, Frame, Selection, World } from "./world.ts";
 
 // Colours taken from the Orbit tokens.
 const COLOR = {
@@ -99,7 +99,7 @@ function drawShip(hull: string): Container {
 export class Scene {
   selection: Selection = null;
   following = false;
-  private world: World | null = null;
+  world: World | null = null;
   private center: Point = { x: 0, y: 0 };
   private zoom = 1; // pixels per unit
   private readonly app: Application;
@@ -286,6 +286,22 @@ export class Scene {
       g.poly(points, true).stroke({ color: COLOR.orbit, width: 1, alpha: isSelected ? 0.7 : 0.22 });
     });
     this.drawRing(g, init, f);
+    for (const s of f.ships) if (s.route) this.drawRoute(g, s, s.route, f.tick);
+  }
+
+  /** What is left of a planned trip, up to the point where ship and target will meet. */
+  private drawRoute(g: Graphics, s: DrawnShip, route: Route, tick: number): void {
+    const isSelected = this.selection?.type === "ship" && this.selection.id === s.id;
+    const start = this.toScreen(s);
+    g.moveTo(start.x, start.y);
+    let end = start;
+    for (const [t, x, y] of route.points) {
+      if (t <= tick) continue;
+      end = this.toScreen({ x, y });
+      g.lineTo(end.x, end.y);
+    }
+    g.stroke({ color: COLOR.yellow, width: isSelected ? 1.75 : 1, alpha: isSelected ? 0.95 : 0.28 });
+    if (isSelected) g.circle(end.x, end.y, 4).stroke({ color: COLOR.yellow, width: 1.5 });
   }
 
   /** The Dyson ring: a line from afar, one mark per slot from nearby. */

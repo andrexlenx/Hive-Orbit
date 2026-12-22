@@ -46,7 +46,14 @@ export function App() {
           setPaused(m.paused);
           setSpeed(m.speed);
           break;
-        default:
+        case "route":
+          scene.current?.world?.setRoute(m);
+          break;
+        case "event":
+          scene.current?.world?.handle(m);
+          if (m.kind !== "arrival") setNotice(m); // arrivals are routine
+          break;
+        case "error":
           setNotice(m);
       }
     };
@@ -133,13 +140,17 @@ function noticeText(n: Notice, init: Init | null, { t, number, bodyName, shipNam
   if (n.type === "protocol_mismatch") return t.protocolMismatch;
   if (n.type === "error") return t.errors[n.code];
   const tick = number(n.tick), ship = shipName(init?.ships[n.ship]?.hull ?? "", n.ship);
-  return n.kind === "impact" ? t.events.impact(tick, ship, bodyName(n.data.body)) : t.events.left_world(tick, ship);
+  switch (n.kind) {
+    case "impact": return t.events.impact(tick, ship, bodyName(n.data.body));
+    case "arrival": return "";
+    default: return t.events[n.kind](tick, ship);
+  }
 }
 
 function Details({ init, frame, selection, following, i18n, onFollow }: {
   init: Init; frame: Frame; selection: NonNullable<Selection>; following: boolean; i18n: I18n; onFollow: () => void;
 }) {
-  const { t, number, bodyName, shipName } = i18n;
+  const { t, number, percent, bodyName, shipName } = i18n;
   const rows: [string, string][] = [];
   let title = "";
   if (selection.type === "body") {
@@ -158,7 +169,13 @@ function Details({ init, frame, selection, following, i18n, onFollow }: {
     const s = frame.ships.find((k) => k.id === selection.id), info = init.ships[selection.id];
     if (!s || !info) return null;
     title = shipName(info.hull, s.id);
-    rows.push([t.status, s.lost ? t.lost : t.coasting],
+    const parkedAt = init.bodies[s.parkedAt], destination = s.route && init.bodies[s.route.target];
+    rows.push([t.status, s.lost ? t.lost : parkedAt ? t.parkedAt(bodyName(parkedAt.name)) : s.route ? t.travelling : t.coasting]);
+    if (s.route && destination) {
+      rows.push([t.destination, bodyName(destination.name)],
+        [t.arrivesIn, t.ticks(number(Math.max(0, Math.ceil(s.route.arrival - frame.tick))))]);
+    }
+    rows.push([t.energy, percent(s.energy)], [t.load, percent(s.load)],
       [t.distanceFromStar, t.units(number(Math.hypot(s.x, s.y), 1))], [t.velocity, t.unitsPerTick(number(s.speed, 2))]);
   }
   return (

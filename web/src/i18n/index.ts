@@ -11,6 +11,7 @@ export interface I18n {
   locale: string;
   t: Messages;
   number: (x: number, digits?: number) => string;
+  percent: (x: number) => string;
   bodyName: (name: string) => string;
   shipName: (hull: string, id: number) => string;
 }
@@ -24,6 +25,7 @@ export function createI18n(locale: string): I18n {
     number: (x, digits = 0) => x.toLocaleString(code, {
       minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: "always",
     }),
+    percent: (x) => x.toLocaleString(code, { style: "percent" }),
     bodyName: (name) => t.bodyNames[name] ?? name,
     shipName: (hull, id) => t.shipName(t.hulls[hull] ?? hull, id + 1),
   };

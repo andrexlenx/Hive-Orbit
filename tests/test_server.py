@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from physics.scenario import list_scenarios
 from server.app import create_app
-from server.session import InvalidCommand, Session
+from server.session import SHIP_FIELDS, InvalidCommand, Session
 
 from .generate_web_orbits import TARGET, cases
 
@@ -35,6 +36,28 @@ def test_speed_and_pause():
     assert s.advance()[-1]["tick"] == 20
     s.command({"command": "pause", "value": True})
     assert s.advance() == []
+
+
+@pytest.mark.parametrize("name", list_scenarios())
+def test_ships_shuttle_without_losses(name):
+    s = Session(name)
+    s.command({"command": "speed", "value": 50})
+    messages = [m for _ in range(100) for m in s.advance()]
+    events = [m["kind"] for m in messages if m["type"] == "event"]
+    assert len(events) > 20 and set(events) == {"arrival"}
+    for m in messages:
+        if m["type"] == "snapshot":
+            assert all(len(row) == len(SHIP_FIELDS) and 0 < row[7] <= 1 for row in m["ships"])
+
+
+def test_a_new_client_receives_the_routes_under_way():
+    s = Session()
+    for _ in range(150):
+        s.advance()
+    routes = [m for m in s.hello() if m["type"] == "route"]
+    assert {r["ship"] for r in routes} == set(s.engine.trips) != set()
+    r = routes[0]
+    assert r["points"][0][0] <= s.engine.tick < r["points"][-1][0] == r["arrival"]
 
 
 def test_restart_keeps_the_world_scale_only_within_a_scenario():

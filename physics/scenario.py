@@ -81,6 +81,7 @@ class Hull:
     empty_mass: float
     capacity: float
     thrust: float
+    energy_capacity: float
 
     def scaled(self, k: float) -> Hull:
         return replace(self, thrust=self.thrust * k)
@@ -88,9 +89,11 @@ class Hull:
 
 @dataclass(frozen=True)
 class InitialShip:
+    """A ship in orbit around `parent` or, without an orbit, parked beside it."""
+
     hull: str
     parent: str
-    orbit: Orbit
+    orbit: Orbit | None = None
 
 
 @dataclass(frozen=True)
@@ -174,7 +177,9 @@ def build_scenario(
         hulls={name: Hull(**h).scaled(k) for name, h in d["hulls"].items()},
         parameters=Parameters(**d["parameters"]).scaled(k),
         ships=tuple(
-            InitialShip(s["hull"], s["parent"], Orbit(**s["orbit"]).scaled(k))
+            InitialShip(
+                s["hull"], s["parent"], Orbit(**s["orbit"]).scaled(k) if s.get("orbit") else None
+            )
             for s in d.get("ships", [])
         ),
         ring=ring and replace(ring, radius=ring.radius * k),
