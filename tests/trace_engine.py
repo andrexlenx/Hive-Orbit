@@ -1,0 +1,117 @@
+"""Fingerprint of the engine: python -m tests.trace_engine
+
+Each line sums up a whole simulation: state of the ships, trips and events at every tick.
+A refactoring must leave all of them as they were, down to the last bit. Compare the
+output of two commits on the same machine: elsewhere the last decimals may differ.
+"""
+
+import hashlib
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
+
+import numpy as np
+
+from physics import Engine, load_scenario
+from physics.ships import ShipStatus
+from server.demo import Shuttle
+
+SHIP_ARRAYS = ("pos", "vel", "heading", "mass", "radius", "thrust", "status", "energy",
+               "energy_capacity", "body", "partner", "offset", "opening")
+KINDS = {"arrival", "braking", "built", "contact with a body", "contact with a ship", "derelict", "docking",
+         "exchange", "impact", "installed", "left_world", "meeting", "opened"}
+
+
+class Trace:
+    def __init__(self, engine: Engine) -> None:
+        self.engine, self.hash, self.kinds = engine, hashlib.sha256(), Counter()
+
+    def step(self) -> list:
+        e = self.engine
+        self._trips()
+        events = e.step()
+        for x in events:
+            self._add(x.tick, x.kind, x.ship, sorted(x.data.items()))
+            of = (" with a ship" if "other" in x.data else " with a body") if x.kind == "contact" else ""
+            self.kinds[x.kind + of] += 1
+        for name in SHIP_ARRAYS:
+            self.hash.update(getattr(e.ships, name).tobytes())
+        self._trips()
+        self._add(e.tick, e.harvested, e.power())
+        for harbor in e.harbors.values():
+            self._add(harbor.slots.tolist(), harbor.terminals.tolist(), harbor.bay, harbor.inbound)
+        if e.ring is not None:
+            self._add(e.ring.slots.tolist())
+        return events
+
+    def _add(self, *values: object) -> None:
+        self.hash.update(repr(values).encode())
+
+    def _trips(self) -> None:
+        for t in self.engine.trips.values():
+            self._add(t.ship, t.target, t.start, t.duration, t.energy, t.partner, t.slot, t.terminal, t.ring_slot,
+                      t.offset.tolist(), t.pos[-1].tolist(), t.pos[t.duration // 2].tolist(), int(t.guided.sum()))
+
+
+def pilot(name: str, seed: int) -> Trace:
+    """The world as the server runs it."""
+    trace = Trace(Engine(load_scenario(name, np.random.default_rng(seed))))
+    shuttle = Shuttle(trace.engine, seed)
+    for _ in range(3000):
+        shuttle.step()
+        shuttle.handle(trace.step())
+    return trace
+
+
+def accidents(name: str, seed: int) -> Trace:
+    """Traffic between the asteroids, crossed by ships thrown at everything there is."""
+    scenario, rng = load_scenario(name, np.random.default_rng(seed)), np.random.default_rng(seed)
+    e = Engine(replace(scenario, ships=()))
+    trace = Trace(e)
+    kinds = [b.kind for b in e.scenario.bodies]
+    rocks = [i for i, k in enumerate(kinds) if k == "asteroid"]
+    hosts = [*rocks[:20], kinds.index("station")]
+    traffic = [e.add_parked_ship("hauler", rock, float(k)) for k, rock in enumerate(rocks[:20])]
+    e.ships.energy[traffic] = 1e9
+
+    def throw(at: np.ndarray, vel: np.ndarray, distance: float, speed: float) -> None:
+        a = rng.uniform(0, 2 * np.pi)
+        side = np.array([np.cos(a), np.sin(a)])
+        e.add_ship("miner", at + distance * side, vel - speed * side)
+
+    for _ in range(1200):
+        for i in traffic:
+            if i not in e.trips and (e.tick + i) % 25 == 0 and e.ships.status[i] != ShipStatus.LOST:
+                e.go_to(i, int(rng.choice(rocks[:20])), 0.8)
+        if e.tick % 40 == 0:
+            host = int(rng.choice(hosts))
+            c, v = e.bodies.state(float(e.tick), host)
+            throw(c[0], v[0], e.bodies.radius[host] + 4.0, 0.4)
+            ship = int(rng.choice(traffic))
+            throw(e.ships.pos[ship].copy(), e.ships.vel[ship].copy(), 4.0, 0.5)
+        if e.tick % 300 == 0:
+            throw(np.zeros(2), np.zeros(2), e.bodies.radius[0] + 20.0, 2.0)
+            throw(np.zeros(2), np.zeros(2), e.scenario.boundary - 5.0, -2.0)
+        trace.step()
+    return trace
+
+
+CASES = [(pilot, "base", 1), (pilot, "base", 2), (pilot, "planetary", 1), (pilot, "planetary", 2),
+         (accidents, "base", 1), (accidents, "planetary", 2)]
+
+
+def run(case: tuple) -> tuple[str, Counter]:
+    kind, name, seed = case
+    trace = kind(name, seed)
+    return f"{kind.__name__} {name} {seed}: {trace.hash.hexdigest()}", trace.kinds
+
+
+if __name__ == "__main__":
+    seen = Counter()
+    with ProcessPoolExecutor(len(CASES)) as pool:
+        for line, kinds in pool.map(run, CASES):
+            print(line)
+            seen += kinds
+    print("events:", dict(sorted(seen.items())))
+    if missing := KINDS - seen.keys():
+        raise SystemExit(f"never happened: {sorted(missing)}")
