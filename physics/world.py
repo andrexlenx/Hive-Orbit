@@ -1,0 +1,111 @@
+"""The state of the world, and what every part of the engine needs to know or do about it.
+
+Only this module knows how a ship gives up what it holds: a trip, a place, a partner.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from .bodies import BodySystem
+from .docking import Harbor
+from .legs import Trip
+from .orbits import Vectors
+from .scenario import Scenario
+from .ships import Ships, ShipStatus
+from .swarm import DysonRing
+
+GONE = (ShipStatus.LOST,)
+STILL = (ShipStatus.PARKED, ShipStatus.DOCKED)
+FIXED = (*STILL, ShipStatus.INSTALLED)
+GUIDED_PACE = 0.8
+
+
+@dataclass(frozen=True)
+class Event:
+    tick: int
+    kind: str
+    ship: int
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+class World:
+    def __init__(self, scenario: Scenario) -> None:
+        self.scenario = scenario
+        self.tick = 0
+        self.bodies = BodySystem(scenario.bodies)
+        self.ships = Ships()
+        self.trips: dict[int, Trip] = {}  # by ship
+        self.harbors = {i: Harbor() for i, b in enumerate(scenario.bodies) if b.kind == "station"}
+        self.ring = DysonRing(scenario.ring, self.bodies) if scenario.ring else None
+        self.asteroids = np.array([i for i, b in enumerate(scenario.bodies) if b.mu == 0])  # and stations
+        self.harvested = 0.0  # energy gathered by the collectors so far
+        self.pending: list[Event] = []  # raised between two ticks
+        # expected motion of the derelicts, by ship: whatever moves one of them must drop it
+        self.drifts: dict[int, tuple[int, list[Vectors], list[Vectors]]] = {}
+
+    def sites(self, asteroid: int) -> int:
+        """How many ships can work on an asteroid at the same time."""
+        return max(1, round(self.bodies.radius[asteroid] * self.scenario.parameters.sites_per_radius))
+
+    def cargo(self, ship: int) -> float:
+        return float(self.ships.mass[ship] - self.scenario.hulls[self.ships.hull[ship]].empty_mass)
+
+    def has_trip(self) -> NDArray[np.bool_]:
+        out = np.zeros(len(self.ships), bool)
+        out[list(self.trips)] = True
+        return out
+
+    def guided(self) -> NDArray[np.bool_]:
+        """Ships on a reserved lane right now."""
+        out = np.zeros(len(self.ships), bool)
+        for i, t in self.trips.items():
+            out[i] = t.guided[min(self.tick - t.start, t.duration)]
+        return out
+
+    def helper(self, derelict: int) -> int:
+        """Ship that is beside a derelict, or on its way to it. -1 if there is none."""
+        found = np.flatnonzero(self.ships.partner == derelict)
+        return int(found[0]) if found.size else -1
+
+    def max_acc(self, ships: NDArray[np.int64]) -> NDArray[np.float64]:
+        thrust = np.array([self.scenario.hulls[self.ships.hull[i]].thrust for i in ships])
+        return thrust / self.ships.mass[ships]
+
+    def guided_limit(self, ship: int) -> float:
+        return GUIDED_PACE * float(self.max_acc(np.array([ship]))[0])
+
+    def abandon(self, ship: int) -> None:
+        """Forget the trip and free every place held."""
+        self.trips.pop(ship, None)
+        self.ships.thrust[ship] = 0.0
+        self.ships.body[ship] = self.ships.partner[ship] = -1
+        self.drifts.pop(ship, None)
+        for harbor in self.harbors.values():
+            harbor.release(ship)
+        if self.ring is not None:
+            self.ring.release(ship)
+
+    def rest(self, ship: int, status: ShipStatus, offset: Vectors, body: int = -1, partner: int = -1) -> None:
+        s = self.ships
+        s.thrust[ship] = 0.0
+        s.status[ship], s.body[ship], s.partner[ship], s.offset[ship] = status, body, partner, offset
+
+    def occupied(self, but: int) -> list[int]:
+        """Asteroids with a ship beside them, or on its way there."""
+        s = self.ships
+        found = {int(b) for i, b in enumerate(s.body) if b >= 0 and i != but}
+        found |= {t.target for i, t in self.trips.items() if t.target >= 0 and i != but}
+        return sorted(found - self.harbors.keys())
+
+    def berths(self, body: int, but: int) -> Vectors:
+        """Places beside a body that ships occupy or are heading for."""
+        s = self.ships
+        held = [s.offset[i] for i in np.flatnonzero((s.body == body) & (s.status == ShipStatus.PARKED))
+                if i != but and i not in self.trips]
+        held += [t.offset for i, t in self.trips.items() if t.target == body and i != but]
+        return np.array(held).reshape(-1, 2)
