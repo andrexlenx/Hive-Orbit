@@ -83,6 +83,15 @@ engine.exchange(hauler, derelict, energy=2, cargo=1)
 
 The derelict receives `energy * transfer_efficiency`. This parameter of the scenario, together with `ship_value`, makes recovery more or less worthwhile.
 
+## Drawings on the map
+
+`web/src/sprites.ts` turns the SVG files of `web/src/art/` into textures. Each one starts 512 pixels wide and is redrawn at 1024 or 2048 when it grows on screen. From afar, and while a drawing loads, the map shows simple icons.
+
+- Drawings keep the proportions of the engine: a Hauler fits the terminal where it docks.
+- Planets and asteroids are lit from the side of the star.
+- Planets take the drawing with their name, moons share the one of the Moon. A planet without a drawing keeps its icon.
+- Nothing is animated yet, and engine flames are hidden.
+
 ## Adding a planet or a moon
 
 Add an entry to `bodies` in the scenario file, with sizes at world scale 1:
