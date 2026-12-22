@@ -107,7 +107,7 @@ engine.power(), engine.harvested           # energy per tick, energy gathered so
 - Drawings keep the proportions of the engine: a Hauler fits the terminal where it docks.
 - Planets and asteroids are lit from the side of the star.
 - Planets take the drawing with their name, moons share the one of the Moon. A planet without a drawing keeps its icon.
-- The wings of a collector unfold as it opens. Nothing else is animated yet, and engine flames are hidden.
+- A miner puts out its legs and its drill beside an asteroid, and a collector opens its wings in its slot. Nothing else is animated yet, and engine flames are hidden.
 - From afar the Dyson ring is a line, bright where the collectors are.
 
 ## Adding a planet or a moon

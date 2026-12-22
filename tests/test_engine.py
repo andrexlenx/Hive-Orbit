@@ -139,3 +139,14 @@ def test_constant_thrust():
         e.step()
     assert e.ships.vel[i, 0] == pytest.approx(0.1, rel=1e-3)
     assert e.ships.heading[i] == pytest.approx(0.0)
+
+
+def test_a_ship_beside_an_asteroid_turns_its_nose_to_it():
+    e = engine("base")
+    asteroid = next(i for i, b in enumerate(e.scenario.bodies) if b.kind == "asteroid")
+    i = e.add_parked_ship("miner", asteroid, angle=1.0)
+    for _ in range(20):
+        e.step()
+    to_centre = e.bodies.state(float(e.tick), asteroid)[0][0] - e.ships.pos[i]
+    nose = np.array([np.cos(e.ships.heading[i]), np.sin(e.ships.heading[i])])
+    assert nose @ to_centre / np.linalg.norm(to_centre) == pytest.approx(1.0)

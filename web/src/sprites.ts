@@ -8,23 +8,38 @@ const FILES = import.meta.glob<string>("./art/*.svg", { query: "?url", import: "
 const SIZES = [512, 1024, 2048]; // widths in pixels
 /** Where the light comes from in the drawings, as an angle on screen: the upper left. */
 const DRAWN_LIGHT = Math.atan2(-200, -180);
-/** How far the wings of a Dyson segment turn to fold (see art/README.md). */
-const WING_FOLD = 92.8 * Math.PI / 180;
 
 interface Drawing {
   file: string;
   size: number; // canvas units that match one unit of the node: a body radius or a ship length
   remove?: string[]; // parts that belong to the scene around the subject
+  folding?: Folding[]; // parts that come out from under the subject
+  backwards?: boolean; // drawn with its nose to the left
 }
 
-/** What to draw of a drawing: everything, everything without some parts, or one part alone. */
-type Cut = { without?: string[]; only?: string };
+/** A part that moves between the place it is drawn at and the one in its `data-stowed`. */
+interface Folding {
+  part: string;
+  inside?: string; // the folding part that carries it
+  from: number; // stretch of the deployment, from 0 to 1, in which it moves
+  to: number;
+}
+
+// the legs reach the rock first, then the drill comes out; the other way round to leave
+const LEGS = { from: 0, to: 0.55 }, DRILL = { from: 0.55, to: 1 };
 
 const SHIPS: Record<string, Drawing> = {
   hauler: { file: "Hauler", size: 1220, remove: ["exhaust"] },
-  miner: { file: "Miner", size: 1220, remove: ["exhaust", "asteroid", "effects"] },
+  miner: { file: "Miner", size: 1220, remove: ["exhaust", "asteroid", "effects"], folding: [
+    { part: "drill", ...DRILL },
+    { part: "leg-port", ...LEGS }, { part: "leg-port-shin", inside: "leg-port", ...LEGS },
+    { part: "leg-starboard", ...LEGS }, { part: "leg-starboard-shin", inside: "leg-starboard", ...LEGS },
+  ] },
+  // its nose is the side of the panels, sized by its length along the ring
+  collector: { file: "DysonSegment", size: 760, remove: ["exhaust", "sun"], backwards: true, folding: [
+    { part: "wing-up", from: 0, to: 1 }, { part: "wing-down", from: 0, to: 1 },
+  ] },
 };
-const COLLECTOR: Drawing = { file: "DysonSegment", size: 760, remove: ["exhaust", "sun"] };
 // long asteroids reach the edge of their contact circle only with the tips
 const ASTEROIDS: Record<string, Drawing> = {
   C: { file: "AsteroidCarbon", size: 400 },
@@ -43,12 +58,19 @@ function drawingOf(b: Body): Drawing | null {
   }
 }
 
-/** One drawing, or a cut of it, at the sharpest size asked so far. */
+/** What a texture shows: the drawing without its folding parts, a planet without its lighting,
+ * the lighting alone, or one folding part alone. */
+type Portion = "all" | "unlit" | "lighting" | Folding;
+
+const pixels = (text = "") => text.split(" ").map(parseFloat);
+
+/** One portion of a drawing, at the sharpest size asked so far. */
 class Art {
   texture: Texture | null = null;
-  width = 1; // of the canvas of the drawing
-  anchor = { x: 0.5, y: 0.5 }; // the centre of the subject, or the pivot of a part cut alone
-  offset = { x: 0, y: 0 }; // from the centre of the subject to that pivot, in canvas units
+  width = 1; // of the canvas of the drawing, or of the part alone
+  anchor = { x: 0.5, y: 0.5 }; // the centre of the subject, or the pivot of the part
+  pivot = { x: 0, y: 0 }; // the same point, in canvas units
+  stowed = { x: 0, angle: 0 }; // how a folding part moves to go under the subject
   flattening = 1; // height over width of a planet squashed by its spin
   private svg: SVGSVGElement | null = null;
   private level = -1;
@@ -56,11 +78,11 @@ class Art {
   private closed = false;
   private readonly textures: Texture[] = [];
   private readonly drawing: Drawing;
-  private readonly cut: Cut;
+  private readonly portion: Portion;
 
-  constructor(drawing: Drawing, cut: Cut) {
+  constructor(drawing: Drawing, portion: Portion) {
     this.drawing = drawing;
-    this.cut = cut;
+    this.portion = portion;
   }
 
   /** Ask for a texture at least `pixels` wide. The one at hand stays in use until it is ready. */
@@ -109,17 +131,16 @@ class Art {
     const part = (name: string) => svg.querySelector<SVGElement>(`[data-part="${name}"]`);
     const { width, height } = svg.viewBox.baseVal;
     const main = part("ship") ?? part("station") ?? part("globe") ?? part("asteroid");
-    const pivot = (e: SVGElement | null): [number, number] => {
-      const [x, y] = (e?.style.transformOrigin ?? "").split(" ").map(parseFloat);
-      return x && y ? [x, y] : [width / 2, height / 2];
-    };
-    const alone = this.cut.only ? part(this.cut.only) : null;
-    const [cx, cy] = pivot(main), [x, y] = pivot(alone ?? main);
+    const [x = width / 2, y = height / 2] = pixels(main?.style.transformOrigin).filter(Number.isFinite);
     this.width = width;
+    this.pivot = { x, y };
     this.anchor = { x: x / width, y: y / height };
-    this.offset = { x: x - cx, y: y - cy };
-    for (const name of ["background", ...this.drawing.remove ?? [], ...this.cut.without ?? []]) part(name)?.remove();
-    if (alone) {
+    for (const name of ["background", ...this.drawing.remove ?? []]) part(name)?.remove();
+    const alone = typeof this.portion === "object" ? part(this.portion.part) : null;
+    for (const { part: name } of this.drawing.folding ?? []) if (!part(name)?.contains(alone)) part(name)?.remove();
+    if (alone) this.isolate(svg, alone);
+    if (this.portion === "unlit") part("lighting")?.remove();
+    if (this.portion === "lighting") {
       // the light is drawn on a round planet, turned, and only then squashed with it
       const squashed = main?.querySelector<SVGElement>(':scope > g[transform*="scale"]');
       const ratio = /scale\(1,\s*([\d.]+)\)/.exec(squashed?.getAttribute("transform") ?? "")?.[1];
@@ -127,11 +148,32 @@ class Art {
         this.flattening = Number(ratio);
         squashed.removeAttribute("transform");
       }
-      for (let e: Element = alone; e !== svg && e.parentElement; e = e.parentElement) {
-        for (const sibling of [...e.parentElement.children]) if (sibling !== e && sibling.tagName !== "defs") sibling.remove();
-      }
+      const lighting = part("lighting");
+      for (const child of [...svg.children]) if (!child.contains(lighting) && child.tagName !== "defs") child.remove();
+      for (const p of svg.querySelectorAll("[data-part]")) if (!p.contains(lighting) && !lighting?.contains(p)) p.remove();
     }
     return svg;
+  }
+
+  /** Leave only one folding part, on a canvas as large as the part. */
+  private isolate(svg: SVGSVGElement, alone: SVGElement): void {
+    for (let e: Element = alone; e !== svg; e = e.parentElement!) {
+      for (const other of [...e.parentElement!.children]) if (other !== e && other.tagName !== "defs") other.remove();
+    }
+    const [x, y] = pixels(alone.style.transformOrigin);
+    if (x && y) this.pivot = { x, y };
+    const move = alone.dataset.stowed ?? "";
+    this.stowed = {
+      x: Number(/translateX\((.+)px\)/.exec(move)?.[1] ?? 0),
+      angle: Number(/rotate\((.+)deg\)/.exec(move)?.[1] ?? 0) * Math.PI / 180,
+    };
+    document.body.append(svg); // the browser measures only what is in the page
+    const box = (alone as SVGGElement).getBBox(), margin = 4; // for the strokes, that the box leaves out
+    svg.remove();
+    const width = box.width + 2 * margin, height = box.height + 2 * margin;
+    svg.setAttribute("viewBox", `${box.x - margin} ${box.y - margin} ${width} ${height}`);
+    this.width = width;
+    this.anchor = { x: (this.pivot.x - box.x + margin) / width, y: (this.pivot.y - box.y + margin) / height };
   }
 }
 
@@ -144,63 +186,50 @@ export class Gallery {
     if (!drawing) return null;
     if (b.kind === "asteroid") {
       const seed = b.shapeSeed ?? 0; // two asteroids of the same class do not look the same
-      return new Picture(drawing.size, [], { lit: this.art(drawing), tilt: (seed % 101) / 100 - 0.5, mirror: seed % 2 ? 1 : -1 });
+      return new Picture(drawing.size, [], this.art(drawing, "all"), (seed % 101) / 100 - 0.5, seed % 2 ? 1 : -1);
     }
     if (b.kind === "planet" || b.kind === "moon") {
-      return new Picture(drawing.size, [this.art(drawing, { without: ["lighting"] })], { lit: this.art(drawing, { only: "lighting" }) });
+      return new Picture(drawing.size, [this.art(drawing, "unlit")], this.art(drawing, "lighting"));
     }
-    return new Picture(drawing.size, [this.art(drawing)]);
+    return new Picture(drawing.size, [this.art(drawing, "all")]);
   }
 
   ship(hull: string): Picture | null {
-    if (hull === "collector") {
-      const wings = [this.art(COLLECTOR, { only: "wing-up" }), this.art(COLLECTOR, { only: "wing-down" })];
-      const picture = new Picture(COLLECTOR.size, [...wings, this.art(COLLECTOR, { without: ["wing-up", "wing-down"] })], { folding: true });
-      picture.node.rotation = Math.PI; // drawn with its panels, which are its nose, to the left
-      return picture;
-    }
     const drawing = SHIPS[hull];
-    return drawing ? new Picture(drawing.size, [this.art(drawing)]) : null;
+    if (!drawing) return null;
+    const picture = new Picture(drawing.size, [this.art(drawing, "all")]);
+    for (const f of drawing.folding ?? []) picture.addFolding(f, this.art(drawing, f));
+    if (drawing.backwards) picture.node.rotation = Math.PI;
+    return picture;
   }
 
   destroy(): void {
     for (const a of this.arts.values()) a.destroy();
   }
 
-  private art(d: Drawing, cut: Cut = {}): Art {
-    const key = `${d.file}:${cut.only ?? ""}:${cut.without ?? ""}`;
+  private art(d: Drawing, portion: Portion): Art {
+    const key = `${d.file}:${typeof portion === "object" ? portion.part : portion}`;
     let art = this.arts.get(key);
-    if (!art) this.arts.set(key, art = new Art(d, cut));
+    if (!art) this.arts.set(key, art = new Art(d, portion));
     return art;
   }
 }
 
-interface PictureOptions {
-  lit?: Art; // turns to face the star
-  tilt?: number; // of the lit layer, in radians
-  mirror?: 1 | -1;
-  folding?: boolean; // the first two layers are wings that turn as they open
-}
-
-/** What changes from frame to frame. */
-export interface Pose { lightAngle?: number; opening?: number }
-
-/** A drawing in the scene, made of one or more layers. */
+/** A drawing in the scene. What is `lit` turns to face the star, the rest does not. */
 export class Picture {
   readonly node = new Container();
   private readonly size: number;
   private readonly layers: { art: Art; sprite: Sprite }[] = [];
   private readonly turning: Container | null = null;
   private readonly squashed = new Container();
-  private readonly lit: Art | undefined;
+  private readonly lit: Art | null;
+  private readonly folding: { spec: Folding; art: Art; node: Container; carrier: Art }[] = [];
   private readonly tilt: number;
-  private readonly folding: boolean;
 
-  constructor(size: number, still: Art[], { lit, tilt = 0, mirror = 1, folding = false }: PictureOptions = {}) {
+  constructor(size: number, still: Art[], lit: Art | null = null, tilt = 0, mirror = 1) {
     this.size = size;
     this.lit = lit;
     this.tilt = tilt;
-    this.folding = folding;
     for (const art of still) this.node.addChild(this.layer(art));
     if (lit) {
       const sprite = this.layer(lit);
@@ -213,9 +242,19 @@ export class Picture {
     }
   }
 
-  /** `unit` is the length in pixels of a body radius or of a ship. Returns false while the
-   * drawing is not ready. */
-  update(unit: number, resolution: number, { lightAngle = 0, opening = 1 }: Pose = {}): boolean {
+  /** Add a part that moves, below the rest. What carries it must come first. */
+  addFolding(spec: Folding, art: Art): void {
+    const carrier = this.folding.find((f) => f.spec.part === spec.inside);
+    const node = new Container();
+    node.addChild(this.layer(art));
+    if (carrier) carrier.node.addChild(node);
+    else this.node.addChildAt(node, 0);
+    this.folding.push({ spec, art, node, carrier: carrier?.art ?? this.layers[0]!.art });
+  }
+
+  /** `unit` is the length in pixels of a body radius or of a ship, `deployed` how far out the
+   * folding parts are, from 0 to 1. Returns false while the drawing is not ready. */
+  update(unit: number, resolution: number, lightAngle = 0, deployed = 0): boolean {
     let ready = true;
     this.node.scale.set(unit / this.size);
     for (const { art, sprite } of this.layers) {
@@ -226,17 +265,17 @@ export class Picture {
         sprite.texture = art.texture;
         sprite.anchor.set(art.anchor.x, art.anchor.y);
         sprite.scale.set(art.width / art.texture.width);
-        sprite.position.set(art.offset.x, art.offset.y);
       }
-    }
-    if (this.folding) {
-      const fold = (1 - opening) * WING_FOLD;
-      this.layers[0]!.sprite.rotation = fold;
-      this.layers[1]!.sprite.rotation = -fold;
     }
     if (this.turning) {
       this.turning.rotation = lightAngle + this.tilt;
       this.squashed.scale.y = this.lit!.flattening;
+    }
+    for (const { spec, art, node, carrier } of this.folding) {
+      const t = Math.min(Math.max((deployed - spec.from) / (spec.to - spec.from), 0), 1);
+      const folded = 1 - t * t * (3 - 2 * t); // starts and stops gently
+      node.position.set(art.pivot.x - carrier.pivot.x + art.stowed.x * folded, art.pivot.y - carrier.pivot.y);
+      node.rotation = art.stowed.angle * folded;
     }
     return ready;
   }
