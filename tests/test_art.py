@@ -24,6 +24,9 @@ def test_structure(path):
     assert all(re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", n) for n in names)
     # animations set transform and opacity, so a part must not have its own
     assert not [n for e, n in zip(parts, names) if "transform" in e.attrib or "opacity" in e.attrib]
+    # the map understands only these two moves (web/src/sprites.ts)
+    stowed = [e.get("data-stowed") for e in root.iter() if "data-stowed" in e.attrib]
+    assert all(re.fullmatch(r"translateX\(-?[\d.]+px\)|rotate\(-?[\d.]+deg\)", s) for s in stowed)
     # everything drawn belongs to a part, and removing the first one leaves a transparent background
     drawn = [e for e in root if e.tag.split("}")[1] not in ("title", "defs")]
     assert all("data-part" in e.attrib for e in drawn)

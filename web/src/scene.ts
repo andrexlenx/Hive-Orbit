@@ -25,10 +25,12 @@ const MAX_ZOOM = 220; // pixels per unit
 // Below these sizes in pixels the Orbit drawings are a blur: a simple icon reads better.
 const DETAIL_RADIUS_PX: Record<BodyKind, number> = { star: 0, planet: 5, moon: 5, asteroid: 14, station: 12 };
 const DETAIL_SHIP_LENGTH_PX = 18;
+const DEPLOY_TICKS = 20; // for a miner to put out its legs and its drill, or to take them back
 
 /** Something on the map: an icon from afar, and while its drawing loads, then the drawing. */
 interface Item { node: Container; icon: Container; picture: Picture | null }
 interface BodyNode extends Item { label: Text | null }
+interface ShipNode extends Item { deployed: number } // legs and drill: 0 under the hull, 1 at work
 
 function item(icon: Container, picture: Picture | null): Item {
   const node = new Container();
@@ -38,8 +40,10 @@ function item(icon: Container, picture: Picture | null): Item {
 }
 
 /** Choose between icon and drawing, and size the chosen one. `unit` is in pixels. */
-function showItem({ icon, picture }: Item, unit: number, detailed: boolean, resolution: number, lightAngle?: number): void {
-  const drawn = detailed && !!picture?.update(unit, resolution, lightAngle);
+function showItem(
+  { icon, picture }: Item, unit: number, detailed: boolean, resolution: number, lightAngle?: number, deployed?: number,
+): void {
+  const drawn = detailed && !!picture?.update(unit, resolution, lightAngle, deployed);
   icon.visible = !drawn;
   if (picture) picture.node.visible = drawn;
 }
@@ -133,7 +137,7 @@ export class Scene {
   private readonly marker = new Graphics();
   private readonly labelLayer = new Container();
   private bodyNodes: BodyNode[] = [];
-  private readonly shipNodes = new Map<number, Item>();
+  private readonly shipNodes = new Map<number, ShipNode>();
   private readonly gallery = new Gallery();
   private lastFrame: Frame | null = null;
   private readonly listeners = new AbortController();
@@ -254,6 +258,7 @@ export class Scene {
   private render(): void {
     const world = this.world, f = world?.frame(performance.now());
     if (!world || !f) return;
+    const elapsed = Math.max(f.tick - (this.lastFrame?.tick ?? f.tick), 0);
     this.lastFrame = f;
     const selected = this.position(this.selection, f);
     if (this.following && selected) this.center = { x: selected.x, y: selected.y };
@@ -281,14 +286,16 @@ export class Scene {
       let drawn = this.shipNodes.get(s.id);
       if (!drawn) {
         const hull = world.init.ships[s.id]?.hull ?? "hauler";
-        drawn = item(drawShip(hull), this.gallery.ship(hull));
+        drawn = { ...item(drawShip(hull), this.gallery.ship(hull)), deployed: 0 };
         this.shipLayer.addChild(drawn.node);
         this.shipNodes.set(s.id, drawn);
       }
       const { node, icon } = drawn, p = this.toScreen(s), length = this.shipLengthPx();
       node.position.set(p.x, p.y);
       icon.scale.set(length);
-      showItem(drawn, length, length >= DETAIL_SHIP_LENGTH_PX, resolution);
+      const working = s.status === SHIP_STATUS.parked && world.init.bodies[s.parkedAt]?.kind === "asteroid";
+      drawn.deployed = Math.min(Math.max(drawn.deployed + (working ? elapsed : -elapsed) / DEPLOY_TICKS, 0), 1);
+      showItem(drawn, length, length >= DETAIL_SHIP_LENGTH_PX, resolution, 0, drawn.deployed);
       node.rotation = -s.heading;
       node.tint = s.status === SHIP_STATUS.lost ? COLOR.lost : s.status === SHIP_STATUS.derelict ? COLOR.derelict : 0xffffff;
     }

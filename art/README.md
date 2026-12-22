@@ -7,13 +7,14 @@ pip install -e ".[art]"
 python art/make_all.py        # or one of them: python art/make_hauler.py
 ```
 
-At rest, every drawing looks the same as the original, pixel for pixel.
+At rest, every drawing looks the same as the original, pixel for pixel. The one exception is the `Miner`: its legs now come out from under the hull, not from on top of it.
 
 ## Rules every drawing follows
 
 - A part is a group with a unique `data-part` name. A part can contain other parts.
 - A part has no `transform` or `opacity` of its own, so an animation can set both freely.
 - A part that turns or stretches has its pivot in its style, as `transform-origin`, in canvas units.
+- A part that folds away has the transform that does it in `data-stowed`: one `translateX(..px)` or `rotate(..deg)`. The `Miner` is the only drawing that uses it, for the drill and the legs. Stowed, they are hidden by the hull.
 - `background` (space, stars, distant asteroids) comes first. Remove it for a transparent drawing.
 - Everything visible at the top level is a part. Drawn one by one in order, the top-level parts rebuild the picture, so each can become a texture.
 - Ids start with the name of the drawing, so several drawings can share a page.
@@ -29,13 +30,15 @@ With the SVG inline in the page, CSS is enough. The pivot is already set:
 @keyframes turn { to { transform: rotate(360deg); } }
 ```
 
+On the map, `web/src/sprites.ts` gives each moving part its own texture. A miner beside an asteroid puts out its legs, then its drill, and takes them back when it leaves.
+
 ## Parts
 
 | Drawing | Parts to animate |
 | --- | --- |
 | Ships | `exhaust-*` (stretch with thrust), `nozzle-glow-*`, `reactor-ring`, `reactor-glow`, `light-*` |
 | `Hauler` | `cargo-1` to `cargo-10` (hide for an empty hold), `sensor-port`, `sensor-starboard`, `cockpit` |
-| `Miner` | `drill-flutes` (slide by 30 along x to spin the drill), `drill-boom`, `drill-motor`, `drill-head`, `drill-sparks`, `drill-heat`, `leg-*` and `leg-*-shin`. Remove `asteroid` and `effects` for the ship alone |
+| `Miner` | `drill-flutes` (slide by 30 along x to spin the drill), `drill` (all of it; holds `drill-boom`, `drill-motor` and `drill-head`), `drill-sparks`, `drill-heat`, `leg-*` and `leg-*-shin`. Remove `asteroid` and `effects` for the ship alone |
 | Dyson segments | `wing-up`, `wing-down`, `radiator-*`, `*-glints`. Turn the wings of `DysonSegment` by 92.8 and -92.8 degrees to fold them. Remove `sun` for the segment alone |
 | Stations | `docking-lights-*`, `docking-port-glow-*`, `solar-array-*-panel-*`, `light-*` |
 | `Station`, `MegaStation` | `furnace-ring`, `furnace-glow` |
