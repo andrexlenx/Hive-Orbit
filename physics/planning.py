@@ -10,7 +10,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from . import docking
-from .geometry import apart, polar, rotate, turn_between
+from .geometry import apart, nearest, polar, rotate, turn_between
 from .guidance import GRID, Planner, Target, around
 from .integrator import advance
 from .legs import Leg, Trip, join, line
@@ -21,6 +21,7 @@ from .world import GONE, GUIDED_PACE, STILL, World
 
 BERTH_SPACING = 2.6  # between the centres of two ships parked side by side
 MEETING_GAP = 0.4  # between two hulls that exchange energy or cargo
+QUEUE_GAP = 0.1  # the same when one is behind the other on an asteroid
 MEETING_HORIZON = 2000  # a ship does not chase a derelict for longer than this
 
 
@@ -48,8 +49,8 @@ class Planning:
                 return [distance * columns[c] for c in np.argsort(-(columns @ side), kind="stable")
                         if harbor.open_ring(int(c), arrival) is not None]
         else:
-            taken = w.berths(target, but=ship)
-            if len(taken) >= w.sites(target):
+            taken, free = w.room(ship, target)
+            if not free:
                 return None
 
             if landing is not None:  # above the places where the ground is good
@@ -72,16 +73,44 @@ class Planning:
     def estimate_meeting(self, ship: int, other: int, pace: float) -> Trip | None:
         """See `Engine.estimate_meeting`."""
         w, s = self.world, self.world.ships
-        if s.status[other] != ShipStatus.DERELICT or ship == other:
-            return None
-        if w.helper(other) not in (-1, ship):
+        if ship == other or w.helper(other) not in (-1, ship):
             return None  # somebody else is taking care of it
+        if w.on_asteroid(other):
+            return self._estimate_transfer(ship, other, pace)
+        if s.status[other] != ShipStatus.DERELICT:
+            return None
         distance = float(s.radius[ship] + s.radius[other] + MEETING_GAP)
 
         def places(side: Vectors, arrival: int) -> list[Vectors]:
             return around(side, distance, np.zeros((0, 2)), 0.0)
 
         target = Target(lambda t: self._drift(other, t), distance, places, horizon=MEETING_HORIZON)
+        return self._plan(ship, target, pace, None, partner=other)
+
+    def alongside(self, ship: int, other: int) -> Vectors:
+        """Where a ship stops to trade with one on an asteroid, in the frame of the asteroid:
+        behind it, or on top of it if a third ship is in the way."""
+        w, s = self.world, self.world.ships
+        size = s.radius[ship] + s.radius[other]
+        behind = s.offset[other] - polar(size + QUEUE_GAP, s.nose[other])
+        others = w.berths(int(s.body[other]), {ship, other})
+        room = nearest(behind, np.array(list(others.values())).reshape(-1, 2))
+        return behind if room >= size + QUEUE_GAP else s.offset[other].copy()
+
+    def _estimate_transfer(self, ship: int, other: int, pace: float) -> Trip | None:
+        w, s = self.world, self.world.ships
+        body, place = int(s.body[other]), self.alongside(ship, other)
+        r = float(np.linalg.norm(place))
+        distance = max(self.planner.hover_distance(body, s.radius[ship]), r)
+
+        def states(t: NDArray[np.int64]) -> tuple[Vectors, Vectors]:
+            p, v = w.bodies.state(t.astype(float), body)
+            return p[:, 0], v[:, 0]
+
+        def places(side: Vectors, arrival: int) -> list[Vectors]:
+            return [rotate(place * distance / r, w.bodies.facing(float(arrival), body)[0])]
+
+        target = Target(states, distance, places, body, final=(place, float(s.nose[other])))
         return self._plan(ship, target, pace, None, partner=other)
 
     def estimate_slot(self, ship: int, slot: int, pace: float) -> Trip | None:
@@ -123,7 +152,9 @@ class Planning:
         w = self.world
         size = 2 * w.ships.radius[ship] + 0.1
         for other in w.trips.values():
-            if other.ship == ship or not other.guided.any() or other.target != station and other.partner >= 0:
+            if ship in (other.ship, other.partner) or not other.guided.any():
+                continue
+            if other.target != station and other.partner >= 0:
                 continue
             k = np.minimum(w.tick - other.start + np.arange(len(pos)), other.duration)
             if np.linalg.norm(pos - other.pos[k], axis=1).min() < size:
@@ -155,14 +186,17 @@ class Planning:
             legs.append(self.planner.absolute(out, here, tick))
             if harbor.bay == ship and not self.lane_clear(ship, here, legs[0].pos):
                 return None  # the lane of the bay crosses the inner circle
-        elif resting and w.landing_height(ship, here) is not None:
+        elif resting and self._needs_lane(ship, here):
             up = s.offset[ship] * (self.planner.hover_distance(here, s.radius[ship]) / np.linalg.norm(s.offset[ship]))
             legs.append(self.planner.absolute(line(s.offset[ship], up, pace * max_acc, assisted=False), here, tick))
+            if not self.lane_clear(ship, here, legs[0].pos):
+                return None  # another one is leaving from here
         if legs:
             p, v, tick = legs[0].pos[-1], legs[0].vel[-1], tick + legs[0].duration
+        beside = np.array(list(w.berths(here, w.company(ship)).values())).reshape(-1, 2) if resting else None
         found = self.planner.plan(
             p, v, tick, target, max_acc, pace, s.radius[ship], w.scenario.boundary,
-            start_body=here if resting else -1, beside=w.berths(here, but=ship) if resting else None,
+            start_body=here if resting else -1, beside=beside,
             occupied=w.occupied(ship),
         )
         if found is None:
@@ -183,14 +217,23 @@ class Planning:
             offset = docking.slot_position(column, ring)
         elif target.body >= 0:
             offset = rotate(offset, -w.bodies.facing(float(arrival), target.body)[0])
-            landing = w.landing_height(ship, target.body)
-            if landing is not None:
-                sites, above = w.ground.sites(target.body, landing), offset
-                k = int(np.argmax(sites.places @ above / np.linalg.norm(sites.places, axis=1)))
-                offset, nose = sites.places[k], float(sites.noses[k])
+            landing, final = w.landing_height(ship, target.body), target.final
+            if final is None and landing is not None:
+                sites = w.ground.sites(target.body, landing)
+                k = int(np.argmax(sites.places @ offset / np.linalg.norm(sites.places, axis=1)))
+                final = sites.places[k], float(sites.noses[k])
+            if final is not None:
+                above, (offset, nose) = offset, final
                 down = line(above, offset, pace * max_acc, assisted=False)
                 legs.append(self.planner.absolute(down, target.body, arrival))
         return self.assemble(ship, legs, offset, mass, target.body, partner, slot, ring_slot=ring_slot, nose=nose)
+
+    def _needs_lane(self, ship: int, body: int) -> bool:
+        """Whether a ship leaves an asteroid by climbing first: from the ground, from beside
+        another ship, or from anywhere so low that the asteroid would push it away."""
+        w, s = self.world, self.world.ships
+        low = np.linalg.norm(s.offset[ship]) < w.bodies.radius[body] + s.radius[ship]
+        return bool(low or s.partner[ship] >= 0 or w.landing_height(ship, body) is not None)
 
     def _drift(self, ship: int, ticks: NDArray[np.int64]) -> tuple[Vectors, Vectors]:
         """Where a derelict will be at some ticks, all multiples of GRID."""

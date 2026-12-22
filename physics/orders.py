@@ -12,7 +12,7 @@ from .geometry import apart, polar
 from .legs import Leg, Trip, line
 from .planning import BERTH_SPACING, Planning
 from .ships import ShipStatus
-from .world import Event, World
+from .world import APART, Event, World
 
 BAY_CLEARANCE = 1.5  # nothing nearer than this to the centre of the bay when a ship appears
 
@@ -74,6 +74,7 @@ class Orders:
         if trip is None or trip.start != w.tick or not self._still_free(trip):
             return None
         s, i = w.ships, trip.ship
+        self._warn_visitor(i)
         w.abandon(i)
         s.status[i] = ShipStatus.IN_FLIGHT
         s.partner[i] = trip.partner
@@ -85,6 +86,16 @@ class Orders:
             w.ring.slots[trip.ring_slot] = i
         w.trips[i] = trip
         return trip
+
+    def _warn_visitor(self, ship: int) -> None:
+        """A ship on its way to one that leaves an asteroid is told at once. Its trip goes on, so
+        that it can choose what to do."""
+        w, visitor = self.world, self.world.helper(ship)
+        if visitor not in w.trips or not w.on_asteroid(ship):
+            return
+        if np.linalg.norm(w.ships.pos[visitor] - w.ships.pos[ship]) > APART:
+            w.ships.partner[visitor] = -1
+        w.pending.append(Event(w.tick, "partner_left", visitor, {"other": ship}))
 
     def dock(self, ship: int, terminal: int) -> Trip | None:
         """See `Engine.dock`."""
@@ -102,8 +113,9 @@ class Orders:
     def exchange(self, ship: int, other: int, energy: float, cargo: float) -> bool:
         """See `Engine.exchange`."""
         w, s = self.world, self.world.ships
-        beside = s.status[ship] == ShipStatus.PARKED and s.partner[ship] == other
-        if not beside or s.status[other] != ShipStatus.DERELICT:
+        derelict = s.status[other] == ShipStatus.DERELICT
+        beside = s.status[ship] == ShipStatus.PARKED and s.partner[ship] == other and ship not in w.trips
+        if not beside or not (derelict or w.on_asteroid(other)):
             return False
         hold = w.scenario.hulls[s.hull[ship]].capacity - w.cargo(ship)
         eps = 1e-9
@@ -114,9 +126,9 @@ class Orders:
         s.energy[other] = min(s.energy[other] + received, s.energy_capacity[other])
         s.mass[ship] += cargo
         s.mass[other] -= cargo
-        if energy > 0:
+        if derelict and energy > 0:
             s.status[other] = ShipStatus.IN_FLIGHT
-        w.pending.append(Event(w.tick, "exchange", ship, {
+        w.pending.append(Event(w.tick, "exchange" if derelict else "transfer", ship, {
             "other": other, "energy": float(energy), "cargo": float(cargo),
         }))
         return True
@@ -139,10 +151,14 @@ class Orders:
         if trip.ring_slot >= 0:
             return w.ring.slots[trip.ring_slot] in (docking.FREE, trip.ship)
         if trip.partner >= 0:
-            alone = w.helper(trip.partner) in (-1, trip.ship)
-            return w.ships.status[trip.partner] == ShipStatus.DERELICT and alone
-        taken = w.berths(trip.target, but=trip.ship)
-        return len(taken) < w.sites(trip.target) and apart(trip.offset, taken) >= BERTH_SPACING
+            if w.helper(trip.partner) not in (-1, trip.ship):
+                return False
+            if trip.target < 0:
+                return w.ships.status[trip.partner] == ShipStatus.DERELICT
+            return w.on_asteroid(trip.partner) and np.allclose(
+                self.planning.alongside(trip.ship, trip.partner), trip.offset)
+        taken, free = w.room(trip.ship, trip.target)
+        return free and apart(trip.offset, taken) >= BERTH_SPACING
 
     def _guided_trip(
         self, ship: int, station: int, leg: Leg, slot: tuple[int, int] | None = None,

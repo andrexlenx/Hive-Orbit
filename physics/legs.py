@@ -41,7 +41,7 @@ class Trip:
     """A plan. Row k of the tables is the state at tick start + k."""
 
     ship: int
-    target: int  # body where the trip ends, -1 if it ends beside a ship or in the Dyson ring
+    target: int  # body where the trip ends, -1 if it ends beside a derelict or in the Dyson ring
     start: int
     energy: float
     offset: NDArray[np.float64]  # of the final place, in the frame of the target

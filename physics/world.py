@@ -24,6 +24,7 @@ GONE = (ShipStatus.LOST,)
 STILL = (ShipStatus.PARKED, ShipStatus.DOCKED)
 FIXED = (*STILL, ShipStatus.INSTALLED)
 GUIDED_PACE = 0.8
+APART = 2.6  # from here on, two ships that were together keep clear of each other as all do
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ class World:
         self.drifts: dict[int, tuple[int, list[Vectors], list[Vectors]]] = {}
 
     def sites(self, asteroid: int) -> int:
-        """How many ships can work on an asteroid at the same time."""
+        """See `Engine.sites`."""
         return max(1, round(self.bodies.radius[asteroid] * self.scenario.parameters.sites_per_radius))
 
     def cargo(self, ship: int) -> float:
@@ -76,10 +77,20 @@ class World:
             out[i] = t.assisted[min(self.tick - t.start, t.duration)]
         return out
 
-    def helper(self, derelict: int) -> int:
-        """Ship that is beside a derelict, or on its way to it. -1 if there is none."""
-        found = np.flatnonzero(self.ships.partner == derelict)
+    def helper(self, ship: int) -> int:
+        """Ship that is beside another one, or on its way to it. -1 if there is none."""
+        found = np.flatnonzero(self.ships.partner == ship)
         return int(found[0]) if found.size else -1
+
+    def on_asteroid(self, ship: int) -> bool:
+        """Whether a ship is at rest on an asteroid, or just above it."""
+        s = self.ships
+        beside = s.body[ship] >= 0 and s.body[ship] not in self.harbors
+        return bool(s.status[ship] == ShipStatus.PARKED and beside and ship not in self.trips)
+
+    def company(self, ship: int) -> set[int]:
+        """A ship and the ones that it can overlap, because they are together."""
+        return {ship, int(self.ships.partner[ship]), self.helper(ship)} - {-1}
 
     def max_acc(self, ships: NDArray[np.int64]) -> NDArray[np.float64]:
         thrust = np.array([self.scenario.hulls[self.ships.hull[i]].thrust for i in ships])
@@ -120,10 +131,19 @@ class World:
         found |= {t.target for i, t in self.trips.items() if t.target >= 0 and i != but}
         return sorted(found - self.harbors.keys())
 
-    def berths(self, body: int, but: int) -> Vectors:
-        """Places that ships occupy or are heading for, in the frame of the body."""
+    def berths(self, body: int, but: set[int]) -> dict[int, Vectors]:
+        """Places that ships occupy or are heading for, in the frame of the body, by ship."""
         s = self.ships
-        held = [s.offset[i] for i in np.flatnonzero((s.body == body) & (s.status == ShipStatus.PARKED))
-                if i != but and i not in self.trips]
-        held += [t.offset for i, t in self.trips.items() if t.target == body and i != but]
-        return np.array(held).reshape(-1, 2)
+        held = {int(i): s.offset[i] for i in np.flatnonzero((s.body == body) & (s.status == ShipStatus.PARKED))
+                if i not in self.trips}
+        held |= {i: t.offset for i, t in self.trips.items() if t.target == body}
+        return {i: place for i, place in held.items() if i not in but}
+
+    def room(self, ship: int, body: int) -> tuple[Vectors, bool]:
+        """Places around an asteroid that a ship must keep away from, and whether there is one
+        left for it. Only ships that land take a mining site. The ones beside another ship
+        do not count: they stay in its shadow."""
+        held = {i: p for i, p in self.berths(body, {ship}).items() if self.ships.partner[i] < 0}
+        landed = sum(self.landing_height(i, body) is not None for i in held)
+        free = self.landing_height(ship, body) is None or landed < self.sites(body)
+        return np.array(list(held.values())).reshape(-1, 2), free

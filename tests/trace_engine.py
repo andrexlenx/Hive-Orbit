@@ -19,7 +19,8 @@ from server.demo import Shuttle
 SHIP_ARRAYS = ("pos", "vel", "heading", "mass", "radius", "thrust", "status", "energy",
                "energy_capacity", "body", "partner", "offset", "nose", "opening")
 KINDS = {"arrival", "braking", "built", "contact with a body", "contact with a ship", "derelict", "docking",
-         "exchange", "impact", "installed", "left_world", "meeting", "opened"}
+         "exchange", "impact", "installed", "left_world", "meeting", "opened",
+         "partner_left", "transfer"}
 
 
 class Trace:
@@ -96,8 +97,32 @@ def accidents(name: str, seed: int) -> Trace:
     return trace
 
 
+def transfers(name: str, seed: int) -> Trace:
+    """Haulers that go to the miners of the nearby asteroids. Some of the miners do not wait."""
+    scenario, rng = load_scenario(name, np.random.default_rng(seed)), np.random.default_rng(seed)
+    e = Engine(replace(scenario, ships=()))
+    trace = Trace(e)
+    rocks = [i for i, b in enumerate(e.scenario.bodies) if b.kind == "asteroid"][:20]
+    miners = [e.add_parked_ship("miner", rock) for rock in rocks[::2]]
+    haulers = [e.add_parked_ship("hauler", rock) for rock in rocks[1::2]]
+    e.ships.energy[:] = 1e9
+    for _ in range(1200):
+        if e.tick % 100 == 0:
+            for i in haulers:
+                if i not in e.trips:
+                    e.meet(i, int(rng.choice(miners)), 0.8)
+        if e.tick % 150 == 50:
+            i = int(rng.choice(miners))
+            if i not in e.trips:
+                e.go_to(i, int(rng.choice(rocks)), 0.8)
+        for x in trace.step():
+            if x.kind == "meeting":
+                e.exchange(x.ship, x.data["other"], 1.0, 0.0)
+    return trace
+
+
 CASES = [(pilot, "base", 1), (pilot, "base", 2), (pilot, "planetary", 1), (pilot, "planetary", 2),
-         (accidents, "base", 1), (accidents, "planetary", 2)]
+         (accidents, "base", 1), (accidents, "planetary", 2), (transfers, "base", 1)]
 
 
 def run(case: tuple) -> tuple[str, Counter]:

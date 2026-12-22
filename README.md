@@ -4,7 +4,7 @@ Project for the teaching "Artifical And Swarm Intelligence"
 
 Multi-agent simulation in space: autonomous ships mine asteroids and build a Dyson swarm, with no central coordinator.
 
-So far there are orbits, gravity, ship guidance, docking, the recovery of derelicts, the Dyson ring and the map in the browser. A placeholder pilot (`server/demo.py`) sends the ships back and forth between the station and the asteroids and turns the cargo they deliver into collectors for the ring; now and then a ship leaves with too little energy, so that there is something to recover. The real agents come in the next step.
+So far there are orbits, gravity, ship guidance, docking, the recovery of derelicts, the Dyson ring and the map in the browser. A placeholder pilot (`server/demo.py`) sends the ships back and forth between the station and the asteroids, has the Haulers collect the cargo of the Miners, and turns the cargo they deliver into collectors for the ring; now and then a ship leaves with too little energy, so that there is something to recover. The real agents come in the next step.
 
 ## Getting started
 
@@ -70,6 +70,7 @@ engine.go_to(ship, target, pace=0.4)                 # leaves
 ```
 
 - `target` is the index of an asteroid or a station. The ship stops beside it and then moves with it.
+- An asteroid has few mining sites, `engine.sites(asteroid)`. Only the ships that land take one: a Hauler can wait there in any case.
 - `pace` is the share of the thrust to use, from 0 to 1. Slower trips cost less energy.
 - The path goes around stars, planets, moons and asteroids, wherever they will be during the trip. Both calls return `None` when no route exists at that moment, for example because another asteroid covers the target.
 - Ships keep clear of each other by themselves: each one looks 40 ticks ahead and moves aside a little. This costs time and energy. Hulls that still touch never overlap, and a `contact` event reports it.
@@ -82,6 +83,21 @@ A hull with a `landing_height` in the scenario, such as the Miner, lands on aste
 - The `arrival` event comes at touchdown. The legs are out by then, and the drill comes out after it.
 - Asteroids turn once per orbit and always show the same side to the star. Ships on them or beside them turn with them.
 - The surface is the one of the drawings: `art/make_outlines.py` measures it and writes `physics/outlines.json`.
+
+## Cargo transfer
+
+A Hauler collects the cargo of a Miner on its asteroid, without taking a mining site:
+
+```python
+trip = engine.estimate_meeting(hauler, miner, pace=0.6)
+engine.meet(hauler, miner, pace=0.6)                 # raises a `meeting` event on arrival
+engine.exchange(hauler, miner, energy=0, cargo=1.5)  # raises a `transfer` event
+```
+
+- The Hauler stops behind the Miner, on the side away from the rock. If a third ship is in the way, it stops on top of it. The two hulls may overlap, and this is not a contact.
+- One Hauler at a time for each Miner, which can go on digging meanwhile.
+- `exchange` can also give energy to the Miner, which receives `energy * transfer_efficiency`. The same calls work for any ship at rest on an asteroid, for example one without the energy to leave.
+- If the Miner leaves first, the Hauler gets a `partner_left` event. It can change its trip at once; otherwise it stops above the asteroid, with an `arrival` event.
 
 ## Docking
 

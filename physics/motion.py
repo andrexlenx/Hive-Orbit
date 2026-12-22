@@ -7,7 +7,7 @@ from numpy.typing import NDArray
 
 from . import docking
 from .ships import ShipStatus
-from .world import STILL, World
+from .world import APART, STILL, World
 
 TURN_RATE = 0.2  # radians per tick: how fast a ship turns
 LEGS_OUT = 0.5  # opening of a miner with its legs out and its drill still under the hull
@@ -57,7 +57,7 @@ def move_gear(world: World) -> None:
             k = world.tick - trip.start
             if trip.guided[k] and not trip.assisted[k]:
                 wanted = LEGS_OUT
-        elif s.status[i] == ShipStatus.PARKED and s.body[i] >= 0 and s.body[i] not in world.harbors:
+        elif world.on_asteroid(i) and s.partner[i] < 0:
             wanted = 1.0
         s.opening[i] += np.clip(wanted - s.opening[i], -step, step)
 
@@ -70,6 +70,10 @@ def follow_hosts(world: World) -> None:
     if at_body.size:
         s.pos[at_body], s.vel[at_body] = world.bodies.attached(
             s.offset[at_body], float(world.tick), s.body[at_body])
+    for i in np.flatnonzero(rest & (s.body >= 0) & (s.partner >= 0)).tolist():
+        k = int(s.partner[i])
+        if not world.on_asteroid(k) and np.linalg.norm(s.pos[i] - s.pos[k]) > APART:
+            s.partner[i] = -1  # the other one has left, and until here they could overlap
     installed = np.flatnonzero(s.status == ShipStatus.INSTALLED)
     if installed.size:
         held = {int(ship): k for k, ship in enumerate(world.ring.slots) if ship != docking.FREE}

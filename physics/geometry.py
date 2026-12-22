@@ -33,6 +33,11 @@ def apart(place: Vectors, others: Vectors) -> float:
     return float(np.linalg.norm(inner * (place / r - others / ro[:, None]), axis=1).min())
 
 
+def nearest(place: Vectors, others: Vectors) -> float:
+    """Distance between a place and the nearest of the others."""
+    return float(np.linalg.norm(others - place, axis=1).min()) if len(others) else float("inf")
+
+
 def closest(d: Vectors) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.float64]]:
     """Closest approach to the origin of polylines d (samples, bodies, 2).
 

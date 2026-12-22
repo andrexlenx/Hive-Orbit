@@ -4,7 +4,7 @@ import { SHIP_STATUS, type Init, type Route, type ShipInfo, type ShipRow, type S
 export type Selection = { type: "body" | "ship"; id: number } | null;
 export interface DrawnShip extends Point {
   id: number; heading: number; status: number; speed: number;
-  energy: number; load: number; parkedAt: number; opening: number; route: Route | null;
+  energy: number; load: number; parkedAt: number; opening: number; partner: number; route: Route | null;
 }
 export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[]; harvested: number; power: number }
 
@@ -34,8 +34,9 @@ export class World {
 
   setRoute(r: Route): void { this.routes.set(r.ship, r); }
 
-  /** Whatever happens to a ship on its way, its trip is over. Contacts only delay it. */
-  handle(e: WorldEvent): void { if (e.kind !== "contact") this.routes.delete(e.ship); }
+  /** Whatever happens to a ship on its way, its trip is over. Contacts only delay it,
+   * and without its partner it goes on until it has another one. */
+  handle(e: WorldEvent): void { if (e.kind !== "contact" && e.kind !== "partner_left") this.routes.delete(e.ship); }
 
   frame(now: number): Frame | null {
     const { from, to } = this;
@@ -64,6 +65,7 @@ export class World {
       load: r1[8],
       parkedAt: r1[9],
       opening: r0[10] + (r1[10] - r0[10]) * u,
+      partner: r1[11],
       route: this.routes.get(r1[0]) ?? null,
     };
   }

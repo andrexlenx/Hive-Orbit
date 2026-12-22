@@ -1,4 +1,5 @@
-"""Placeholder pilot: ships shuttle between the station and random asteroids.
+"""Placeholder pilot: ships shuttle between the station and random asteroids. Haulers collect
+the cargo of the miners they find at work, or load at an asteroid by themselves.
 
 The cargo they deliver becomes collectors for the Dyson ring. It shows what the physics can
 do: queues, docking, derelicts and their recovery, the ring that fills up. The Mesa agents
@@ -15,9 +16,13 @@ from physics import Engine, Event, Trip
 from physics.ships import ShipStatus
 
 MINING, SERVICE = (30, 120), (40, 80)  # ticks spent at an asteroid and in a terminal
+LOADING = 40  # ticks a hauler spends behind a miner
+MINERS_COMPARED = 3  # miners at work among which a hauler picks the cheapest to reach
 RETRY = 20  # ticks before asking again for something that is not possible now
 CALL_INTERVAL = 50  # ticks between two calls for help of a derelict
 PACES = (0.8, 0.6, 0.4, 0.3, 0.2)
+PICK_UP_PACE = 0.6
+OUTWARD_SPARE = 0.55  # share of the battery kept on the way out
 FAULT_CHANCE = 0.04  # that a battery leaks on the way back: the ship will not make it
 RESCUE_PACE = 0.4
 COLLECTOR_COST = 4.0  # cargo needed to build a collector
@@ -59,8 +64,8 @@ class Shuttle:
             s.status, (ShipStatus.IN_FLIGHT, ShipStatus.PARKED, ShipStatus.DOCKED)
         )
         for i in np.flatnonzero(idle).tolist():
-            if i in e.trips or i in self.rescues or i in self.waiting:
-                continue
+            if i in e.trips or i in self.rescues or i in self.waiting or self.ready[i] > e.tick:
+                continue  # the last case is a miner that has just been asked to wait
             trip = self._send(i)
             self.ready[i] = e.tick + RETRY
             if trip is not None:
@@ -80,6 +85,9 @@ class Shuttle:
                 self.material += self.engine.cargo(x.ship)
                 self.ready[x.ship] = x.tick + self.rng.integers(*SERVICE)
             elif x.kind == "meeting":
+                if x.ship not in self.rescues:
+                    self._load(x.ship, x.data["other"])
+                    continue
                 rescue = self.rescues.pop(x.ship)
                 self.engine.exchange(x.ship, x.data["other"], rescue.energy, rescue.cargo)
                 for i in (x.data["other"], x.ship):
@@ -117,6 +125,28 @@ class Shuttle:
             self.material -= COLLECTOR_COST
             self.ready = np.append(self.ready, e.tick + RETRY)
 
+    def _pick_up(self, i: int) -> Trip | None:
+        """Send a hauler to a miner at work, which waits for it."""
+        e, s = self.engine, self.engine.ships
+        miners = [m for m in np.flatnonzero((s.status == ShipStatus.PARKED) & np.isin(s.body, self.asteroids)).tolist()
+                  if s.hull[m] == "miner" and m not in e.trips and not np.any(s.partner == m)]
+        chosen = self.rng.permutation(miners)[:MINERS_COMPARED].tolist()
+        trips = [t for m in chosen if (t := e.estimate_meeting(i, m, PICK_UP_PACE)) is not None]
+        trip = min(trips, key=lambda t: t.energy, default=None)
+        if trip is None or trip.energy > (1 - OUTWARD_SPARE) * s.energy[i]:
+            return None
+        self.ready[trip.partner] = trip.arrival + LOADING
+        return e.start(trip)
+
+    def _load(self, i: int, miner: int) -> None:
+        """The miner has filled its hold meanwhile. It goes on digging after the transfer."""
+        e, s = self.engine, self.engine.ships
+        hull = e.scenario.hulls[s.hull[miner]]
+        s.mass[miner] = hull.empty_mass + hull.capacity
+        e.exchange(i, miner, 0.0, min(e.cargo(miner), e.scenario.hulls[s.hull[i]].capacity - e.cargo(i)))
+        self.ready[i] = e.tick + LOADING
+        self.ready[miner] = e.tick + LOADING + self.rng.integers(*MINING)
+
     def _to_the_ring(self, i: int) -> Trip | None:
         """The cheapest to reach among a few free slots."""
         e, free = self.engine, self.engine.ring.free()
@@ -132,17 +162,21 @@ class Shuttle:
         target, leaving_asteroid = self.station, False
         if s.status[i] == ShipStatus.DOCKED:
             s.energy[i], s.mass[i] = s.energy_capacity[i], hull.empty_mass
+            if s.hull[i] == "hauler" and (trip := self._pick_up(i)) is not None:
+                self.spent += trip.energy
+                return trip
             target = int(self.rng.choice(self.asteroids))
         elif s.status[i] == ShipStatus.PARKED:
-            s.mass[i] = hull.empty_mass + hull.capacity
+            if s.partner[i] < 0:  # it loaded by itself
+                s.mass[i] = hull.empty_mass + hull.capacity
             leaving_asteroid = True
         # the fastest pace that leaves half of the battery on the way out, a little on the way back
-        spare = 0.55 if target != self.station else 0.05
+        spare = OUTWARD_SPARE if target != self.station else 0.05
         for pace in PACES[int(self.rng.integers(len(PACES) - 1)):]:
             plan = e.estimate_trip(i, target, pace)
             if plan is not None and plan.energy <= s.energy[i] - spare * s.energy_capacity[i]:
                 self.spent += plan.energy
-                self.delivered += hull.capacity * leaving_asteroid
+                self.delivered += e.cargo(i) * leaving_asteroid
                 if leaving_asteroid and self.rng.random() < FAULT_CHANCE:
                     s.energy[i] = plan.energy * self.rng.uniform(0.3, 0.8)
                 return e.start(plan)
@@ -154,7 +188,7 @@ class Shuttle:
         if np.any(s.partner == derelict):
             return []
         for i in e.neighbors(derelict, e.scenario.parameters.communication_radius):
-            if s.hull[i] != "hauler" or i in self.rescues or s.status[i] != ShipStatus.IN_FLIGHT:
+            if s.hull[i] != "hauler" or s.partner[i] >= 0 or s.status[i] != ShipStatus.IN_FLIGHT:
                 continue
             rescue = self._offer(i, derelict)
             if rescue is not None and (trip := e.start(rescue.trip)) is not None:
