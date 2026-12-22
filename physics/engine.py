@@ -5,7 +5,9 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from . import docking
+from . import docking, motion
+from .contacts import Contacts, losses
+from .control import Control
 from .geometry import polar, turn_between
 from .guidance import GRID, Planner, Target, around
 from .integrator import advance
@@ -14,19 +16,12 @@ from .orbits import Vectors, mean_motion, relative_state
 from .scenario import Scenario
 from .ships import ShipStatus
 from .swarm import APPROACH_HEIGHT, GATE_HEIGHT
-from .traffic import MARGIN, SAMPLES, avoidance, separate
 from .world import FIXED, GONE, GUIDED_PACE, STILL, Event, World
 
-# How firmly a ship returns to its planned path (per tick squared, per tick). Gentle, so
-# that it can move aside for the others; firm on the reserved lanes.
-FREE_GAINS, GUIDED_GAINS = (0.002, 0.09), (0.04, 0.4)
 BERTH_SPACING = 2.6  # between the centres of two ships parked side by side
 MEETING_GAP = 0.4  # between two hulls that exchange energy or cargo
 MEETING_HORIZON = 2000  # a ship does not chase a derelict for longer than this
-BRAKE_RESERVE = 1.15  # energy kept for the emergency brake, as a multiple of what it needs
 MISSED = 1.0  # from its place: farther than this, the ship has not arrived
-BUMP_SPEED = 0.05  # contacts slower than this raise no event
-TURN_RATE = 0.2  # radians per tick: how fast a ship turns
 BAY_CLEARANCE = 1.5  # nothing nearer than this to the centre of the bay when a ship appears
 
 
@@ -37,8 +32,8 @@ class Engine:
         self.scenario, self.bodies, self.ships = w.scenario, w.bodies, w.ships
         self.trips, self.harbors, self.ring = w.trips, w.harbors, w.ring
         self.planner = Planner(self.bodies)
-        self._touching: set[tuple[int, int]] = set()  # contacts of the last tick: no new event for them
-        self._ahead: dict[int, Vectors] = {}  # positions of the asteroids at the next ticks
+        self._control = Control(w)
+        self._contacts = Contacts(w)
         for initial in scenario.ships:
             i = self.bodies.index[initial.parent]
             if initial.orbit is None:
@@ -275,215 +270,22 @@ class Engine:
         ships = self.ships
         events, self.world.pending = self.world.pending, []
         self._advance_queues()
-        events += self._guide()
+        events += self._control.guide()
         before = ships.pos.copy()
         flying = np.flatnonzero(~np.isin(ships.status, FIXED + GONE) | self.world.has_trip())
         if flying.size:
             ships.pos[flying], ships.vel[flying] = advance(
                 self.bodies, ships.pos[flying], ships.vel[flying], ships.thrust[flying], float(self.tick)
             )
-            self._turn(flying)
-        self._face_asteroids()
+            motion.turn(self.world, flying)
+        motion.face_asteroids(self.world)
         self.world.tick += 1
-        self._follow_hosts()
-        events += self._contacts(before)
+        motion.follow_hosts(self.world)
+        events += self._contacts.resolve(before)
         events += self._arrivals()
         if flying.size:
-            events += self._losses(flying)
+            events += losses(self.world, flying)
         self._open_collectors(events)
-        return events
-
-    def _turn(self, flying: NDArray[np.int64]) -> None:
-        """The nose follows the thrust, or the motion when the engines are off. Ships enter a
-        terminal nose first and keep their direction on the other lanes, so they back out."""
-        s = self.ships
-        thrusting = np.any(s.thrust[flying] != 0, axis=1, keepdims=True)
-        nose = np.where(thrusting, s.thrust[flying], s.vel[flying])
-        wanted = np.arctan2(nose[:, 1], nose[:, 0])
-        guided = self.world.guided()
-        for k in np.flatnonzero(guided[flying]).tolist():
-            trip = self.trips[int(flying[k])]
-            wanted[k] = s.heading[flying[k]]
-            if trip.ring_slot >= 0 and self.tick - trip.start > trip.duration / 2:
-                wanted[k] = self.ring.angle(trip.ring_slot, self.tick) + np.pi  # panels towards the star
-            if trip.terminal is not None:
-                motion = trip.vel[self.tick - trip.start] - self.bodies.state(float(self.tick), trip.target)[1][0]
-                if np.linalg.norm(motion) > 1e-3:
-                    wanted[k] = np.arctan2(motion[1], motion[0])
-        self._turn_to(flying, wanted)
-
-    def _face_asteroids(self) -> None:
-        """Ships beside an asteroid point their nose, where the drill is, at its centre."""
-        s = self.ships
-        beside = np.isin(s.body, self.world.asteroids) & ~np.isin(s.body, list(self.harbors))
-        ships = np.flatnonzero(beside & (s.status == ShipStatus.PARKED) & ~self.world.has_trip())
-        self._turn_to(ships, np.arctan2(-s.offset[ships, 1], -s.offset[ships, 0]))
-
-    def _turn_to(self, ships: NDArray[np.int64], wanted: NDArray[np.float64]) -> None:
-        turn = np.angle(np.exp(1j * (wanted - self.ships.heading[ships])))
-        self.ships.heading[ships] += np.clip(turn, -TURN_RATE, TURN_RATE)
-
-    def _guide(self) -> list[Event]:
-        """Turn plans, avoidance and emergency brakes into thrust, and spend its energy."""
-        s, p = self.ships, self.scenario.parameters
-        events = self._brake_if_needed()
-        braking = np.flatnonzero(s.status == ShipStatus.BRAKING)
-        i = np.array([*self.trips, *braking], int)
-        if i.size == 0:
-            return events
-        n = len(self.trips)
-        guided = self.world.guided()
-        acc = np.zeros((len(i), 2))
-        if n:
-            rows = [(t.pos[k], t.vel[k], t.vel[k + 1] - t.vel[k])
-                    for t in self.trips.values() for k in (self.tick - t.start,)]
-            pos, vel, planned = (np.array(x) for x in zip(*rows, strict=True))
-            gain = np.where(guided[i[:n], None], np.array(GUIDED_GAINS), np.array(FREE_GAINS))
-            acc[:n] = planned + gain[:, :1] * (pos - s.pos[i[:n]]) + gain[:, 1:] * (vel - s.vel[i[:n]])
-        # gravity half a tick ahead: the thrust stays constant over the whole tick
-        gravity = self.bodies.gravity(s.pos[i] + s.vel[i] / 2, self.tick + 0.5)
-        thrust = acc - gravity
-        if braking.size:
-            wanted = self.bodies.circular_velocity(s.pos[braking], float(self.tick)) - s.vel[braking]
-            thrust[n:] = wanted
-        push = self._avoidance(guided)[i]
-        available = self.world.max_acc(i)
-        thrust[:n] += push[:n]
-
-        size = np.linalg.norm(thrust, axis=1)
-        cost = s.mass[i] * p.energy_per_impulse
-        assisted = guided[i]  # on its lanes the station supplies the energy
-        used = np.minimum(size, np.where(assisted, available, np.minimum(available, s.energy[i] / cost)))
-        s.thrust[i] = thrust * (used / np.maximum(size, 1e-30))[:, None]
-        s.energy[i] = np.maximum(s.energy[i] - used * cost * ~assisted, 0.0)
-        for k, ship in enumerate(i.tolist()):
-            stopped = k >= n and size[k] <= 1e-3 * self.scenario.world_scale
-            if stopped or (s.energy[ship] <= 0 and not assisted[k]):
-                self.world.abandon(ship)
-                s.status[ship] = ShipStatus.DERELICT
-                events.append(Event(self.tick, "derelict", ship))
-        return events
-
-    def _brake_if_needed(self) -> list[Event]:
-        """A ship that will not make it stops in orbit while it still can: a derelict that
-        stays put can be found and recovered."""
-        s = self.ships
-        short = [i for i, t in self.trips.items()
-                 if s.energy[i] < t.energy_left[self.tick - t.start]
-                 and not t.guided[self.tick - t.start] and s.body[i] < 0]
-        if not short:
-            return []
-        i = np.array(short)
-        dv = np.linalg.norm(self.bodies.circular_velocity(s.pos[i], float(self.tick)) - s.vel[i], axis=1)
-        # while braking, the ship keeps moving and the velocity to reach keeps turning
-        margin = 2 * self.world.max_acc(i)
-        needed = (BRAKE_RESERVE * dv + margin) * s.mass[i] * self.scenario.parameters.energy_per_impulse
-        events = []
-        for ship in i[s.energy[i] <= needed].tolist():
-            self.world.abandon(ship)
-            s.status[ship] = ShipStatus.BRAKING
-            events.append(Event(self.tick, "braking", ship))
-        return events
-
-    def _avoidance(self, guided: NDArray[np.bool_]) -> Vectors:
-        """Push of each ship away from the ones it would pass too close to."""
-        s = self.ships
-        here = np.flatnonzero(~np.isin(s.status, (ShipStatus.LOST, ShipStatus.INSTALLED)))
-        future = s.pos + s.vel * SAMPLES[:, None, None]
-        for i, t in self.trips.items():
-            k = self.tick - t.start
-            rows = np.minimum(k + SAMPLES, t.duration)
-            late = (k + SAMPLES - rows)[:, None]
-            future[:, i] = t.pos[rows] + late * t.vel[-1] + (s.pos[i] - t.pos[k])
-        yields = self.world.has_trip() & ~guided
-        index = np.full(len(s) + 1, -1)
-        index[here] = np.arange(len(here))
-        # asteroids and stations count too, or a ship could be pushed against one: they do
-        # not move aside, and their size leaves alone the ships that follow their plan
-        a = self.world.asteroids
-        rocks = np.stack([self._asteroid_positions(self.tick + int(k)) for k in SAMPLES])
-        size = self.bodies.keep_out_radius[a] - MARGIN - 0.1
-        push = np.zeros((len(s), 2))
-        push[here] = avoidance(
-            np.concatenate([future[:, here], rocks], axis=1),
-            np.concatenate([yields[here], np.zeros(len(a), bool)]),
-            np.concatenate([s.radius[here], size]),
-            np.concatenate([index[s.partner[here]], np.full(len(a), -1)]),
-        )[: len(here)]
-        return push
-
-    def _asteroid_positions(self, tick: int) -> Vectors:
-        """Every tick needs the same few moments of the ones before it, plus one."""
-        if tick not in self._ahead:
-            for old in [k for k in self._ahead if k < self.tick]:
-                del self._ahead[old]
-            self._ahead[tick] = self.bodies.state(float(tick), self.world.asteroids)[0]
-        return self._ahead[tick]
-
-    def _follow_hosts(self) -> None:
-        """Ships at rest move with the body, or the ship, that they are beside."""
-        s = self.ships
-        rest = np.isin(s.status, STILL) & ~self.world.has_trip()
-        at_body = np.flatnonzero(rest & (s.body >= 0))
-        if at_body.size:
-            c, vc = self.bodies.state(float(self.tick), s.body[at_body])
-            s.pos[at_body], s.vel[at_body] = c + s.offset[at_body], vc
-        installed = np.flatnonzero(s.status == ShipStatus.INSTALLED)
-        if installed.size:
-            held = {int(ship): k for k, ship in enumerate(self.ring.slots) if ship != docking.FREE}
-            slots, t = np.array([held[i] for i in installed.tolist()]), float(self.tick)
-            s.pos[installed], s.vel[installed] = self.ring.state(slots, np.full(len(slots), t))
-            s.heading[installed] = self.ring.angle(slots, t) + np.pi  # panels towards the star
-        beside = np.flatnonzero(rest & (s.body < 0))
-        for i in beside.tolist():
-            k = int(s.partner[i])
-            if s.status[k] == ShipStatus.DERELICT:
-                s.pos[i], s.vel[i] = s.pos[k] + s.offset[i], s.vel[k]
-            else:  # the other one has left
-                s.status[i], s.partner[i] = ShipStatus.IN_FLIGHT, -1
-
-    def _contacts(self, before: Vectors) -> list[Event]:
-        s = self.ships
-        events, now = [], set()  # bodies are listed by index, ships as -1 - index
-        here = np.flatnonzero(s.status != ShipStatus.LOST)
-        guided = self.world.guided()
-        free = ~np.isin(s.status, FIXED) | (self.world.has_trip() & ~guided)
-        index = np.full(len(s) + 1, -1)
-        index[here] = np.arange(len(here))
-        pos, vel = s.pos[here], s.vel[here]
-        touched = separate(before[here], pos, vel, s.mass[here], s.radius[here],
-                           (free & ~guided)[here], index[s.partner[here]])
-        s.pos[here], s.vel[here] = pos, vel
-        for c in touched:
-            a, b = int(here[c.a]), int(here[c.b])
-            self.world.drifts.pop(a, None), self.world.drifts.pop(b, None)
-            now.add((a, -1 - b))
-            if c.speed > BUMP_SPEED and (a, -1 - b) not in self._touching:
-                events.append(Event(self.tick, "contact", a, {"other": b, "speed": c.speed}))
-        events += self._ground_contacts(np.flatnonzero(free & ~guided & (s.status != ShipStatus.LOST)), now)
-        self._touching = now
-        return events
-
-    def _ground_contacts(self, ships: NDArray[np.int64], now: set[tuple[int, int]]) -> list[Event]:
-        """Asteroids and stations push away the ships that touch them."""
-        s, a = self.ships, self.world.asteroids
-        if ships.size == 0 or a.size == 0:
-            return []
-        c, vc = self.bodies.state(float(self.tick), a)
-        d = s.pos[ships][:, None] - c[None]
-        r = np.linalg.norm(d, axis=-1)
-        size = self.bodies.radius[a] + s.radius[ships][:, None]
-        events = []
-        for k, b in np.argwhere(r < size).tolist():
-            i, n = int(ships[k]), d[k, b] / max(r[k, b], 1e-9)
-            speed = -float((s.vel[i] - vc[b]) @ n)
-            s.pos[i] = c[b] + n * size[k, b]
-            s.vel[i] += max(speed, 0.0) * n
-            self.world.drifts.pop(i, None)
-            now.add((i, int(a[b])))
-            if speed > BUMP_SPEED and (i, int(a[b])) not in self._touching:
-                name = self.bodies.bodies[a[b]].name
-                events.append(Event(self.tick, "contact", i, {"body": name, "speed": speed}))
         return events
 
     def _arrivals(self) -> list[Event]:
@@ -522,25 +324,6 @@ class Engine:
                 continue  # pushed off its route by a contact: a short trip to get there
             self.world.rest(i, ShipStatus.PARKED, s.pos[i] - c[0], t.target)
             events.append(Event(self.tick, "arrival", i, {"body": name}))
-        return events
-
-    def _losses(self, flying: np.ndarray) -> list[Event]:
-        """Ships that fell onto a body with mass or crossed the boundary."""
-        ships, a = self.ships, self.bodies.attractors
-        events = []
-        centres, _ = self.bodies.state(float(self.tick), a)
-        d = np.linalg.norm(ships.pos[flying][:, None] - centres[None], axis=-1)
-        hit = d < self.bodies.radius[a]
-        outside = np.linalg.norm(ships.pos[flying], axis=1) > self.scenario.boundary
-        for k in np.flatnonzero(hit.any(axis=1) | outside):
-            i = int(flying[k])
-            self.world.abandon(i)
-            ships.status[i] = ShipStatus.LOST
-            if hit[k].any():
-                body = self.bodies.bodies[a[hit[k].argmax()]].name
-                events.append(Event(self.tick, "impact", i, {"body": body}))
-            else:
-                events.append(Event(self.tick, "left_world", i))
         return events
 
     def _open_collectors(self, events: list[Event]) -> None:
