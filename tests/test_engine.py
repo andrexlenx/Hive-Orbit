@@ -29,7 +29,9 @@ def test_world_scale_enlarges_the_world_but_not_its_timing(name):
     large.ships.thrust[0] = np.multiply(push, k)
     for _ in range(300):
         small.step(), large.step()
-    assert np.allclose(large.ships.pos, k * small.ships.pos, rtol=1e-9)
+    flying = small.ships.status == ShipStatus.IN_FLIGHT  # berths have a fixed size, like stations
+    assert flying.any()
+    assert np.allclose(large.ships.pos[flying], k * small.ships.pos[flying], rtol=1e-9)
     assert np.allclose(large.bodies.state(300.0)[0], k * small.bodies.state(300.0)[0], rtol=1e-9)
     assert np.array_equal(large.ships.radius, small.ships.radius)
     stations = [b.kind == "station" for b in small.scenario.bodies]

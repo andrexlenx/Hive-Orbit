@@ -1,6 +1,6 @@
 // Messages exchanged with server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -29,20 +29,27 @@ export interface Init {
   shipFields: string[];
 }
 
-/** id, x, y, vx, vy, heading, status */
-export type ShipRow = [number, number, number, number, number, number, number];
+/** id, x, y, vx, vy, heading, status, energy (0-1), load (0-1), body it is parked at (-1 = none) */
+export type ShipRow = [number, number, number, number, number, number, number, number, number, number];
 export const SHIP_LOST = 1;
+export const SHIP_PARKED = 2;
+
+/** Planned path of a ship: points are [tick, x, y]. */
+export interface Route {
+  type: "route"; ship: number; target: number; arrival: number; points: [number, number, number][];
+}
 
 export interface Snapshot {
   type: "snapshot"; tick: number; paused: boolean; speed: number; ships: ShipRow[];
 }
 export type WorldEvent = { type: "event"; tick: number; ship: number } & (
   | { kind: "impact"; data: { body: string } }
-  | { kind: "left_world"; data: Record<string, never> }
+  | { kind: "arrival"; data: { body: string } }
+  | { kind: "left_world" | "out_of_energy"; data: Record<string, never> }
 );
 export type ErrorCode = "invalid_command" | "unknown_scenario" | "invalid_seed" | "invalid_world_scale";
 export interface ServerError { type: "error"; code: ErrorCode }
-export type Message = Init | Snapshot | WorldEvent | ServerError;
+export type Message = Init | Snapshot | Route | WorldEvent | ServerError;
 
 export type Command =
   | { command: "pause"; value: boolean }

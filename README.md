@@ -4,7 +4,7 @@ Project for the teaching "Artifical And Swarm Intelligence"
 
 Multi-agent simulation in space: autonomous ships mine asteroids and build a Dyson swarm, with no central coordinator.
 
-So far there are orbits, gravity and the map in the browser. Ships only coast: guidance, docking and agents come in the next steps.
+So far there are orbits, gravity, ship guidance and the map in the browser. A placeholder pilot (`server/demo.py`) sends the ships back and forth between the station and the asteroids. Docking and the real agents come in the next steps.
 
 ## Getting started
 
@@ -27,7 +27,7 @@ To work on the interface, keep `python -m server` running and start `npm --prefi
 
 | Folder | Contents |
 | --- | --- |
-| `physics/` | the engine: celestial bodies, orbits, gravity, ships. Depends only on numpy |
+| `physics/` | the engine: celestial bodies, orbits, gravity, ships, guidance. Depends only on numpy |
 | `scenarios/` | the worlds, in JSON |
 | `server/` | FastAPI and WebSocket |
 | `web/` | map in PixiJS, panels in React |
@@ -41,6 +41,19 @@ Lengths are in units of 1,000 Orbit ship units: a Hauler is 1.22 long and the Me
 `world_scale` in a scenario enlarges everything except ships and stations: bodies, orbits, boundary and Dyson ring. With the default of 8, Earth has a radius of 32. Periods stay the same: masses, thrust and communication radius are scaled to match, so travel times and energy budgets do not change.
 
 To try other values, use the "World scale" menu in the browser or `python -m server --world-scale 16`.
+
+## Sending a ship somewhere
+
+```python
+trip = engine.estimate_trip(ship, target, pace=0.4)  # plans without leaving
+trip.duration, trip.energy
+engine.go_to(ship, target, pace=0.4)                 # leaves
+```
+
+- `target` is the index of an asteroid or a station. The ship stops beside it and then moves with it.
+- `pace` is the share of the thrust to use, from 0 to 1. Slower trips cost less energy.
+- The path goes around stars, planets, moons and asteroids, wherever they will be during the trip. Both calls return `None` when no route exists at that moment, for example because another asteroid covers the target.
+- Ships do not avoid each other yet.
 
 ## Adding a planet or a moon
 

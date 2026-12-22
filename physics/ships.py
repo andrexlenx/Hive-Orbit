@@ -10,6 +10,7 @@ import numpy as np
 class ShipStatus(IntEnum):
     IN_FLIGHT = 0
     LOST = 1  # left the world or fell onto a body
+    PARKED = 2  # beside a body, moving with it
 
 
 class Ships:
@@ -22,11 +23,18 @@ class Ships:
         self.radius = np.zeros(0)
         self.thrust = np.zeros((0, 2))  # acceleration requested for the next tick
         self.status = np.zeros(0, dtype=np.int64)
+        self.energy = np.zeros(0)
+        self.energy_capacity = np.zeros(0)
+        self.body = np.zeros(0, dtype=np.int64)  # where the ship is parked, -1 if it is not
+        self.offset = np.zeros((0, 2))  # from the centre of that body
 
     def __len__(self) -> int:
         return len(self.hull)
 
-    def add(self, hull: str, pos: np.ndarray, vel: np.ndarray, mass: float, radius: float) -> int:
+    def add(
+        self, hull: str, pos: np.ndarray, vel: np.ndarray, mass: float, radius: float, energy: float
+    ) -> int:
+        """Add a ship in flight with a full battery."""
         self.hull.append(hull)
         self.pos = np.vstack([self.pos, pos])
         self.vel = np.vstack([self.vel, vel])
@@ -35,4 +43,8 @@ class Ships:
         self.radius = np.append(self.radius, radius)
         self.thrust = np.vstack([self.thrust, np.zeros(2)])
         self.status = np.append(self.status, ShipStatus.IN_FLIGHT)
+        self.energy = np.append(self.energy, energy)
+        self.energy_capacity = np.append(self.energy_capacity, energy)
+        self.body = np.append(self.body, -1)
+        self.offset = np.vstack([self.offset, np.zeros(2)])
         return len(self) - 1
