@@ -1,0 +1,40 @@
+// To add a language: create <code>.ts exporting a `Messages` object and list it here.
+// The language menu appears by itself once there are two.
+
+import { en, type Messages } from "./en.ts";
+
+export const locales: Record<string, Messages> = { en };
+const FALLBACK = "en";
+const STORAGE_KEY = "hive-orbit.locale";
+
+export interface I18n {
+  locale: string;
+  t: Messages;
+  number: (x: number, digits?: number) => string;
+  bodyName: (name: string) => string;
+  shipName: (hull: string, id: number) => string;
+}
+
+export function createI18n(locale: string): I18n {
+  const code = Object.hasOwn(locales, locale) ? locale : FALLBACK;
+  const t = locales[code]!;
+  return {
+    locale: code,
+    t,
+    number: (x, digits = 0) => x.toLocaleString(code, {
+      minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: "always",
+    }),
+    bodyName: (name) => t.bodyNames[name] ?? name,
+    shipName: (hull, id) => t.shipName(t.hulls[hull] ?? hull, id + 1),
+  };
+}
+
+/** The saved language, or the first one of the browser that is available. */
+export function initialLocale(): string {
+  const wanted = [localStorage.getItem(STORAGE_KEY), ...navigator.languages.map((l) => l.split("-")[0]!)];
+  return wanted.find((l) => l !== null && Object.hasOwn(locales, l)) ?? FALLBACK;
+}
+
+export function saveLocale(locale: string): void {
+  localStorage.setItem(STORAGE_KEY, locale);
+}

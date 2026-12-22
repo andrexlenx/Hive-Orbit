@@ -1,0 +1,57 @@
+// Reference locale: every other locale must provide the same keys.
+// Texts with values are functions, so each language can choose its own word order.
+
+export const en = {
+  language: "English",
+  title: "Hive-Orbit",
+  waitingForServer: "Waiting for the server…",
+  protocolMismatch: "Server and interface have different versions: rebuild the frontend.",
+  simulation: "Simulation",
+  scenario: "Scenario",
+  scenarios: { base: "Base", planetary: "Planetary system" } as Record<string, string>,
+  worldScale: "World scale",
+  languageLabel: "Language",
+  pause: "Pause",
+  resume: "Resume",
+  speed: "Speed",
+  tick: "Tick",
+  bodies: "Bodies",
+  ships: "Ships",
+  showAll: "Show all",
+  selection: "Selection",
+  zoomAndFollow: "Zoom in and follow",
+  following: "Following",
+  kind: "Type",
+  kinds: { star: "Star", planet: "Planet", moon: "Moon", asteroid: "Asteroid", station: "Station" },
+  spectralClass: "Class",
+  spectralClasses: { C: "C, carbon", S: "S, silicates", M: "M, metals" },
+  radius: "Radius",
+  orbits: "Orbits",
+  distance: "Distance",
+  eccentricity: "Eccentricity",
+  period: "Period",
+  status: "Status",
+  coasting: "Coasting, engines off",
+  lost: "Lost",
+  distanceFromStar: "Distance from star",
+  velocity: "Speed",
+  units: (x: string) => `${x} u`,
+  ticks: (x: string) => `${x} ticks`,
+  unitsPerTick: (x: string) => `${x} u/tick`,
+  hulls: { miner: "Miner", hauler: "Hauler" } as Record<string, string>,
+  shipName: (hull: string, number: number) => `${hull} ${number}`,
+  /** Names of celestial bodies that differ from the ones in the scenario. */
+  bodyNames: {} as Record<string, string>,
+  events: {
+    impact: (tick: string, ship: string, body: string) => `Tick ${tick}: ${ship} fell onto ${body}`,
+    left_world: (tick: string, ship: string) => `Tick ${tick}: ${ship} left the world`,
+  },
+  errors: {
+    invalid_command: "The server did not understand the command.",
+    unknown_scenario: "This scenario does not exist.",
+    invalid_seed: "The seed must be an integer between 0 and 2^32 − 1.",
+    invalid_world_scale: "The world scale must be between 0.5 and 100.",
+  },
+};
+
+export type Messages = typeof en;
