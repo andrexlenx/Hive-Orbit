@@ -1,0 +1,161 @@
+"""What ships are told to do: appear, leave, dock, trade. Places are granted here.
+
+A place goes to the first ship that asks and is held from the moment it leaves.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from . import docking
+from .geometry import polar
+from .legs import Leg, Trip, line
+from .planning import BERTH_SPACING, Planning
+from .ships import ShipStatus
+from .world import Event, World
+
+BAY_CLEARANCE = 1.5  # nothing nearer than this to the centre of the bay when a ship appears
+
+
+class Orders:
+    def __init__(self, world: World, planning: Planning) -> None:
+        self.world = world
+        self.planning = planning
+
+    def add_ship(self, hull: str, pos: np.ndarray, vel: np.ndarray) -> int:
+        w = self.world
+        h = w.scenario.hulls[hull]
+        return w.ships.add(
+            hull, np.asarray(pos, float), np.asarray(vel, float), h.empty_mass, h.radius, h.energy_capacity
+        )
+
+    def add_parked_ship(self, hull: str, body: int, angle: float | None = None) -> int:
+        """See `Engine.add_parked_ship`."""
+        w = self.world
+        c, vc = w.bodies.state(float(w.tick), body)
+        slot = None
+        if body in w.harbors:
+            free = np.argwhere(w.harbors[body].slots.T == docking.FREE)
+            if len(free) == 0:
+                raise ValueError("the waiting area is full")
+            slot = (int(free[0][1]), int(free[0][0]))
+            offset = docking.slot_position(*slot)
+        else:
+            r = self.planning.planner.berth_distance(body, w.scenario.hulls[hull].radius)
+            offset = polar(r, angle or 0.0)
+        i = self.add_ship(hull, c[0] + offset, vc[0])
+        if slot:
+            w.harbors[body].slots[slot] = i
+        w.rest(i, ShipStatus.PARKED, offset, body)
+        return i
+
+    def build(self, station: int, hull: str) -> int | None:
+        """See `Engine.build`."""
+        w = self.world
+        harbor, place = w.harbors[station], polar(docking.BAY_DISTANCE, docking.BAY_DIRECTION)
+        c, vc = w.bodies.state(float(w.tick), station)
+        near = np.linalg.norm(w.ships.pos - c[0] - place, axis=1) < BAY_CLEARANCE
+        if harbor.bay != docking.FREE or near.any():
+            return None
+        i = self.add_ship(hull, c[0] + place, vc[0])
+        w.ships.heading[i] = docking.BAY_DIRECTION
+        w.rest(i, ShipStatus.DOCKED, place, station)
+        harbor.bay = i
+        w.pending.append(Event(w.tick, "built", i, {"body": w.bodies.bodies[station].name}))
+        return i
+
+    def start(self, trip: Trip | None) -> Trip | None:
+        """See `Engine.start`."""
+        w = self.world
+        if trip is None or trip.start != w.tick or not self._still_free(trip):
+            return None
+        s, i = w.ships, trip.ship
+        w.abandon(i)
+        s.status[i] = ShipStatus.IN_FLIGHT
+        s.partner[i] = trip.partner
+        if trip.slot is not None:
+            harbor = w.harbors[trip.target]
+            harbor.slots[trip.slot] = i
+            harbor.inbound[i] = trip.arrival
+        if trip.ring_slot >= 0:
+            w.ring.slots[trip.ring_slot] = i
+        w.trips[i] = trip
+        return trip
+
+    def dock(self, ship: int, terminal: int) -> Trip | None:
+        """See `Engine.dock`."""
+        w = self.world
+        s, station = w.ships, int(w.ships.body[ship])
+        harbor = w.harbors.get(station)
+        slot = harbor.slot_of(ship) if harbor else None
+        if slot is None or slot[1] != 0 or s.status[ship] != ShipStatus.PARKED or ship in w.trips:
+            return None
+        if harbor.terminals[terminal] != docking.FREE:
+            return None
+        leg = docking.way_to_terminal(slot[0], terminal, w.guided_limit(ship))
+        return self._guided_trip(ship, station, leg, terminal=terminal)
+
+    def exchange(self, ship: int, other: int, energy: float, cargo: float) -> bool:
+        """See `Engine.exchange`."""
+        w, s = self.world, self.world.ships
+        beside = s.status[ship] == ShipStatus.PARKED and s.partner[ship] == other
+        if not beside or s.status[other] != ShipStatus.DERELICT:
+            return False
+        hold = w.scenario.hulls[s.hull[ship]].capacity - w.cargo(ship)
+        eps = 1e-9
+        if not (0 <= energy <= s.energy[ship] + eps and 0 <= cargo <= min(hold, w.cargo(other)) + eps):
+            return False
+        s.energy[ship] = max(s.energy[ship] - energy, 0.0)
+        received = energy * w.scenario.parameters.transfer_efficiency
+        s.energy[other] = min(s.energy[other] + received, s.energy_capacity[other])
+        s.mass[ship] += cargo
+        s.mass[other] -= cargo
+        if energy > 0:
+            s.status[other] = ShipStatus.IN_FLIGHT
+        w.pending.append(Event(w.tick, "exchange", ship, {
+            "other": other, "energy": float(energy), "cargo": float(cargo),
+        }))
+        return True
+
+    def advance_queues(self) -> None:
+        """Waiting ships move inward as places free up."""
+        w = self.world
+        for station, harbor in w.harbors.items():
+            for column, ring in np.argwhere(harbor.slots[:, 1:] != docking.FREE).tolist():
+                ship = int(harbor.slots[column, ring + 1])
+                if (harbor.slots[column, ring] == docking.FREE and ship not in w.trips
+                        and w.ships.status[ship] == ShipStatus.PARKED):
+                    start, end = docking.slot_position(column, ring + 1), docking.slot_position(column, ring)
+                    self._guided_trip(ship, station, line(start, end, w.guided_limit(ship)), (column, ring))
+
+    def _still_free(self, trip: Trip) -> bool:
+        w = self.world
+        if trip.slot is not None:
+            return w.harbors[trip.target].open_ring(trip.slot[0], trip.arrival) == trip.slot[1]
+        if trip.ring_slot >= 0:
+            return w.ring.slots[trip.ring_slot] in (docking.FREE, trip.ship)
+        if trip.partner >= 0:
+            alone = w.helper(trip.partner) in (-1, trip.ship)
+            return w.ships.status[trip.partner] == ShipStatus.DERELICT and alone
+        taken = w.berths(trip.target, but=trip.ship)
+        near = len(taken) and np.linalg.norm(taken - trip.offset, axis=1).min() < BERTH_SPACING
+        return len(taken) < w.sites(trip.target) and not near
+
+    def _guided_trip(
+        self, ship: int, station: int, leg: Leg, slot: tuple[int, int] | None = None,
+        terminal: int | None = None,
+    ) -> Trip | None:
+        """Move inside the waiting area, if no other ship is on the way."""
+        w = self.world
+        leg_abs = self.planning.planner.absolute(leg, station, w.tick)
+        if not self.planning.lane_clear(ship, station, leg_abs.pos):
+            return None
+        trip = self.planning.assemble(ship, [leg_abs], leg.pos[-1], w.ships.mass[ship], station, -1, slot, terminal)
+        harbor = w.harbors[station]
+        harbor.release(ship)
+        if terminal is not None:
+            harbor.terminals[terminal] = ship
+        else:
+            harbor.slots[slot] = ship
+        w.trips[ship] = trip
+        return trip
