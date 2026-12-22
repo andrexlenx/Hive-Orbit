@@ -1,0 +1,48 @@
+# Drawings
+
+The 21 Orbit illustrations, cut into named parts so that each part can be animated on its own. The SVG files are in `web/src/art/`; the scripts that draw them are here. Change a script, not an SVG.
+
+```sh
+pip install -e ".[art]"
+python art/make_all.py        # or one of them: python art/make_hauler.py
+```
+
+At rest, every drawing looks the same as the original, pixel for pixel.
+
+## Rules every drawing follows
+
+- A part is a group with a unique `data-part` name. A part can contain other parts.
+- A part has no `transform` or `opacity` of its own, so an animation can set both freely.
+- A part that turns or stretches has its pivot in its style, as `transform-origin`, in canvas units.
+- `background` (space, stars, distant asteroids) comes first. Remove it for a transparent drawing.
+- Everything visible at the top level is a part. Drawn one by one in order, the top-level parts rebuild the picture, so each can become a texture.
+- Ids start with the name of the drawing, so several drawings can share a page.
+
+`tests/test_art.py` checks these rules.
+
+## Animating a part
+
+With the SVG inline in the page, CSS is enough. The pivot is already set:
+
+```css
+[data-part="reactor-ring"] { animation: turn 9s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+```
+
+## Parts
+
+| Drawing | Parts to animate |
+| --- | --- |
+| Ships | `exhaust-*` (stretch with thrust), `nozzle-glow-*`, `reactor-ring`, `reactor-glow`, `light-*` |
+| `Hauler` | `cargo-1` to `cargo-10` (hide for an empty hold), `sensor-port`, `sensor-starboard`, `cockpit` |
+| `Miner` | `drill-flutes` (slide by 30 along x to spin the drill), `drill-boom`, `drill-motor`, `drill-head`, `drill-sparks`, `drill-heat`, `leg-*` and `leg-*-shin`. Remove `asteroid` and `effects` for the ship alone |
+| Dyson segments | `wing-up`, `wing-down`, `radiator-*`, `*-glints`. Turn the wings of `DysonSegment` by 92.8 and -92.8 degrees to fold them. Remove `sun` for the segment alone |
+| Stations | `docking-lights-*`, `docking-port-glow-*`, `solar-array-*-panel-*`, `light-*` |
+| `Station`, `MegaStation` | `furnace-ring`, `furnace-glow` |
+| `Shipyard`, `MegaStation` | `robot-N-arm`, `robot-N-forearm`, `robot-N-torch`, `crane-*`, `bay-lights-*`, `departure-lane`, `core-ring`, `core-glow`, `radiator-*-glow`, `rack-*container-*` |
+| `MegaStation` | `crucible-*`, `ingot-*`, `battery-*-charge`, `comms-dish`, `fabricator-*-glow`, `corridor-lights-*`, `node-lights-*`, `crew-windows-*` |
+| Planets and Moon | `lighting` (turn it to face the star; at rest the light comes from the upper left), `clouds`, `surface`, `glow` |
+| `Sun` | `corona`, `granulation`, `fine-granulation`, `prominence`, `sunspots`, `glow` |
+| Asteroids | `asteroid` (turn it to tumble; its shading turns with it) |
+
+Ships head right, so `port` is the upper side and `starboard` the lower one.
