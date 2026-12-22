@@ -10,10 +10,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from . import docking
-from .geometry import polar, turn_between
+from .geometry import apart, polar, rotate, turn_between
 from .guidance import GRID, Planner, Target, around
 from .integrator import advance
-from .legs import Leg, Trip, join
+from .legs import Leg, Trip, join, line
 from .orbits import Vectors
 from .ships import ShipStatus
 from .swarm import APPROACH_HEIGHT, GATE_HEIGHT
@@ -34,7 +34,7 @@ class Planning:
         w = self.world
         if w.bodies.mu[target] > 0:
             raise ValueError("ships can only stop beside asteroids and stations")
-        distance = self.planner.berth_distance(target, w.ships.radius[ship])
+        distance, landing = self.planner.berth_distance(target, w.ships.radius[ship]), w.landing_height(ship, target)
 
         def states(t: NDArray[np.int64]) -> tuple[Vectors, Vectors]:
             p, v = w.bodies.state(t.astype(float), target)
@@ -52,8 +52,20 @@ class Planning:
             if len(taken) >= w.sites(target):
                 return None
 
+            if landing is not None:  # above the places where the ground is good
+                distance = self.planner.hover_distance(target, w.ships.radius[ship])
+                sites = w.ground.sites(target, landing).places
+                sites = np.array([p for p in sites if apart(p, taken) >= BERTH_SPACING]).reshape(-1, 2)
+                above = sites * (distance / np.linalg.norm(sites, axis=1, keepdims=True))
+
             def places(side: Vectors, arrival: int) -> list[Vectors]:
-                return around(side, distance, taken, BERTH_SPACING)
+                angle = w.bodies.facing(float(arrival), target)[0]
+                side = rotate(side, -angle)
+                if landing is None:
+                    found = around(side, distance, taken, BERTH_SPACING)
+                else:
+                    found = above[np.argsort(-(above @ side), kind="stable")]
+                return [rotate(p, angle) for p in found]
 
         return self._plan(ship, Target(states, distance, places, target), pace, mass)
 
@@ -89,17 +101,20 @@ class Planning:
     def assemble(
         self, ship: int, legs: list[Leg], offset: Vectors, mass: float, body: int,
         partner: int = -1, slot: tuple[int, int] | None = None, terminal: int | None = None,
-        ring_slot: int = -1,
+        ring_slot: int = -1, nose: float | None = None,
     ) -> Trip:
         """One trip out of legs that follow each other, with the energy it takes."""
         w = self.world
         whole = join(legs)
-        guided = np.concatenate([np.full(leg.duration, leg.guided) for leg in legs] + [[legs[-1].guided]])
+        ticks = [leg.duration for leg in legs]
+        ticks[-1] += 1  # the tables include the last moment
+        guided = np.repeat([leg.guided for leg in legs], ticks)
+        assisted = np.repeat([leg.assisted for leg in legs], ticks)
         rate = mass * w.scenario.parameters.energy_per_impulse
         total = float(whole.delta_v[-1])
         return Trip(
             ship, body, w.tick, total * rate, offset, whole.pos, whole.vel,
-            (total - whole.delta_v) * rate, guided, partner, slot, terminal, ring_slot,
+            (total - whole.delta_v) * rate, guided, assisted, partner, slot, terminal, ring_slot, nose,
         )
 
     def lane_clear(self, ship: int, station: int, pos: Vectors) -> bool:
@@ -140,6 +155,10 @@ class Planning:
             legs.append(self.planner.absolute(out, here, tick))
             if harbor.bay == ship and not self.lane_clear(ship, here, legs[0].pos):
                 return None  # the lane of the bay crosses the inner circle
+        elif resting and w.landing_height(ship, here) is not None:
+            up = s.offset[ship] * (self.planner.hover_distance(here, s.radius[ship]) / np.linalg.norm(s.offset[ship]))
+            legs.append(self.planner.absolute(line(s.offset[ship], up, pace * max_acc, assisted=False), here, tick))
+        if legs:
             p, v, tick = legs[0].pos[-1], legs[0].vel[-1], tick + legs[0].duration
         found = self.planner.plan(
             p, v, tick, target, max_acc, pace, s.radius[ship], w.scenario.boundary,
@@ -150,12 +169,11 @@ class Planning:
             return None
         flight, offset = found
         legs += flight
-        slot = None
+        slot, nose = None, None
+        arrival = w.tick + sum(leg.duration for leg in legs)
         if ring_slot >= 0:
-            arrival = w.tick + sum(leg.duration for leg in legs)
             legs.append(w.ring.descent(ring_slot, arrival, max_acc))
-        if station >= 0:
-            arrival = w.tick + sum(leg.duration for leg in legs)
+        elif station >= 0:
             column = int(np.argmin([abs(turn_between(np.arctan2(offset[1], offset[0]), a))
                                     for a in docking.COLUMNS]))
             ring = w.harbors[station].open_ring(column, arrival)
@@ -163,7 +181,16 @@ class Planning:
             inside = docking.way_in(column, ring, float(np.linalg.norm(offset)), GUIDED_PACE * max_acc)
             legs.append(self.planner.absolute(inside, station, arrival))
             offset = docking.slot_position(column, ring)
-        return self.assemble(ship, legs, offset, mass, target.body, partner, slot, ring_slot=ring_slot)
+        elif target.body >= 0:
+            offset = rotate(offset, -w.bodies.facing(float(arrival), target.body)[0])
+            landing = w.landing_height(ship, target.body)
+            if landing is not None:
+                sites, above = w.ground.sites(target.body, landing), offset
+                k = int(np.argmax(sites.places @ above / np.linalg.norm(sites.places, axis=1)))
+                offset, nose = sites.places[k], float(sites.noses[k])
+                down = line(above, offset, pace * max_acc, assisted=False)
+                legs.append(self.planner.absolute(down, target.body, arrival))
+        return self.assemble(ship, legs, offset, mass, target.body, partner, slot, ring_slot=ring_slot, nose=nose)
 
     def _drift(self, ship: int, ticks: NDArray[np.int64]) -> tuple[Vectors, Vectors]:
         """Where a derelict will be at some ticks, all multiples of GRID."""

@@ -1,6 +1,6 @@
 // Messages exchanged with server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -16,6 +16,8 @@ export interface Body {
   color: string | null;
   spectralClass: SpectralClass | null;
   shapeSeed: number | null;
+  tilt: number; // of the drawing of an asteroid with respect to the star, so that ships land on what is drawn
+  mirror: 1 | -1;
   orbit: Orbit | null;
 }
 
@@ -32,7 +34,7 @@ export interface Init {
 }
 
 /** id, x, y, vx, vy, heading, status, energy (0-1), load (0-1), body it is parked at (-1 = none),
- * opening of the panels of a collector (0-1) */
+ * opening of the panels of a collector, or of the legs and the drill of a miner (0-1) */
 export type ShipRow = [number, number, number, number, number, number, number, number, number, number, number];
 export const SHIP_STATUS = { inFlight: 0, lost: 1, parked: 2, docked: 3, braking: 4, derelict: 5, installed: 6 } as const;
 

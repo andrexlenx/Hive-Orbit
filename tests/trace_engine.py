@@ -17,7 +17,7 @@ from physics.ships import ShipStatus
 from server.demo import Shuttle
 
 SHIP_ARRAYS = ("pos", "vel", "heading", "mass", "radius", "thrust", "status", "energy",
-               "energy_capacity", "body", "partner", "offset", "opening")
+               "energy_capacity", "body", "partner", "offset", "nose", "opening")
 KINDS = {"arrival", "braking", "built", "contact with a body", "contact with a ship", "derelict", "docking",
          "exchange", "impact", "installed", "left_world", "meeting", "opened"}
 

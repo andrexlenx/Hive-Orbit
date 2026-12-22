@@ -16,6 +16,7 @@ art = ["scipy>=1.14", "scikit-image>=0.24", "global-land-mask>=1.0"]
 
 [tool.setuptools]
 packages = ["physics", "server"]
+package-data = { physics = ["outlines.json"] }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -51,13 +51,14 @@ class Control:
 
         size = np.linalg.norm(thrust, axis=1)
         cost = s.mass[i] * p.energy_per_impulse
-        assisted = guided[i]  # on its lanes the station supplies the energy
-        used = np.minimum(size, np.where(assisted, available, np.minimum(available, s.energy[i] / cost)))
+        on_lane, assisted = guided[i], w.assisted()[i]
+        # a ship never stops halfway on a lane: with an empty battery it ends the move all the same
+        used = np.minimum(size, np.where(on_lane, available, np.minimum(available, s.energy[i] / cost)))
         s.thrust[i] = thrust * (used / np.maximum(size, 1e-30))[:, None]
         s.energy[i] = np.maximum(s.energy[i] - used * cost * ~assisted, 0.0)
         for k, ship in enumerate(i.tolist()):
             stopped = k >= n and size[k] <= 1e-3 * w.scenario.world_scale
-            if stopped or (s.energy[ship] <= 0 and not assisted[k]):
+            if stopped or (s.energy[ship] <= 0 and not on_lane[k]):
                 w.abandon(ship)
                 s.status[ship] = ShipStatus.DERELICT
                 events.append(Event(w.tick, "derelict", ship))

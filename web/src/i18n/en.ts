@@ -49,6 +49,7 @@ export const en = {
   waitingAt: (body: string) => `Waiting at ${body}`,
   dockedAt: (body: string) => `Docked at ${body}`,
   parkedAt: (body: string) => `Parked at ${body}`,
+  landedOn: (body: string) => `Mining on ${body}`,
   destination: "Destination",
   arrivesIn: "Arrives in",
   energy: "Energy",

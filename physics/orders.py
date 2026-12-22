@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import docking
-from .geometry import polar
+from .geometry import apart, polar
 from .legs import Leg, Trip, line
 from .planning import BERTH_SPACING, Planning
 from .ships import ShipStatus
@@ -32,21 +32,25 @@ class Orders:
     def add_parked_ship(self, hull: str, body: int, angle: float | None = None) -> int:
         """See `Engine.add_parked_ship`."""
         w = self.world
-        c, vc = w.bodies.state(float(w.tick), body)
-        slot = None
+        slot, nose = None, None
+        landing = self.world.scenario.hulls[hull].landing_height if w.bodies.bodies[body].kind == "asteroid" else None
         if body in w.harbors:
             free = np.argwhere(w.harbors[body].slots.T == docking.FREE)
             if len(free) == 0:
                 raise ValueError("the waiting area is full")
             slot = (int(free[0][1]), int(free[0][0]))
             offset = docking.slot_position(*slot)
+        elif landing is not None:
+            sites = w.ground.sites(body, landing)
+            k = int(np.argmax(sites.places @ polar(1.0, angle or 0.0) / np.linalg.norm(sites.places, axis=1)))
+            offset, nose = sites.places[k], float(sites.noses[k])
         else:
             r = self.planning.planner.berth_distance(body, w.scenario.hulls[hull].radius)
             offset = polar(r, angle or 0.0)
-        i = self.add_ship(hull, c[0] + offset, vc[0])
+        i = self.add_ship(hull, *w.bodies.attached(offset, float(w.tick), body))
         if slot:
             w.harbors[body].slots[slot] = i
-        w.rest(i, ShipStatus.PARKED, offset, body)
+        w.rest(i, ShipStatus.PARKED, offset, body, nose=nose)
         return i
 
     def build(self, station: int, hull: str) -> int | None:
@@ -138,8 +142,7 @@ class Orders:
             alone = w.helper(trip.partner) in (-1, trip.ship)
             return w.ships.status[trip.partner] == ShipStatus.DERELICT and alone
         taken = w.berths(trip.target, but=trip.ship)
-        near = len(taken) and np.linalg.norm(taken - trip.offset, axis=1).min() < BERTH_SPACING
-        return len(taken) < w.sites(trip.target) and not near
+        return len(taken) < w.sites(trip.target) and apart(trip.offset, taken) >= BERTH_SPACING
 
     def _guided_trip(
         self, ship: int, station: int, leg: Leg, slot: tuple[int, int] | None = None,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .geometry import rotate
 from .orders import Orders
 from .planning import Planning
 from .ships import ShipStatus
@@ -44,9 +45,10 @@ def arrivals(world: World, planning: Planning, orders: Orders) -> list[Event]:
                 events.append(Event(world.tick, "arrival", i, {"body": name}))
             continue
         c, _ = world.bodies.state(float(world.tick), t.target)
-        missed = np.linalg.norm(s.pos[i] - c[0] - t.offset) > MISSED
+        offset = rotate(s.pos[i] - c[0], -world.bodies.facing(float(world.tick), t.target)[0])
+        missed = np.linalg.norm(offset - t.offset) > MISSED
         if missed and orders.start(planning.estimate_trip(i, t.target, 1.0)) is not None:
             continue  # pushed off its route by a contact: a short trip to get there
-        world.rest(i, ShipStatus.PARKED, s.pos[i] - c[0], t.target)
+        world.rest(i, ShipStatus.PARKED, offset, t.target, nose=t.nose)
         events.append(Event(world.tick, "arrival", i, {"body": name}))
     return events

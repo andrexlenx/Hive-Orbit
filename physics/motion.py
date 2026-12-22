@@ -10,6 +10,7 @@ from .ships import ShipStatus
 from .world import STILL, World
 
 TURN_RATE = 0.2  # radians per tick: how fast a ship turns
+LEGS_OUT = 0.5  # opening of a miner with its legs out and its drill still under the hull
 
 
 def turn(world: World, flying: NDArray[np.int64]) -> None:
@@ -25,6 +26,8 @@ def turn(world: World, flying: NDArray[np.int64]) -> None:
         wanted[k] = s.heading[flying[k]]
         if trip.ring_slot >= 0 and world.tick - trip.start > trip.duration / 2:
             wanted[k] = world.ring.angle(trip.ring_slot, world.tick) + np.pi  # panels towards the star
+        if trip.nose is not None and world.tick - trip.start > trip.duration / 2:  # legs first
+            wanted[k] = trip.nose + world.bodies.facing(float(world.tick), trip.target)[0]
         if trip.terminal is not None:
             motion = trip.vel[world.tick - trip.start] - world.bodies.state(float(world.tick), trip.target)[1][0]
             if np.linalg.norm(motion) > 1e-3:
@@ -33,11 +36,30 @@ def turn(world: World, flying: NDArray[np.int64]) -> None:
 
 
 def face_asteroids(world: World) -> None:
-    """Ships beside an asteroid point their nose, where the drill is, at its centre."""
+    """Ships beside an asteroid point their nose, where the drill is, at its centre, or at the
+    ground if they landed."""
     s = world.ships
     beside = np.isin(s.body, world.asteroids) & ~np.isin(s.body, list(world.harbors))
     ships = np.flatnonzero(beside & (s.status == ShipStatus.PARKED) & ~world.has_trip())
-    _turn_to(world, ships, np.arctan2(-s.offset[ships, 1], -s.offset[ships, 0]))
+    if ships.size:
+        _turn_to(world, ships, s.nose[ships] + world.bodies.facing(float(world.tick), s.body[ships])[0])
+
+
+def move_gear(world: World) -> None:
+    """Miners put out their legs to come down on an asteroid and the drill once they are there.
+    They leave with the drill inside, and fold the legs once they are off the ground."""
+    s, step = world.ships, 1 / world.scenario.parameters.gear_ticks
+    for i, hull in enumerate(s.hull):
+        if world.scenario.hulls[hull].landing_height is None:
+            continue
+        trip, wanted = world.trips.get(i), 0.0
+        if trip is not None:
+            k = world.tick - trip.start
+            if trip.guided[k] and not trip.assisted[k]:
+                wanted = LEGS_OUT
+        elif s.status[i] == ShipStatus.PARKED and s.body[i] >= 0 and s.body[i] not in world.harbors:
+            wanted = 1.0
+        s.opening[i] += np.clip(wanted - s.opening[i], -step, step)
 
 
 def follow_hosts(world: World) -> None:
@@ -46,8 +68,8 @@ def follow_hosts(world: World) -> None:
     rest = np.isin(s.status, STILL) & ~world.has_trip()
     at_body = np.flatnonzero(rest & (s.body >= 0))
     if at_body.size:
-        c, vc = world.bodies.state(float(world.tick), s.body[at_body])
-        s.pos[at_body], s.vel[at_body] = c + s.offset[at_body], vc
+        s.pos[at_body], s.vel[at_body] = world.bodies.attached(
+            s.offset[at_body], float(world.tick), s.body[at_body])
     installed = np.flatnonzero(s.status == ShipStatus.INSTALLED)
     if installed.size:
         held = {int(ship): k for k, ship in enumerate(world.ring.slots) if ship != docking.FREE}

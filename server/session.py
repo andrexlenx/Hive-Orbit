@@ -15,7 +15,7 @@ from physics.scenario import WorldScaleTooSmall, list_scenarios
 
 from .demo import Shuttle
 
-PROTOCOL_VERSION = 5
+PROTOCOL_VERSION = 6
 SPEEDS = (1, 5, 20, 50)  # ticks per snapshot
 WORLD_SCALE_RANGE = (0.5, 100.0)
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening")
@@ -51,13 +51,14 @@ class Session:
         bodies = []
         for i, b in enumerate(e.bodies.bodies):
             o = b.orbit
+            tilt, mirror = e.world.ground.turn(i) if b.kind == "asteroid" else (0.0, 1)
             bodies.append({
                 "name": b.name, "kind": b.kind, "radius": b.radius,
                 "keepOutRadius": float(e.bodies.keep_out_radius[i]),
                 "parent": int(e.bodies.parent[i]),
                 "color": b.data.get("color"),
                 "spectralClass": b.data.get("spectral_class"),
-                "shapeSeed": b.data.get("shape_seed"),
+                "shapeSeed": b.data.get("shape_seed"), "tilt": tilt, "mirror": mirror,
                 "orbit": None if o is None else {
                     "a": o.a, "e": o.e, "omega": o.omega, "m0": o.m0,
                     "n": float(e.bodies.mean_motion[i]),

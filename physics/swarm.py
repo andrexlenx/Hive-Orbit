@@ -62,4 +62,4 @@ class DysonRing:
         s, rate = progress(5.774 * GATE_HEIGHT, DESCENT_SHARE * max_acc)
         t = tick + np.arange(len(s), dtype=float)
         pos, vel = self.state(slot, t, GATE_HEIGHT * (1 - s), -GATE_HEIGHT * rate)
-        return Leg(pos, vel, np.zeros(len(s)), guided=True)
+        return Leg(pos, vel, np.zeros(len(s)), guided=True, assisted=True)

@@ -16,7 +16,9 @@ def run(command):
     subprocess.run([sys.executable, *command], check=True)
 
 
-commands = [[p] for p in sorted(HERE.glob("make_*.py")) if p.name != Path(__file__).name]
+LAST = HERE / "make_outlines.py"          # it reads the drawings
+commands = [[p] for p in sorted(HERE.glob("make_*.py")) if p not in (Path(__file__).resolve(), LAST)]
 commands += [[HERE / "make_asteroid.py", *v.split()] for v in VARIANTS]
 with ThreadPoolExecutor(4) as pool:
     list(pool.map(run, commands))
+run([LAST])

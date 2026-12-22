@@ -144,7 +144,7 @@ def test_constant_thrust():
 def test_a_ship_beside_an_asteroid_turns_its_nose_to_it():
     e = engine("base")
     asteroid = next(i for i, b in enumerate(e.scenario.bodies) if b.kind == "asteroid")
-    i = e.add_parked_ship("miner", asteroid, angle=1.0)
+    i = e.add_parked_ship("hauler", asteroid, angle=1.0)  # it cannot land: the nose points at the centre
     for _ in range(20):
         e.step()
     to_centre = e.bodies.state(float(e.tick), asteroid)[0][0] - e.ships.pos[i]

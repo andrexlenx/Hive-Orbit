@@ -12,6 +12,7 @@ from collections.abc import Sequence
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from .geometry import rotate
 from .orbits import Vectors, mean_motion, relative_state
 from .scenario import Body
 
@@ -58,6 +59,8 @@ class BodySystem:
             # Laplace sphere of influence at periapsis; 0 for a massless body
             self.influence_radius[i] = o.a * (1 - o.e) * (b.mu / parent_mu) ** 0.4
 
+        # asteroids turn once per orbit and keep the same side towards the star, as on the map
+        self._turning = np.array([b.kind == "asteroid" for b in self.bodies])
         self.attractors = np.flatnonzero(self.mu > 0)
         self._recent: dict[float, Vectors] = {}
         # deepest in the tree first: the first one that contains a point wins
@@ -103,6 +106,35 @@ class BodySystem:
             pos[..., active, :] += p
             vel[..., active, :] += v
             i = np.where(i >= 0, self.parent[i], -1)
+
+    def facing(self, t: ArrayLike, i: ArrayLike) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Angle and rate at which the frames of bodies `i` are turned at times `t`: towards the
+        star for an asteroid, always 0 for the others."""
+        i = np.asarray(i, int)
+        return self._facing(*self._one_or_many(t, i), i)
+
+    def attached(
+        self, offset: Vectors, t: ArrayLike, i: ArrayLike, motion: Vectors | None = None
+    ) -> tuple[Vectors, Vectors]:
+        """Absolute position and velocity of points at `offset` in the frames of bodies `i`,
+        where they move by `motion`: one body at many times, or many bodies at one time."""
+        i = np.asarray(i, int)
+        c, vc = self._one_or_many(t, i)
+        angle, rate = self._facing(c, vc, i)
+        out = rotate(offset, angle)
+        v = vc + rate[..., None] * np.stack([-out[..., 1], out[..., 0]], axis=-1)
+        return c + out, v if motion is None else v + rotate(motion, angle)
+
+    def _one_or_many(self, t: ArrayLike, i: NDArray[np.int64]) -> tuple[Vectors, Vectors]:
+        """As `state`, without the axis of the bodies when `i` is a single one."""
+        p, v = self.state(t, i)
+        return (p[..., 0, :], v[..., 0, :]) if i.ndim == 0 else (p, v)
+
+    def _facing(self, p: Vectors, v: Vectors, i: NDArray[np.int64]) -> tuple[Vectors, Vectors]:
+        turning = self._turning[i]  # the star is at the origin
+        r2 = np.where(turning, np.einsum("...c,...c->...", p, p), 1.0)
+        rate = (p[..., 0] * v[..., 1] - p[..., 1] * v[..., 0]) / r2
+        return np.where(turning, np.arctan2(-p[..., 1], -p[..., 0]), 0.0), np.where(turning, rate, 0.0)
 
     def _attractor_positions(self, t: float) -> Vectors:
         """Positions of the bodies with mass: the same moment is asked for many times in a tick."""

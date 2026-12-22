@@ -51,7 +51,8 @@
       "empty_mass": 1.0,
       "capacity": 2.0,
       "thrust": 0.01,
-      "energy_capacity": 6.0
+      "energy_capacity": 6.0,
+      "landing_height": 0.55
     },
     "hauler": {
       "radius": 0.65,
