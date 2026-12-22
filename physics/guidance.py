@@ -21,9 +21,9 @@ from numpy.typing import NDArray
 
 from . import docking
 from .bodies import BodySystem
-from .docking import Leg
+from .geometry import closest, turn_between
+from .legs import Leg, arc
 from .orbits import Vectors
-from .traffic import closest
 
 GRID = 4  # ticks between two samples
 HORIZON = 8000  # longest trip considered, in ticks
@@ -38,33 +38,6 @@ _COARSE = 8
 # where to stop around the target, starting from the side the ship comes from
 _LAUNCH_ANGLE = np.radians(30)  # how far from the direction of the target a ship may leave
 _BERTH_ANGLES = np.radians([0, 45, -45, 90, -90, 135, -135, 180])
-
-
-@dataclass(frozen=True)
-class Trip:
-    """A plan. Row k of the tables is the state at tick start + k."""
-
-    ship: int
-    target: int  # body where the trip ends, -1 if it ends beside a ship or in the Dyson ring
-    start: int
-    energy: float
-    offset: NDArray[np.float64]  # of the final place from the centre of the target
-    pos: Vectors
-    vel: Vectors
-    energy_left: NDArray[np.float64]  # still to spend at each tick
-    guided: NDArray[np.bool_]  # on a reserved lane: the others give way
-    partner: int = -1  # ship to stop beside
-    slot: tuple[int, int] | None = None  # waiting slot held at the station
-    terminal: int | None = None
-    ring_slot: int = -1  # of the Dyson ring, where the trip ends
-
-    @property
-    def duration(self) -> int:
-        return len(self.pos) - 1
-
-    @property
-    def arrival(self) -> int:
-        return self.start + self.duration
 
 
 @dataclass(frozen=True)
@@ -242,13 +215,13 @@ class Planner:
             return []
         offset = p - self.bodies.state(float(tick), body)[0][0]
         ahead = centre[0] - self.bodies.state(float(arrivals[0]), body)[0][0]
-        turn = docking.turn_between(np.arctan2(offset[1], offset[0]), np.arctan2(ahead[1], ahead[0]))
+        turn = turn_between(np.arctan2(offset[1], offset[0]), np.arctan2(ahead[1], ahead[0]))
         if abs(turn) <= _LAUNCH_ANGLE:
             return []
         way = 1.0 if turn > 0 else -1.0
         found = []
         for angle in (turn - way * _LAUNCH_ANGLE, turn - way * (2 * np.pi - _LAUNCH_ANGLE)):
-            turn_leg = docking.arc(offset, angle, 0.8 * limit, guided=False)
+            turn_leg = arc(offset, angle, 0.8 * limit, guided=False)
             leg = self.absolute(turn_leg, body, tick)
             k = np.unique(np.append(np.arange(0, leg.duration, GRID), leg.duration))
             d = leg.pos[k, None] - self.bodies.state(tick + k.astype(float))[0]

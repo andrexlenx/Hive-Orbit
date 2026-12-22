@@ -12,27 +12,13 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from .geometry import closest
 from .orbits import Vectors
 
 LOOKAHEAD = 40
 STEP = 4
 MARGIN = 0.7  # free space wanted between two hulls
 SAMPLES = np.arange(0, LOOKAHEAD + 1, STEP)
-
-
-def closest(d: Vectors) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.float64]]:
-    """Closest approach to the origin of polylines d (samples, bodies, 2).
-
-    Returns, for each body, the distance, the segment and the fraction along it.
-    """
-    a, w = d[:-1], np.diff(d, axis=0)
-    length2 = np.maximum(np.einsum("sbc,sbc->sb", w, w), 1e-30)
-    u = np.clip(-np.einsum("sbc,sbc->sb", a, w) / length2, 0, 1)
-    q = a + u[..., None] * w
-    r2 = np.einsum("sbc,sbc->sb", q, q)
-    k = r2.argmin(axis=0)
-    b = np.arange(d.shape[1])
-    return np.sqrt(r2[k, b]), k, u[k, b]
 
 
 def _pairs(

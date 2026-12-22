@@ -10,9 +10,11 @@ from numpy.typing import NDArray
 
 from . import docking
 from .bodies import BodySystem
-from .docking import Harbor, Leg, join
-from .guidance import GRID, Planner, Target, Trip, around
+from .docking import Harbor
+from .geometry import polar, turn_between
+from .guidance import GRID, Planner, Target, around
 from .integrator import advance
+from .legs import Leg, Trip, join, line
 from .orbits import Vectors, mean_motion, relative_state
 from .scenario import Scenario
 from .ships import Ships, ShipStatus
@@ -92,7 +94,7 @@ class Engine:
             offset = docking.slot_position(*slot)
         else:
             r = self.planner.berth_distance(body, self.scenario.hulls[hull].radius)
-            offset = docking.polar(r, angle or 0.0)
+            offset = polar(r, angle or 0.0)
         i = self.add_ship(hull, c[0] + offset, vc[0])
         if slot:
             self.harbors[body].slots[slot] = i
@@ -101,7 +103,7 @@ class Engine:
 
     def build(self, station: int, hull: str) -> int | None:
         """A new ship appears in the construction bay, docked. None if the bay is not empty."""
-        harbor, place = self.harbors[station], docking.polar(docking.BAY_DISTANCE, docking.BAY_DIRECTION)
+        harbor, place = self.harbors[station], polar(docking.BAY_DISTANCE, docking.BAY_DIRECTION)
         c, vc = self.bodies.state(float(self.tick), station)
         near = np.linalg.norm(self.ships.pos - c[0] - place, axis=1) < BAY_CLEARANCE
         if harbor.bay != docking.FREE or near.any():
@@ -150,7 +152,7 @@ class Engine:
             return p[:, 0], v[:, 0]
 
         if target in self.harbors:
-            columns = np.array([docking.polar(1.0, a) for a in docking.COLUMNS])
+            columns = np.array([polar(1.0, a) for a in docking.COLUMNS])
 
             def places(side: Vectors, arrival: int) -> list[Vectors]:
                 harbor = self.harbors[target]
@@ -660,7 +662,7 @@ class Engine:
             legs.append(self.ring.descent(ring_slot, arrival, max_acc))
         if station >= 0:
             arrival = self.tick + sum(leg.duration for leg in legs)
-            column = int(np.argmin([abs(docking.turn_between(np.arctan2(offset[1], offset[0]), a))
+            column = int(np.argmin([abs(turn_between(np.arctan2(offset[1], offset[0]), a))
                                     for a in docking.COLUMNS]))
             ring = self.harbors[station].open_ring(column, arrival)
             slot = (column, ring)
@@ -721,7 +723,7 @@ class Engine:
                 if (harbor.slots[column, ring] == docking.FREE and ship not in self.trips
                         and self.ships.status[ship] == ShipStatus.PARKED):
                     start, end = docking.slot_position(column, ring + 1), docking.slot_position(column, ring)
-                    self._guided_trip(ship, station, docking.line(start, end, self._guided_limit(ship)), (column, ring))
+                    self._guided_trip(ship, station, line(start, end, self._guided_limit(ship)), (column, ring))
 
     def _drift(self, ship: int, ticks: NDArray[np.int64]) -> tuple[Vectors, Vectors]:
         """Where a derelict will be at some ticks, all multiples of GRID."""

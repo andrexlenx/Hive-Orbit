@@ -11,7 +11,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .bodies import BodySystem
-from .docking import FREE, Leg, progress
+from .docking import FREE
+from .legs import Leg, progress
 from .orbits import Vectors, mean_motion
 from .scenario import Ring
 
