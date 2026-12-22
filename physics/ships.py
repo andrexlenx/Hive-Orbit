@@ -31,8 +31,10 @@ class Ships:
         self.energy_capacity = np.zeros(0)
         self.body = np.zeros(0, dtype=np.int64)  # where the ship is parked or docked, else -1
         self.partner = np.zeros(0, dtype=np.int64)  # ship beside which it is, or is going, else -1
-        self.offset = np.zeros((0, 2))  # from the centre of that body or ship
-        self.opening = np.zeros(0)  # how open the panels of a collector are, from 0 to 1
+        self.offset = np.zeros((0, 2))  # from the centre of that ship, or in the frame of that body
+        self.nose = np.zeros(0)  # where it points beside an asteroid, in the frame of the asteroid
+        # how far out are the panels of a collector, or the legs and then the drill of a miner: 0 to 1
+        self.opening = np.zeros(0)
 
     def __len__(self) -> int:
         return len(self.hull)
@@ -54,5 +56,6 @@ class Ships:
         self.body = np.append(self.body, -1)
         self.partner = np.append(self.partner, -1)
         self.offset = np.vstack([self.offset, np.zeros(2)])
+        self.nose = np.append(self.nose, 0.0)
         self.opening = np.append(self.opening, 0.0)
         return len(self) - 1

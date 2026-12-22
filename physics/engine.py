@@ -60,7 +60,8 @@ class Engine:
 
     def add_parked_ship(self, hull: str, body: int, angle: float | None = None) -> int:
         """Add a ship beside a body. At a station it takes the first free waiting slot; at an
-        asteroid it stops in the direction `angle`."""
+        asteroid it stops in the direction `angle` from the one of the star, on the ground if
+        it can land."""
         return self._orders.add_parked_ship(hull, body, angle)
 
     def build(self, station: int, hull: str) -> int | None:
@@ -163,6 +164,7 @@ class Engine:
         if flying.size:
             events += losses(w, flying)
         events += self._open_collectors()
+        motion.move_gear(w)
         w.harvested += self.power()
         return events
 

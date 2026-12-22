@@ -26,7 +26,7 @@ interface Folding {
 }
 
 // the legs reach the rock first, then the drill comes out; the other way round to leave
-const LEGS = { from: 0, to: 0.55 }, DRILL = { from: 0.55, to: 1 };
+const LEGS = { from: 0, to: 0.5 }, DRILL = { from: 0.5, to: 1 }; // LEGS_OUT in physics/motion.py
 
 const SHIPS: Record<string, Drawing> = {
   hauler: { file: "Hauler", size: 1220, remove: ["exhaust"] },
@@ -41,6 +41,7 @@ const SHIPS: Record<string, Drawing> = {
   ] },
 };
 // long asteroids reach the edge of their contact circle only with the tips
+// the engine knows these outlines too: art/make_outlines.py measures them, with the same sizes
 const ASTEROIDS: Record<string, Drawing> = {
   C: { file: "AsteroidCarbon", size: 400 },
   S: { file: "AsteroidStony", size: 680 },
@@ -185,8 +186,7 @@ export class Gallery {
     const drawing = drawingOf(b);
     if (!drawing) return null;
     if (b.kind === "asteroid") {
-      const seed = b.shapeSeed ?? 0; // two asteroids of the same class do not look the same
-      return new Picture(drawing.size, [], this.art(drawing, "all"), (seed % 101) / 100 - 0.5, seed % 2 ? 1 : -1);
+      return new Picture(drawing.size, [], this.art(drawing, "all"), b.tilt, b.mirror);
     }
     if (b.kind === "planet" || b.kind === "moon") {
       return new Picture(drawing.size, [this.art(drawing, "unlit")], this.art(drawing, "lighting"));

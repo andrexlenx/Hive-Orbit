@@ -9,6 +9,8 @@ python art/make_all.py        # or one of them: python art/make_hauler.py
 
 At rest, every drawing looks the same as the original, pixel for pixel. The one exception is the `Miner`: its legs now come out from under the hull, not from on top of it.
 
+`make_outlines.py` measures the outline of the three asteroids of the map and writes it for the engine, so that ships land where the rock is drawn. `make_all.py` runs it at the end; after `make_asteroid.py` alone, run it yourself.
+
 ## Rules every drawing follows
 
 - A part is a group with a unique `data-part` name. A part can contain other parts.
@@ -30,7 +32,7 @@ With the SVG inline in the page, CSS is enough. The pivot is already set:
 @keyframes turn { to { transform: rotate(360deg); } }
 ```
 
-On the map, `web/src/sprites.ts` gives each moving part its own texture. A miner beside an asteroid puts out its legs, then its drill, and takes them back when it leaves. A collector opens its wings once it is in its slot.
+On the map, `web/src/sprites.ts` gives each moving part its own texture. A miner puts out its legs to land on an asteroid, then its drill, and takes them back when it leaves. A collector opens its wings once it is in its slot.
 
 ## Parts
 

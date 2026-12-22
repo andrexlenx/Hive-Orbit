@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from .orbits import Vectors
 
@@ -15,6 +15,22 @@ def polar(r: float, angle: float) -> Vectors:
 def turn_between(a: float, b: float) -> float:
     """Signed angle from direction a to direction b, in (-pi, pi]."""
     return float(np.arctan2(np.sin(b - a), np.cos(b - a)))
+
+
+def rotate(v: Vectors, angle: ArrayLike) -> Vectors:
+    """Turn vectors counter-clockwise, all by the same angle or each by its own."""
+    co, si = np.cos(angle), np.sin(angle)
+    return np.stack([co * v[..., 0] - si * v[..., 1], si * v[..., 0] + co * v[..., 1]], axis=-1)
+
+
+def apart(place: Vectors, others: Vectors) -> float:
+    """Room between a place around a body and the nearest of the others, wherever each is along
+    its own radius: a ship above another one would block its way."""
+    if len(others) == 0:
+        return float("inf")
+    r, ro = np.linalg.norm(place), np.linalg.norm(others, axis=1)
+    inner = np.minimum(r, ro)[:, None]
+    return float(np.linalg.norm(inner * (place / r - others / ro[:, None]), axis=1).min())
 
 
 def closest(d: Vectors) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.float64]]:

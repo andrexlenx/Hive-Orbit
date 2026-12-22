@@ -40,9 +40,10 @@ Inside `physics/`, each module only imports the ones above it:
 
 | Module | Contents |
 | --- | --- |
-| `orbits`, `scenario`, `bodies`, `integrator`, `ships` | the basis: orbits, worlds, gravity, integration, arrays of the ships |
-| `geometry`, `legs` | plane geometry, stretches of a trip |
+| `orbits`, `geometry`, `scenario`, `bodies`, `integrator`, `ships` | the basis: orbits, plane geometry, worlds, gravity, integration, arrays of the ships |
+| `legs` | stretches of a trip |
 | `docking`, `swarm`, `traffic`, `guidance` | places at a station, Dyson ring, avoidance, search of a route |
+| `ground` | surface of the asteroids, places to land |
 | `world` | the state shared by the modules below |
 | `planning`, `orders`, `arrivals` | a trip from the estimate to its end |
 | `control`, `motion`, `contacts` | what moves the ships at each tick |
@@ -72,6 +73,15 @@ engine.go_to(ship, target, pace=0.4)                 # leaves
 - `pace` is the share of the thrust to use, from 0 to 1. Slower trips cost less energy.
 - The path goes around stars, planets, moons and asteroids, wherever they will be during the trip. Both calls return `None` when no route exists at that moment, for example because another asteroid covers the target.
 - Ships keep clear of each other by themselves: each one looks 40 ticks ahead and moves aside a little. This costs time and energy. Hulls that still touch never overlap, and a `contact` event reports it.
+
+## Landing
+
+A hull with a `landing_height` in the scenario, such as the Miner, lands on asteroids. Nothing else to ask: `go_to` ends on the ground, with the drill against the rock, and the next trip starts from there. The other hulls stop above the surface.
+
+- The ship comes down along a reserved lane, on ground flat enough for its legs, and points its nose straight at it. Going down and up costs energy, already in the estimate of the trip.
+- The `arrival` event comes at touchdown. The legs are out by then, and the drill comes out after it.
+- Asteroids turn once per orbit and always show the same side to the star. Ships on them or beside them turn with them.
+- The surface is the one of the drawings: `art/make_outlines.py` measures it and writes `physics/outlines.json`.
 
 ## Docking
 
@@ -121,7 +131,7 @@ engine.power(), engine.harvested           # energy per tick, energy gathered so
 - Drawings keep the proportions of the engine: a Hauler fits the terminal where it docks.
 - Planets and asteroids are lit from the side of the star.
 - Planets take the drawing with their name, moons share the one of the Moon. A planet without a drawing keeps its icon.
-- A miner puts out its legs and its drill beside an asteroid, and a collector opens its wings in its slot. Nothing else is animated yet, and engine flames are hidden.
+- A miner puts out its legs to land on an asteroid and its drill once it is there, and a collector opens its wings in its slot. Nothing else is animated yet, and engine flames are hidden.
 - From afar the Dyson ring is a line, bright where the collectors are.
 
 ## Adding a planet or a moon

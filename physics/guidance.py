@@ -14,14 +14,14 @@ body is treated as a straight segment, so nothing slips through between samples.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
 
 from . import docking
 from .bodies import BodySystem
-from .geometry import closest, turn_between
+from .geometry import apart, closest, rotate, turn_between
 from .legs import Leg, arc
 from .orbits import Vectors
 
@@ -29,6 +29,7 @@ GRID = 4  # ticks between two samples
 HORIZON = 8000  # longest trip considered, in ticks
 CLEARANCE = 0.2  # units left free beyond the forbidden zone
 BERTH_GAP = 0.5  # units between a parked ship and its body
+LANDING_GAP = 1.4  # the same for a ship about to land, or just off the ground: clear of the parked ones
 THRUST_RESERVE = 0.05  # share of the thrust kept for corrections
 MAX_BUMPS = 6
 MAX_DETOUR = 4.0  # longest trip accepted, as a multiple of the unobstructed one
@@ -59,7 +60,7 @@ def around(side: Vectors, distance: float, taken: Vectors, spacing: float) -> li
     for angle in _BERTH_ANGLES:
         co, si = np.cos(angle), np.sin(angle)
         o = distance * np.array([co * side[0] - si * side[1], si * side[0] + co * side[1]])
-        if len(taken) == 0 or np.linalg.norm(taken - o, axis=1).min() >= spacing:
+        if apart(o, taken) >= spacing:
             found.append(o)
     return found
 
@@ -147,10 +148,14 @@ class Planner:
     def berth_distance(self, body: int, ship_radius: float) -> float:
         return float(self.zone[body] + ship_radius + BERTH_GAP)
 
+    def hover_distance(self, body: int, ship_radius: float) -> float:
+        """From where a ship comes down to land, and where it climbs to before it leaves."""
+        return float(self.zone[body] + ship_radius + LANDING_GAP)
+
     def absolute(self, leg: Leg, body: int, tick: int) -> Leg:
         """From the frame of a body to the one of the world."""
-        c, vc = (x[:, 0] for x in self.bodies.state(tick + np.arange(leg.duration + 1.0), body))
-        return Leg(c + leg.pos, vc + leg.vel, leg.delta_v, leg.guided)
+        pos, vel = self.bodies.attached(leg.pos, tick + np.arange(leg.duration + 1.0), body, leg.vel)
+        return replace(leg, pos=pos, vel=vel)
 
     def plan(
         self, p: Vectors, v: Vectors, tick: int, target: Target, max_acc: float, pace: float,
@@ -161,7 +166,7 @@ class Planner:
         ends. None if there is none.
 
         `start_body` is the body beside which the ship is parked: the ship slides around it,
-        without touching the other ships parked at the offsets `beside`. Bodies in `occupied`
+        without touching the other ships at the places `beside` in its frame. Bodies in `occupied`
         have ships beside them: the route passes outside of those too.
         """
         if not 0 < pace <= 1:
@@ -206,7 +211,7 @@ class Planner:
         self, p: Vectors, v: Vectors, tick: int, body: int, target: Target, needed: Vectors, limit: float
     ) -> list[tuple[Leg, Vectors]]:
         """Free arcs around the body where the ship is parked, from rest to rest, shortest first.
-        Each one comes with its offsets from the body.
+        Each one comes with its places in the frame of the body.
 
         The body falls freely like the ship, so only the motion around it costs thrust.
         """
@@ -215,13 +220,14 @@ class Planner:
             return []
         offset = p - self.bodies.state(float(tick), body)[0][0]
         ahead = centre[0] - self.bodies.state(float(arrivals[0]), body)[0][0]
+        facing = float(self.bodies.facing(float(tick), body)[0])
         turn = turn_between(np.arctan2(offset[1], offset[0]), np.arctan2(ahead[1], ahead[0]))
         if abs(turn) <= _LAUNCH_ANGLE:
             return []
         way = 1.0 if turn > 0 else -1.0
         found = []
         for angle in (turn - way * _LAUNCH_ANGLE, turn - way * (2 * np.pi - _LAUNCH_ANGLE)):
-            turn_leg = arc(offset, angle, 0.8 * limit, guided=False)
+            turn_leg = arc(rotate(offset, -facing), angle, 0.8 * limit, guided=False)
             leg = self.absolute(turn_leg, body, tick)
             k = np.unique(np.append(np.arange(0, leg.duration, GRID), leg.duration))
             d = leg.pos[k, None] - self.bodies.state(tick + k.astype(float))[0]
@@ -253,7 +259,11 @@ class Planner:
             place = self._place(arrival, target, centre[k], side[k], needed)
             if place is None:
                 continue
-            path = _Path(p, v, centre[k] + place, speed[k], duration)
+            final = speed[k]
+            if target.body >= 0:  # the place turns with the body
+                rate = self.bodies.facing(float(arrival), target.body)[1]
+                final = final + rate * np.array([-place[1], place[0]])
+            path = _Path(p, v, centre[k] + place, final, duration)
             route = self._route(path, tick, arrival, needed, limit, max_acc, boundary)
             if route is not None:
                 path, times, spent = route

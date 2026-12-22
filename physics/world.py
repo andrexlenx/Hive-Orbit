@@ -13,6 +13,7 @@ from numpy.typing import NDArray
 
 from .bodies import BodySystem
 from .docking import Harbor
+from .ground import Ground
 from .legs import Trip
 from .orbits import Vectors
 from .scenario import Scenario
@@ -38,6 +39,7 @@ class World:
         self.scenario = scenario
         self.tick = 0
         self.bodies = BodySystem(scenario.bodies)
+        self.ground = Ground(self.bodies)
         self.ships = Ships()
         self.trips: dict[int, Trip] = {}  # by ship
         self.harbors = {i: Harbor() for i, b in enumerate(scenario.bodies) if b.kind == "station"}
@@ -67,6 +69,13 @@ class World:
             out[i] = t.guided[min(self.tick - t.start, t.duration)]
         return out
 
+    def assisted(self) -> NDArray[np.bool_]:
+        """Ships that move at the expense of somebody else right now."""
+        out = np.zeros(len(self.ships), bool)
+        for i, t in self.trips.items():
+            out[i] = t.assisted[min(self.tick - t.start, t.duration)]
+        return out
+
     def helper(self, derelict: int) -> int:
         """Ship that is beside a derelict, or on its way to it. -1 if there is none."""
         found = np.flatnonzero(self.ships.partner == derelict)
@@ -90,8 +99,17 @@ class World:
         if self.ring is not None:
             self.ring.release(ship)
 
-    def rest(self, ship: int, status: ShipStatus, offset: Vectors, body: int = -1, partner: int = -1) -> None:
+    def landing_height(self, ship: int, body: int) -> float | None:
+        """None if the ship stops beside the body, without landing."""
+        can_land = self.bodies.bodies[body].kind == "asteroid"
+        return self.scenario.hulls[self.ships.hull[ship]].landing_height if can_land else None
+
+    def rest(
+        self, ship: int, status: ShipStatus, offset: Vectors, body: int = -1, partner: int = -1,
+        nose: float | None = None,
+    ) -> None:
         s = self.ships
+        s.nose[ship] = np.arctan2(-offset[1], -offset[0]) if nose is None else nose
         s.thrust[ship] = 0.0
         s.status[ship], s.body[ship], s.partner[ship], s.offset[ship] = status, body, partner, offset
 
@@ -103,7 +121,7 @@ class World:
         return sorted(found - self.harbors.keys())
 
     def berths(self, body: int, but: int) -> Vectors:
-        """Places beside a body that ships occupy or are heading for."""
+        """Places that ships occupy or are heading for, in the frame of the body."""
         s = self.ships
         held = [s.offset[i] for i in np.flatnonzero((s.body == body) & (s.status == ShipStatus.PARKED))
                 if i != but and i not in self.trips]
