@@ -48,6 +48,9 @@ export function App() {
           setPaused(m.paused);
           setSpeed(m.speed);
           break;
+        case "ship":
+          scene.current?.world?.addShip(m);
+          break;
         case "route":
           scene.current?.world?.setRoute(m);
           break;
@@ -115,9 +118,17 @@ export function App() {
             <dl>
               <dt>{t.tick}</dt><dd>{number(Math.floor(frame?.tick ?? 0))}</dd>
               <dt>{t.bodies}</dt><dd>{number(init.bodies.length)}</dd>
-              <dt>{t.ships}</dt><dd>{number(init.ships.length)}</dd>
+              <dt>{t.ships}</dt><dd>{number(init.ships.filter((s) => s.hull !== "collector").length)}</dd>
               <dt>{t.derelicts}</dt>
               <dd>{number(frame?.ships.filter((s) => s.status === SHIP_STATUS.derelict).length ?? 0)}</dd>
+              {init.ring && frame && (
+                <>
+                  <dt>{t.collectors}</dt>
+                  <dd>{t.outOf(number(frame.ships.filter((s) => s.status === SHIP_STATUS.installed).length), number(init.ring.slotCount))}</dd>
+                  <dt>{t.ringPower}</dt><dd>{number(frame.power, 3)}</dd>
+                  <dt>{t.harvested}</dt><dd>{number(frame.harvested, 1)}</dd>
+                </>
+              )}
             </dl>
             <button onClick={() => scene.current?.showAll()}>{t.showAll}</button>
           </>
@@ -152,12 +163,13 @@ function noticeText(n: Notice, init: Init | null, { t, number, bodyName, shipNam
   }
 }
 
-function shipStatus(s: DrawnShip, init: Init, { t, bodyName }: I18n): string {
+function shipStatus(s: DrawnShip, init: Init, { t, bodyName, percent }: I18n): string {
   const body = init.bodies[s.parkedAt], name = body ? bodyName(body.name) : "";
   switch (s.status) {
     case SHIP_STATUS.lost: return t.lost;
     case SHIP_STATUS.braking: return t.braking;
     case SHIP_STATUS.derelict: return t.derelict;
+    case SHIP_STATUS.installed: return s.opening < 1 ? t.opening(percent(s.opening)) : t.installed;
     case SHIP_STATUS.docked: return t.dockedAt(name);
     case SHIP_STATUS.parked: return !body ? t.besideShip : body.kind === "station" ? t.waitingAt(name) : t.parkedAt(name);
     default: return s.route ? t.travelling : t.coasting;
@@ -190,7 +202,8 @@ function Details({ init, frame, selection, following, i18n, onFollow }: {
     const s = frame.ships.find((k) => k.id === selection.id), info = init.ships[selection.id];
     if (!s || !info) return null;
     title = shipName(info.hull, s.id);
-    const destination = s.route && (s.route.partner >= 0
+    const collector = info.hull === "collector";
+    const destination = s.route && (s.route.ringSlot >= 0 ? t.ringSlot(number(s.route.ringSlot + 1)) : s.route.partner >= 0
       ? shipName(init.ships[s.route.partner]?.hull ?? "", s.route.partner)
       : bodyName(init.bodies[s.route.target]?.name ?? ""));
     rows.push([t.status, shipStatus(s, init, i18n)]);
@@ -198,8 +211,9 @@ function Details({ init, frame, selection, following, i18n, onFollow }: {
       rows.push([t.destination, destination],
         [t.arrivesIn, t.ticks(number(Math.max(0, Math.ceil(s.route.arrival - frame.tick))))]);
     }
-    rows.push([t.energy, percent(s.energy)], [t.load, percent(s.load)],
-      [t.distanceFromStar, t.units(number(Math.hypot(s.x, s.y), 1))], [t.velocity, t.unitsPerTick(number(s.speed, 2))]);
+    rows.push([t.energy, percent(s.energy)]);
+    if (!collector) rows.push([t.load, percent(s.load)]);
+    rows.push([t.distanceFromStar, t.units(number(Math.hypot(s.x, s.y), 1))], [t.velocity, t.unitsPerTick(number(s.speed, 2))]);
   }
   return (
     <section className="panel details" aria-label={t.selection}>

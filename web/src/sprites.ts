@@ -14,6 +14,7 @@ interface Drawing {
   size: number; // canvas units that match one unit of the node: a body radius or a ship length
   remove?: string[]; // parts that belong to the scene around the subject
   folding?: Folding[]; // parts that come out from under the subject
+  backwards?: boolean; // drawn with its nose to the left
 }
 
 /** A part that moves between the place it is drawn at and the one in its `data-stowed`. */
@@ -33,6 +34,10 @@ const SHIPS: Record<string, Drawing> = {
     { part: "drill", ...DRILL },
     { part: "leg-port", ...LEGS }, { part: "leg-port-shin", inside: "leg-port", ...LEGS },
     { part: "leg-starboard", ...LEGS }, { part: "leg-starboard-shin", inside: "leg-starboard", ...LEGS },
+  ] },
+  // its nose is the side of the panels, sized by its length along the ring
+  collector: { file: "DysonSegment", size: 760, remove: ["exhaust", "sun"], backwards: true, folding: [
+    { part: "wing-up", from: 0, to: 1 }, { part: "wing-down", from: 0, to: 1 },
   ] },
 };
 // long asteroids reach the edge of their contact circle only with the tips
@@ -194,6 +199,7 @@ export class Gallery {
     if (!drawing) return null;
     const picture = new Picture(drawing.size, [this.art(drawing, "all")]);
     for (const f of drawing.folding ?? []) picture.addFolding(f, this.art(drawing, f));
+    if (drawing.backwards) picture.node.rotation = Math.PI;
     return picture;
   }
 

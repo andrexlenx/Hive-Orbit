@@ -1,7 +1,8 @@
 """Placeholder pilot: ships shuttle between the station and random asteroids.
 
-It shows what the physics can do: queues, docking, derelicts and their recovery. The Mesa
-agents will replace it, with messages in place of the shortcuts taken here.
+The cargo they deliver becomes collectors for the Dyson ring. It shows what the physics can
+do: queues, docking, derelicts and their recovery, the ring that fills up. The Mesa agents
+will replace it, with messages in place of the shortcuts taken here.
 """
 
 from __future__ import annotations
@@ -21,6 +22,9 @@ CALL_INTERVAL = 50  # ticks between two calls for help of a derelict
 PACES = (0.8, 0.6, 0.4, 0.3, 0.2)
 FAULT_CHANCE = 0.04  # that a battery leaks on the way back: the ship will not make it
 RESCUE_PACE = 0.4
+COLLECTOR_COST = 4.0  # cargo needed to build a collector
+COLLECTOR_PACE = 0.6
+SLOTS_COMPARED = 4  # free slots among which a collector picks the cheapest to reach
 SAFETY = 1.15  # energy asked and kept, as a multiple of the estimate
 
 
@@ -42,11 +46,13 @@ class Shuttle:
         self.ready = self.rng.integers(1, MINING[1], len(engine.ships))
         self.waiting: list[int] = [i for i in range(len(engine.ships)) if engine.ships.body[i] == self.station]
         self.rescues: dict[int, Rescue] = {}  # by hauler
+        self.material = 2 * COLLECTOR_COST  # cargo in the warehouse of the station
         self.spent, self.delivered = 0.0, 0.0  # energy and cargo of the normal trips so far
 
     def step(self) -> list[Trip]:
         """Give orders to the ships that need them. Call it once per tick, before the engine."""
         started = self._call_to_terminals()
+        self._build_collector()
         e, s = self.engine, self.engine.ships
         for i in np.flatnonzero(s.status == ShipStatus.DERELICT).tolist():
             if (e.tick + i) % CALL_INTERVAL == 0:
@@ -73,6 +79,7 @@ class Shuttle:
             elif x.kind == "arrival":
                 self.ready[x.ship] = x.tick + self.rng.integers(*MINING)
             elif x.kind == "docking":
+                self.material += self.engine.cargo(x.ship)
                 self.ready[x.ship] = x.tick + self.rng.integers(*SERVICE)
             elif x.kind == "meeting":
                 rescue = self.rescues.pop(x.ship)
@@ -103,9 +110,27 @@ class Shuttle:
                     break
         return started
 
+    def _build_collector(self) -> None:
+        """One more collector, as long as there are material and a slot for it."""
+        e = self.engine
+        if e.ring is None or self.material < COLLECTOR_COST:
+            return
+        if len(e.ring.free()) and e.build(self.station, "collector") is not None:
+            self.material -= COLLECTOR_COST
+            self.ready = np.append(self.ready, e.tick + RETRY)
+
+    def _to_the_ring(self, i: int) -> Trip | None:
+        """The cheapest to reach among a few free slots."""
+        e, free = self.engine, self.engine.ring.free()
+        slots = self.rng.choice(free, min(SLOTS_COMPARED, len(free)), replace=False).tolist()
+        trips = [t for slot in slots if (t := e.estimate_slot(i, slot, COLLECTOR_PACE)) is not None]
+        return e.start(min(trips, key=lambda t: t.energy)) if trips else None
+
     def _send(self, i: int) -> Trip | None:
         e, s = self.engine, self.engine.ships
         hull = e.scenario.hulls[s.hull[i]]
+        if hull.collector:
+            return self._to_the_ring(i)
         target, leaving_asteroid = self.station, False
         if s.status[i] == ShipStatus.DOCKED:
             s.energy[i], s.mass[i] = s.energy_capacity[i], hull.empty_mass

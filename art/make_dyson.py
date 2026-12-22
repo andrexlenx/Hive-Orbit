@@ -183,6 +183,12 @@ def band(r0, r1, y0, y1, n=12):
 PIVOT = {-1: pol(R_SPINE, -HINGE), 1: pol(R_SPINE, HINGE)}   # the two fold hinges, on the spine
 
 
+def fold(w):
+    """Turn of a wing until its spine, hinge to tip, runs straight back (+x): ~90 degrees."""
+    cx, cy = np.subtract(pol(R_SPINE, w * SPAN), PIVOT[w])
+    return -np.arctan2(cy, cx)
+
+
 class View:
     """Places deployed-coordinate geometry. In the stowed view each wing is turned 90 degrees about its hinge,
     swinging back so it lies along the bus with its glass facing out."""
@@ -194,8 +200,7 @@ class View:
         if not self.stowed or w == 0:
             return [tuple(p) for p in pts]
         px, py = PIVOT[w]
-        cx, cy = np.subtract(pol(R_SPINE, w * SPAN), PIVOT[w])      # the wing's spine, hinge to tip
-        th = -np.arctan2(cy, cx) * self.frac                         # turn it until it runs straight back (+x): ~90 degrees
+        th = fold(w) * self.frac
         c, s_ = np.cos(th), np.sin(th)
         out = []
         for x, y in pts:
@@ -283,7 +288,8 @@ def build(stowed, frac=1.0, name=None):
     def section(w):
         """One collector section with its truss: w = 0 centre, -1 top wing, +1 bottom wing."""
         name = f"wing-{VERTICAL[w]}" if w else "collector"
-        ship.append(begin(name, PIVOT[w] if w else (R + SX, CY)))
+        move = f"rotate({np.degrees(fold(w)):.1f}deg)" if w and not stowed else None
+        ship.append(begin(name, PIVOT[w] if w else (R + SX, CY), move))
         if w != 0:                                                          # the coupling block at the tip, under everything
             yt = w * SPAN
             cpl = band(R + 10, R_BACK - 10, min(yt, yt + w * 18), max(yt, yt + w * 18), 3)

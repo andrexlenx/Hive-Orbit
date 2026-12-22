@@ -1,6 +1,6 @@
 // Messages exchanged with server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -21,29 +21,37 @@ export interface Body {
 
 export interface Ring { parent: number; radius: number; slotCount: number; n: number }
 
+export interface ShipInfo { id: number; hull: string; radius: number }
+
 export interface Init {
   type: "init"; protocol: number; scenario: string; scenarios: string[];
   speeds: number[]; seed: number; worldScale: number; minWorldScale: number; boundary: number;
   bodies: Body[]; ring: Ring | null;
-  ships: { id: number; hull: string; radius: number }[];
+  ships: ShipInfo[];
   shipFields: string[];
 }
 
-/** id, x, y, vx, vy, heading, status, energy (0-1), load (0-1), body it is parked at (-1 = none) */
-export type ShipRow = [number, number, number, number, number, number, number, number, number, number];
-export const SHIP_STATUS = { inFlight: 0, lost: 1, parked: 2, docked: 3, braking: 4, derelict: 5 } as const;
+/** id, x, y, vx, vy, heading, status, energy (0-1), load (0-1), body it is parked at (-1 = none),
+ * opening of the panels of a collector (0-1) */
+export type ShipRow = [number, number, number, number, number, number, number, number, number, number, number];
+export const SHIP_STATUS = { inFlight: 0, lost: 1, parked: 2, docked: 3, braking: 4, derelict: 5, installed: 6 } as const;
 
-/** Planned path of a ship: points are [tick, x, y]. It ends at a body or beside another ship. */
+/** Planned path of a ship: points are [tick, x, y]. It ends at a body, beside another ship
+ * or in a slot of the Dyson ring. */
 export interface Route {
-  type: "route"; ship: number; target: number; partner: number; arrival: number; points: [number, number, number][];
+  type: "route"; ship: number; target: number; partner: number; ringSlot: number;
+  arrival: number; points: [number, number, number][];
 }
 
 export interface Snapshot {
   type: "snapshot"; tick: number; paused: boolean; speed: number; ships: ShipRow[];
+  harvested: number; power: number; // energy gathered by the ring so far, and per tick
 }
 export type WorldEvent = { type: "event"; tick: number; ship: number } & (
   | { kind: "impact"; data: { body: string } }
-  | { kind: "arrival" | "docking"; data: { body: string } }
+  | { kind: "arrival" | "docking" | "built"; data: { body: string } }
+  | { kind: "installed"; data: { slot: number } }
+  | { kind: "opened"; data: Record<string, never> }
   | { kind: "meeting"; data: { other: number } }
   | { kind: "exchange"; data: { other: number; energy: number; cargo: number } }
   | { kind: "contact"; data: { speed: number; body?: string; other?: number } }
@@ -51,7 +59,9 @@ export type WorldEvent = { type: "event"; tick: number; ship: number } & (
 );
 export type ErrorCode = "invalid_command" | "unknown_scenario" | "invalid_seed" | "invalid_world_scale";
 export interface ServerError { type: "error"; code: ErrorCode }
-export type Message = Init | Snapshot | Route | WorldEvent | ServerError;
+/** A ship built after `init`. */
+export type NewShip = { type: "ship" } & ShipInfo;
+export type Message = Init | NewShip | Snapshot | Route | WorldEvent | ServerError;
 
 export type Command =
   | { command: "pause"; value: boolean }

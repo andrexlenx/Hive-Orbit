@@ -14,7 +14,7 @@ At rest, every drawing looks the same as the original, pixel for pixel. The one 
 - A part is a group with a unique `data-part` name. A part can contain other parts.
 - A part has no `transform` or `opacity` of its own, so an animation can set both freely.
 - A part that turns or stretches has its pivot in its style, as `transform-origin`, in canvas units.
-- A part that folds away has the transform that does it in `data-stowed`: one `translateX(..px)` or `rotate(..deg)`. The `Miner` is the only drawing that uses it, for the drill and the legs. Stowed, they are hidden by the hull.
+- A part that folds away has the transform that does it in `data-stowed`: one `translateX(..px)` or `rotate(..deg)`. The `Miner` uses it for the drill and the legs, which the hull hides when stowed, and `DysonSegment` for its wings.
 - `background` (space, stars, distant asteroids) comes first. Remove it for a transparent drawing.
 - Everything visible at the top level is a part. Drawn one by one in order, the top-level parts rebuild the picture, so each can become a texture.
 - Ids start with the name of the drawing, so several drawings can share a page.
@@ -30,7 +30,7 @@ With the SVG inline in the page, CSS is enough. The pivot is already set:
 @keyframes turn { to { transform: rotate(360deg); } }
 ```
 
-On the map, `web/src/sprites.ts` gives each moving part its own texture. A miner beside an asteroid puts out its legs, then its drill, and takes them back when it leaves.
+On the map, `web/src/sprites.ts` gives each moving part its own texture. A miner beside an asteroid puts out its legs, then its drill, and takes them back when it leaves. A collector opens its wings once it is in its slot.
 
 ## Parts
 

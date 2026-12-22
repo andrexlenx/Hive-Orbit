@@ -6,6 +6,8 @@ Orbit MegaStation: two terminals, one up and one down, each fits a ship nose fir
       rings of 16 waiting slots, in columns that point at the station
       a free lane above and below, used only to leave
       an inner circle, used only to go from the first ring to a terminal
+      a construction bay on the left, where new ships appear; its lane out runs
+      between two columns
 
 A ship waits in the innermost free slot of its column and moves inward as places
 free up. No waiting ship ever stands in the way of another one.
@@ -22,6 +24,7 @@ from .orbits import Vectors
 
 TERMINALS = np.radians([90.0, -90.0])  # direction of each terminal from the centre
 DOCKED_DISTANCE = 1.85  # centre of a docked ship: nose on the port, pods clear of the arms
+BAY_DISTANCE, BAY_DIRECTION = 1.9, np.pi  # centre of the construction bay
 GATE_DISTANCE = 5.3  # radius of the inner circle
 RINGS = np.array([7.6, 10.2, 12.8])
 _HALF = np.radians(np.linspace(-73, 73, 8))
@@ -59,7 +62,7 @@ def polar(r: float, angle: float) -> Vectors:
     return r * np.array([np.cos(angle), np.sin(angle)])
 
 
-def _progress(effort: float, limit: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+def progress(effort: float, limit: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Smooth step s^3 (10 - 15 s + 6 s^2) from rest to rest, and its rate per tick."""
     duration = max(int(np.ceil(np.sqrt(effort / limit))), 2)
     s = np.arange(duration + 1) / duration
@@ -75,14 +78,14 @@ def _leg(pos: Vectors, vel: Vectors, guided: bool) -> Leg:
 def line(a: Vectors, b: Vectors, limit: float) -> Leg:
     """Straight move between two points at rest, with acceleration below `limit`."""
     d = b - a
-    s, rate = _progress(5.774 * float(np.linalg.norm(d)), limit)
+    s, rate = progress(5.774 * float(np.linalg.norm(d)), limit)
     return _leg(a + s[:, None] * d, rate[:, None] * d, True)
 
 
 def arc(start: Vectors, angle: float, limit: float, guided: bool = True) -> Leg:
     """Turn around the origin by `angle`, from rest to rest."""
     r, th0 = float(np.linalg.norm(start)), np.arctan2(start[1], start[0])
-    s, rate = _progress(r * (5.774 * abs(angle) + (1.875 * angle) ** 2), limit)
+    s, rate = progress(r * (5.774 * abs(angle) + (1.875 * angle) ** 2), limit)
     th = th0 + angle * s
     out = np.stack([np.cos(th), np.sin(th)], axis=1)
     return _leg(r * out, (r * angle * rate)[:, None] * np.stack([-out[:, 1], out[:, 0]], axis=1), guided)
@@ -100,6 +103,7 @@ class Harbor:
     def __init__(self) -> None:
         self.slots = np.full((len(COLUMNS), len(RINGS)), FREE)
         self.terminals = np.full(len(TERMINALS), FREE)
+        self.bay = FREE
         self.inbound: dict[int, int] = {}  # arrival tick of the ships on their way to a slot
 
     def slot_of(self, ship: int) -> tuple[int, int] | None:
@@ -113,6 +117,8 @@ class Harbor:
     def release(self, ship: int) -> None:
         self.slots[self.slots == ship] = FREE
         self.terminals[self.terminals == ship] = FREE
+        if self.bay == ship:
+            self.bay = FREE
         self.inbound.pop(ship, None)
 
     def open_ring(self, column: int, arrival: int) -> int | None:
@@ -134,7 +140,7 @@ def way_in(column: int, ring: int, outside: float, limit: float) -> Leg:
 
 
 def way_out(place: Vectors, outside: float, limit: float) -> Leg:
-    """From a terminal or a slot, straight away from the station."""
+    """From a terminal, the bay or a slot, straight away from the station."""
     return line(place, place * (outside / np.linalg.norm(place)), limit)
 
 
