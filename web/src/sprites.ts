@@ -21,9 +21,9 @@ const SHIPS: Record<string, Drawing> = {
 };
 // long asteroids reach the edge of their contact circle only with the tips
 const ASTEROIDS: Record<string, Drawing> = {
-  C: { file: "AsteroidCarbon", size: 380 },
-  S: { file: "AsteroidStony", size: 640 },
-  M: { file: "AsteroidMetallic", size: 615 },
+  C: { file: "AsteroidCarbon", size: 400 },
+  S: { file: "AsteroidStony", size: 680 },
+  M: { file: "AsteroidMetallic", size: 655 },
 };
 const PLANETS = new Set(["Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"]);
 
