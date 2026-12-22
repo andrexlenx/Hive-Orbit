@@ -71,6 +71,29 @@ def test_a_new_client_receives_the_routes_under_way():
     assert r["points"][0][0] <= s.engine.tick < r["points"][-1][0] == r["arrival"]
 
 
+def test_the_pilot_sends_collectors_to_the_ring():
+    s = Session()
+    s.command({"command": "speed", "value": 50})
+    known = {ship["id"] for ship in s.init()["ships"]}
+    kinds, slots = [], set()
+    while "opened" not in kinds:
+        assert s.engine.tick < 5000
+        for m in s.advance():
+            if m["type"] == "ship":
+                assert m["hull"] == "collector" and m["id"] not in known
+                known.add(m["id"])
+            elif m["type"] == "snapshot":
+                assert {row[0] for row in m["ships"]} <= known  # every ship is announced before it appears
+            elif m["type"] == "route":
+                slots.add(m["ringSlot"])
+            elif m["type"] == "event":
+                kinds.append(m["kind"])
+    last = s.hello()
+    snapshot = next(m for m in last if m["type"] == "snapshot")
+    assert snapshot["power"] > 0 and snapshot["harvested"] > 0 and len(slots) > 1
+    assert {ship["id"] for ship in last[0]["ships"]} == known
+
+
 def test_restart_keeps_the_world_scale_only_within_a_scenario():
     s = Session()
     default = s.init()["worldScale"]

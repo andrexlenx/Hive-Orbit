@@ -14,6 +14,7 @@ class ShipStatus(IntEnum):
     DOCKED = 3  # in a terminal of a station
     BRAKING = 4  # giving up the trip to stop in a circular orbit
     DERELICT = 5  # drifting without enough energy to go anywhere
+    INSTALLED = 6  # a collector in its slot of the Dyson ring, for good
 
 
 class Ships:
@@ -31,6 +32,7 @@ class Ships:
         self.body = np.zeros(0, dtype=np.int64)  # where the ship is parked or docked, else -1
         self.partner = np.zeros(0, dtype=np.int64)  # ship beside which it is, or is going, else -1
         self.offset = np.zeros((0, 2))  # from the centre of that body or ship
+        self.opening = np.zeros(0)  # how open the panels of a collector are, from 0 to 1
 
     def __len__(self) -> int:
         return len(self.hull)
@@ -52,4 +54,5 @@ class Ships:
         self.body = np.append(self.body, -1)
         self.partner = np.append(self.partner, -1)
         self.offset = np.vstack([self.offset, np.zeros(2)])
+        self.opening = np.append(self.opening, 0.0)
         return len(self) - 1

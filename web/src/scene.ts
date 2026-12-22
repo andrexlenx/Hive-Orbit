@@ -1,7 +1,7 @@
 import { Application, Container, FillGradient, Graphics, Text } from "pixi.js";
 import { anomalyTowards, orbitPoint, type Point } from "./orbits.ts";
-import { SHIP_STATUS, type Body, type BodyKind, type Init, type Route } from "./protocol.ts";
-import { Gallery, type Picture } from "./sprites.ts";
+import { SHIP_STATUS, type Body, type BodyKind, type Init, type Ring, type Route } from "./protocol.ts";
+import { Gallery, type Picture, type Pose } from "./sprites.ts";
 import type { DrawnShip, Frame, Selection, World } from "./world.ts";
 
 // Colours taken from the Orbit tokens.
@@ -18,7 +18,8 @@ const HULL_COLOR: Record<string, number> = { hauler: COLOR.hull, miner: COLOR.ye
 const MIN_BODY_RADIUS_PX: Record<BodyKind, number> = { star: 8, planet: 4, moon: 2.2, asteroid: 1.2, station: 2.8 };
 const MIN_SHIP_LENGTH_PX = 6;
 const SHIP_LENGTH = 1.22; // units, from the Orbit hauler
-const DYSON_SEGMENT_LENGTH = 0.76;
+const DYSON_SEGMENT_LENGTH = 0.76; // of an open collector, along the ring
+const SLOT_PITCH_PX = 10; // slots closer than this are drawn as one line
 const DRAWING_RADIUS = 200; // bodies are drawn at this radius: PixiJS picks circle smoothness from it
 const MAX_ZOOM = 220; // pixels per unit
 
@@ -38,8 +39,8 @@ function item(icon: Container, picture: Picture | null): Item {
 }
 
 /** Choose between icon and drawing, and size the chosen one. `unit` is in pixels. */
-function showItem({ icon, picture }: Item, unit: number, detailed: boolean, resolution: number, lightAngle?: number): void {
-  const drawn = detailed && !!picture?.update(unit, resolution, lightAngle);
+function showItem({ icon, picture }: Item, unit: number, detailed: boolean, resolution: number, pose?: Pose): void {
+  const drawn = detailed && !!picture?.update(unit, resolution, pose);
   icon.visible = !drawn;
   if (picture) picture.node.visible = drawn;
 }
@@ -112,6 +113,11 @@ function drawBody(b: Body): Container {
 /** Icon of a ship of length 1, nose to the right. */
 function drawShip(hull: string): Container {
   const g = new Graphics();
+  if (hull === "collector") { // panels across the nose
+    g.rect(0.2, -0.5, 0.16, 1).fill(COLOR.brightCyan);
+    g.rect(-0.3, -0.2, 0.5, 0.4).fill(COLOR.hull);
+    return g;
+  }
   g.poly([0.5, 0, 0.12, -0.17, -0.42, -0.17, -0.5, -0.1, -0.5, 0.1, -0.42, 0.17, 0.12, 0.17]).fill(HULL_COLOR[hull] ?? COLOR.hull);
   g.rect(-0.36, -0.09, 0.4, 0.18).fill(COLOR.hullDeep);
   return g;
@@ -243,12 +249,23 @@ export class Scene {
     return Math.max(b.radius * this.zoom, MIN_BODY_RADIUS_PX[b.kind]);
   }
 
-  private shipLengthPx(): number {
-    return Math.max(SHIP_LENGTH * this.zoom, MIN_SHIP_LENGTH_PX);
+  private shipLengthPx(id: number): number {
+    const length = this.world?.init.ships[id]?.hull === "collector" ? DYSON_SEGMENT_LENGTH : SHIP_LENGTH;
+    return Math.max(length * this.zoom, MIN_SHIP_LENGTH_PX);
+  }
+
+  /** From afar the collectors in their slots are part of the line of the ring. */
+  private inRingLine(s: DrawnShip): boolean {
+    const ring = this.world?.init.ring;
+    return s.status === SHIP_STATUS.installed && !!ring && this.slotPitchPx(ring) < SLOT_PITCH_PX;
+  }
+
+  private slotPitchPx(ring: Ring): number {
+    return (2 * Math.PI * ring.radius * this.zoom) / ring.slotCount;
   }
 
   private radiusPx(s: NonNullable<Selection>): number {
-    return s.type === "ship" ? this.shipLengthPx() / 2 : this.bodyRadiusPx(this.world!.init.bodies[s.id]!);
+    return s.type === "ship" ? this.shipLengthPx(s.id) / 2 : this.bodyRadiusPx(this.world!.init.bodies[s.id]!);
   }
 
   private render(): void {
@@ -269,7 +286,8 @@ export class Scene {
       // what is off screen needs no drawing, so its texture is not even loaded
       const reach = 3 * r, { width, height } = this.app.screen;
       node.visible = p.x > -reach && p.y > -reach && p.x < width + reach && p.y < height + reach;
-      if (node.visible) showItem(drawn, r, r >= DETAIL_RADIUS_PX[body.kind], resolution, Math.atan2(star.y - p.y, star.x - p.x));
+      if (node.visible) showItem(drawn, r, r >= DETAIL_RADIUS_PX[body.kind], resolution,
+        { lightAngle: Math.atan2(star.y - p.y, star.x - p.x) });
       if (label) {
         const parent = body.parent >= 0 ? this.toScreen(f.bodies[body.parent]!) : null;
         // moons and stations drawn against their planet have no room for a name
@@ -285,10 +303,12 @@ export class Scene {
         this.shipLayer.addChild(drawn.node);
         this.shipNodes.set(s.id, drawn);
       }
-      const { node, icon } = drawn, p = this.toScreen(s), length = this.shipLengthPx();
+      const { node, icon } = drawn, p = this.toScreen(s), length = this.shipLengthPx(s.id);
+      node.visible = !this.inRingLine(s);
+      if (!node.visible) continue;
       node.position.set(p.x, p.y);
       icon.scale.set(length);
-      showItem(drawn, length, length >= DETAIL_SHIP_LENGTH_PX, resolution);
+      showItem(drawn, length, length >= DETAIL_SHIP_LENGTH_PX, resolution, { opening: s.opening });
       node.rotation = -s.heading;
       node.tint = s.status === SHIP_STATUS.lost ? COLOR.lost : s.status === SHIP_STATUS.derelict ? COLOR.derelict : 0xffffff;
     }
@@ -296,7 +316,7 @@ export class Scene {
     for (const s of f.ships) { // derelicts stand out even from afar
       if (s.status !== SHIP_STATUS.derelict) continue;
       const p = this.toScreen(s);
-      this.marker.circle(p.x, p.y, this.shipLengthPx() / 2 + 3).stroke({ color: COLOR.derelict, width: 1.25, alpha: 0.9 });
+      this.marker.circle(p.x, p.y, this.shipLengthPx(s.id) / 2 + 3).stroke({ color: COLOR.derelict, width: 1.25, alpha: 0.9 });
     }
     if (selected) {
       const p = this.toScreen(selected);
@@ -343,21 +363,30 @@ export class Scene {
     if (isSelected) g.circle(end.x, end.y, 4).stroke({ color: COLOR.yellow, width: 1.5 });
   }
 
-  /** The Dyson ring: a line from afar, one mark per slot from nearby. */
+  /** The Dyson ring. From afar a line, bright where the collectors are; from nearby a mark for
+   * each slot, under the collectors. */
   private drawRing(g: Graphics, init: Init, f: Frame): void {
     if (!init.ring) return;
     const { parent, radius, slotCount, n } = init.ring;
     const c = this.toScreen(f.bodies[parent]!), r = radius * this.zoom, pitch = (2 * Math.PI) / slotCount;
-    const slotsVisible = pitch * r > 10;
-    g.circle(c.x, c.y, r).stroke({ color: COLOR.orbit, width: slotsVisible ? 1 : 2, alpha: slotsVisible ? 0.25 : 0.55 });
-    if (!slotsVisible) return;
+    g.circle(c.x, c.y, r).stroke({ color: COLOR.orbit, width: 1, alpha: 0.3 });
+    if (this.slotPitchPx(init.ring) < SLOT_PITCH_PX) {
+      for (const s of f.ships) {
+        if (s.status !== SHIP_STATUS.installed) continue;
+        const p = this.toScreen(s), a = Math.atan2(p.y - c.y, p.x - c.x);
+        g.moveTo(c.x + r * Math.cos(a - pitch / 2), c.y + r * Math.sin(a - pitch / 2));
+        g.lineTo(c.x + r * Math.cos(a + pitch / 2), c.y + r * Math.sin(a + pitch / 2));
+      }
+      g.stroke({ color: COLOR.brightCyan, width: 3, alpha: 0.95 });
+      return;
+    }
     const half = Math.max(DYSON_SEGMENT_LENGTH / radius, 3 / r) / 2; // half the angle a segment covers
     for (let k = 0; k < slotCount; k++) {
       const a = -(n * f.tick + (k + 0.5) * pitch);
       g.moveTo(c.x + r * Math.cos(a - half), c.y + r * Math.sin(a - half));
       g.lineTo(c.x + r * Math.cos(a + half), c.y + r * Math.sin(a + half));
     }
-    g.stroke({ color: COLOR.orbit, width: 2.5, alpha: 0.8 });
+    g.stroke({ color: COLOR.orbit, width: 1.5, alpha: 0.45 });
   }
 
   private listen(canvas: HTMLCanvasElement): void {
@@ -409,7 +438,7 @@ export class Scene {
       const rank = Math.max(d, s.type === "ship" ? Math.min(r, 2) : r);
       if (d <= r + 8 && rank < lowest) { lowest = rank; best = s; }
     };
-    f.ships.forEach((s) => consider({ type: "ship", id: s.id }, s));
+    f.ships.forEach((s) => { if (!this.inRingLine(s)) consider({ type: "ship", id: s.id }, s); });
     f.bodies.forEach((p, id) => consider({ type: "body", id }, p));
     this.onSelect(best);
   }

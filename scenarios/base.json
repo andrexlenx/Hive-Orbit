@@ -59,6 +59,14 @@
       "capacity": 2.0,
       "thrust": 0.01,
       "energy_capacity": 6.0
+    },
+    "collector": {
+      "radius": 0.3,
+      "empty_mass": 1.0,
+      "capacity": 0.0,
+      "thrust": 0.01,
+      "energy_capacity": 6.0,
+      "collector": true
     }
   },
   "ships": [

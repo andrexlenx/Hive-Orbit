@@ -4,7 +4,7 @@ Project for the teaching "Artifical And Swarm Intelligence"
 
 Multi-agent simulation in space: autonomous ships mine asteroids and build a Dyson swarm, with no central coordinator.
 
-So far there are orbits, gravity, ship guidance, docking, the recovery of derelicts and the map in the browser. A placeholder pilot (`server/demo.py`) sends the ships back and forth between the station and the asteroids; now and then one leaves with too little energy, so that there is something to recover. The Dyson swarm and the real agents come in the next steps.
+So far there are orbits, gravity, ship guidance, docking, the recovery of derelicts, the Dyson ring and the map in the browser. A placeholder pilot (`server/demo.py`) sends the ships back and forth between the station and the asteroids and turns the cargo they deliver into collectors for the ring; now and then a ship leaves with too little energy, so that there is something to recover. The real agents come in the next step.
 
 ## Getting started
 
@@ -27,7 +27,7 @@ To work on the interface, keep `python -m server` running and start `npm --prefi
 
 | Folder | Contents |
 | --- | --- |
-| `physics/` | the engine: celestial bodies, orbits, gravity, ships, guidance, docking, traffic. Depends only on numpy |
+| `physics/` | the engine: celestial bodies, orbits, gravity, ships, guidance, docking, traffic, Dyson ring. Depends only on numpy |
 | `scenarios/` | the worlds, in JSON |
 | `server/` | FastAPI and WebSocket |
 | `web/` | map in PixiJS, panels in React |
@@ -83,6 +83,23 @@ engine.exchange(hauler, derelict, energy=2, cargo=1)
 
 The derelict receives `energy * transfer_efficiency`. This parameter of the scenario, together with `ship_value`, makes recovery more or less worthwhile.
 
+## Dyson ring
+
+The ring has a fixed number of slots (`ring` in the scenario) that turn around the star as free orbits. A collector is a hull with `"collector": true`: it is built in the bay of a station, flies to a slot and stays there for good.
+
+```python
+ship = engine.build(station, "collector")  # None if the bay is not empty
+engine.ring.free()                         # slots that nobody holds
+trip = engine.estimate_slot(ship, slot=12, pace=0.6)
+engine.go_to_slot(ship, slot=12, pace=0.6)
+engine.power(), engine.harvested           # energy per tick, energy gathered so far
+```
+
+- A slot belongs to the first collector that leaves for it, so two never end up in the same place. If that collector becomes a derelict or changes slot, the first one is free again.
+- The trip ends with a guided descent from outside the ring. So close to the star the panels power it, so it costs no energy.
+- Once in place (event `installed`) the panels open in `opening_ticks`. A fully open collector (event `opened`) gathers `collector_power` per tick.
+- The engine counts the energy gathered and leaves its use to the agents.
+
 ## Drawings on the map
 
 `web/src/sprites.ts` turns the SVG files of `web/src/art/` into textures. Each one starts 512 pixels wide and is redrawn at 1024 or 2048 when it grows on screen. From afar, and while a drawing loads, the map shows simple icons.
@@ -90,7 +107,8 @@ The derelict receives `energy * transfer_efficiency`. This parameter of the scen
 - Drawings keep the proportions of the engine: a Hauler fits the terminal where it docks.
 - Planets and asteroids are lit from the side of the star.
 - Planets take the drawing with their name, moons share the one of the Moon. A planet without a drawing keeps its icon.
-- Nothing is animated yet, and engine flames are hidden.
+- The wings of a collector unfold as it opens. Nothing else is animated yet, and engine flames are hidden.
+- From afar the Dyson ring is a line, bright where the collectors are.
 
 ## Adding a planet or a moon
 

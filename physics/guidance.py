@@ -45,7 +45,7 @@ class Trip:
     """A plan. Row k of the tables is the state at tick start + k."""
 
     ship: int
-    target: int  # body where the trip ends, -1 if it ends beside a ship
+    target: int  # body where the trip ends, -1 if it ends beside a ship or in the Dyson ring
     start: int
     energy: float
     offset: NDArray[np.float64]  # of the final place from the centre of the target
@@ -56,6 +56,7 @@ class Trip:
     partner: int = -1  # ship to stop beside
     slot: tuple[int, int] | None = None  # waiting slot held at the station
     terminal: int | None = None
+    ring_slot: int = -1  # of the Dyson ring, where the trip ends
 
     @property
     def duration(self) -> int:
@@ -76,6 +77,7 @@ class Target:
     places: Callable[[Vectors, int], Sequence[Vectors]]
     body: int = -1
     horizon: int = HORIZON
+    closer: tuple[int, float] | None = None  # a body with another forbidden zone, and its radius
 
 
 def around(side: Vectors, distance: float, taken: Vectors, spacing: float) -> list[Vectors]:
@@ -193,6 +195,8 @@ class Planner:
             raise ValueError(f"pace outside (0, 1]: {pace}")
         limit = pace * max_acc
         needed = self.zone + ship_radius + CLEARANCE
+        if target.closer is not None:
+            needed[target.closer[0]] = target.closer[1] + ship_radius + CLEARANCE
         passing = [b for b in occupied if b not in (start_body, target.body)]
         needed[passing] += BERTH_GAP + 2 * ship_radius
         slides = []

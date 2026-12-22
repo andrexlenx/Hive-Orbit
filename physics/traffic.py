@@ -35,11 +35,18 @@ def closest(d: Vectors) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray
     return np.sqrt(r2[k, b]), k, u[k, b]
 
 
-def _pairs(centre: Vectors, reach: NDArray[np.float64]) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-    """Pairs i < j of discs that touch."""
-    d = centre[:, None] - centre[None]
-    near = np.einsum("ijc,ijc->ij", d, d) < (reach[:, None] + reach[None]) ** 2
-    return np.nonzero(np.triu(near, 1))
+def _pairs(
+    centre: Vectors, reach: NDArray[np.float64], active: NDArray[np.bool_]
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Pairs i < j of discs that touch, when at least one of the two is active."""
+    a = np.flatnonzero(active)
+    d = centre[a, None] - centre[None]
+    k, j = np.nonzero(np.einsum("ijc,ijc->ij", d, d) < (reach[a, None] + reach[None]) ** 2)
+    i = a[k]
+    once = (i < j) | ((i > j) & ~active[j])  # two active discs find each other twice
+    i, j = np.minimum(i, j)[once], np.maximum(i, j)[once]
+    order = np.lexsort((j, i))
+    return i[order], j[order]
 
 
 def avoidance(
@@ -53,8 +60,8 @@ def avoidance(
     push = np.zeros(future.shape[1:])
     middle = future[len(SAMPLES) // 2]
     reach = np.linalg.norm(future - middle, axis=-1).max(axis=0) + radius + MARGIN / 2
-    i, j = _pairs(middle, reach)
-    keep = (yields[i] | yields[j]) & (partner[i] != j) & (partner[j] != i)
+    i, j = _pairs(middle, reach, yields)
+    keep = (partner[i] != j) & (partner[j] != i)
     i, j = i[keep], j[keep]
     if i.size == 0:
         return push
@@ -96,8 +103,8 @@ def separate(
     each other. Contacts absorb the energy of the impact.
     """
     step = pos - before
-    i, j = _pairs((before + pos) / 2, np.linalg.norm(step, axis=1) / 2 + radius)
-    keep = (movable[i] | movable[j]) & (partner[i] != j) & (partner[j] != i)
+    i, j = _pairs((before + pos) / 2, np.linalg.norm(step, axis=1) / 2 + radius, movable)
+    keep = (partner[i] != j) & (partner[j] != i)
     contacts = []
     for a, b in zip(i[keep].tolist(), j[keep].tolist(), strict=True):
         d, w, size = before[a] - before[b], step[a] - step[b], radius[a] + radius[b]

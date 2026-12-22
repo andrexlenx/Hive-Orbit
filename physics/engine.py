@@ -16,6 +16,7 @@ from .integrator import advance
 from .orbits import Vectors, mean_motion, relative_state
 from .scenario import Scenario
 from .ships import Ships, ShipStatus
+from .swarm import APPROACH_HEIGHT, GATE_HEIGHT, DysonRing
 from .traffic import MARGIN, SAMPLES, avoidance, separate
 
 # How firmly a ship returns to its planned path (per tick squared, per tick). Gentle, so
@@ -31,6 +32,8 @@ BUMP_SPEED = 0.05  # contacts slower than this raise no event
 TURN_RATE = 0.2  # radians per tick: how fast a ship turns
 GONE = (ShipStatus.LOST,)
 STILL = (ShipStatus.PARKED, ShipStatus.DOCKED)
+FIXED = (*STILL, ShipStatus.INSTALLED)
+BAY_CLEARANCE = 1.5  # nothing nearer than this to the centre of the bay when a ship appears
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,8 @@ class Engine:
         self.ships = Ships()
         self.trips: dict[int, Trip] = {}  # by ship
         self.harbors = {i: Harbor() for i, b in enumerate(scenario.bodies) if b.kind == "station"}
+        self.ring = DysonRing(scenario.ring, self.bodies) if scenario.ring else None
+        self.harvested = 0.0  # energy gathered by the collectors so far
         self._touching: set[tuple[int, int]] = set()  # contacts of the last tick: no new event for them
         self._pending: list[Event] = []  # raised between two ticks
         self._drifts: dict[int, tuple[int, list[Vectors], list[Vectors]]] = {}
@@ -92,6 +97,20 @@ class Engine:
         if slot:
             self.harbors[body].slots[slot] = i
         self._rest(i, ShipStatus.PARKED, offset, body)
+        return i
+
+    def build(self, station: int, hull: str) -> int | None:
+        """A new ship appears in the construction bay, docked. None if the bay is not empty."""
+        harbor, place = self.harbors[station], docking.polar(docking.BAY_DISTANCE, docking.BAY_DIRECTION)
+        c, vc = self.bodies.state(float(self.tick), station)
+        near = np.linalg.norm(self.ships.pos - c[0] - place, axis=1) < BAY_CLEARANCE
+        if harbor.bay != docking.FREE or near.any():
+            return None
+        i = self.add_ship(hull, c[0] + place, vc[0])
+        self.ships.heading[i] = docking.BAY_DIRECTION
+        self._rest(i, ShipStatus.DOCKED, place, station)
+        harbor.bay = i
+        self._pending.append(Event(self.tick, "built", i, {"body": self.bodies.bodies[station].name}))
         return i
 
     # --- what agents can read ---------------------------------------------------------
@@ -162,6 +181,25 @@ class Engine:
         target = Target(lambda t: self._drift(other, t), distance, places, horizon=MEETING_HORIZON)
         return self._plan(ship, target, pace, None, partner=other)
 
+    def estimate_slot(self, ship: int, slot: int, pace: float) -> Trip | None:
+        """Plan the trip of a collector to a slot of the Dyson ring. None if it is held."""
+        ring = self.ring
+        if ring is None or not self.scenario.hulls[self.ships.hull[ship]].collector:
+            raise ValueError("only collectors go to the Dyson ring, if there is one")
+        if ring.slots[slot] not in (docking.FREE, ship):
+            return None
+        target = Target(
+            lambda t: ring.state(slot, t, GATE_HEIGHT), 0.0, lambda side, arrival: [np.zeros(2)],
+            closer=(ring.parent, ring.radius + APPROACH_HEIGHT),
+        )
+        return self._plan(ship, target, pace, None, ring_slot=slot)
+
+    def power(self) -> float:
+        """Energy that the collectors gather in a tick."""
+        s = self.ships
+        open_ = s.opening[s.status == ShipStatus.INSTALLED].sum()
+        return float(open_) * self.scenario.parameters.collector_power
+
     # --- what agents can ask ----------------------------------------------------------
 
     def go_to(self, ship: int, target: int, pace: float) -> Trip | None:
@@ -171,6 +209,10 @@ class Engine:
     def meet(self, ship: int, other: int, pace: float) -> Trip | None:
         """Leave for a derelict and stop beside it."""
         return self.start(self.estimate_meeting(ship, other, pace))
+
+    def go_to_slot(self, ship: int, slot: int, pace: float) -> Trip | None:
+        """Leave for a slot of the Dyson ring."""
+        return self.start(self.estimate_slot(ship, slot, pace))
 
     def start(self, trip: Trip | None) -> Trip | None:
         """Leave with an estimate made in this same tick. The place at the arrival is reserved
@@ -185,12 +227,16 @@ class Engine:
             harbor = self.harbors[trip.target]
             harbor.slots[trip.slot] = i
             harbor.inbound[i] = trip.arrival
+        if trip.ring_slot >= 0:
+            self.ring.slots[trip.ring_slot] = i
         self.trips[i] = trip
         return trip
 
     def _still_free(self, trip: Trip) -> bool:
         if trip.slot is not None:
             return self.harbors[trip.target].open_ring(trip.slot[0], trip.arrival) == trip.slot[1]
+        if trip.ring_slot >= 0:
+            return self.ring.slots[trip.ring_slot] in (docking.FREE, trip.ship)
         if trip.partner >= 0:
             return self.ships.status[trip.partner] == ShipStatus.DERELICT and self._helper(trip.partner) in (-1, trip.ship)
         taken = self._berths(trip.target, but=trip.ship)
@@ -247,7 +293,7 @@ class Engine:
         self._advance_queues()
         events += self._guide()
         before = ships.pos.copy()
-        flying = np.flatnonzero(~np.isin(ships.status, STILL + GONE) | self._has_trip())
+        flying = np.flatnonzero(~np.isin(ships.status, FIXED + GONE) | self._has_trip())
         if flying.size:
             ships.pos[flying], ships.vel[flying] = advance(
                 self.bodies, ships.pos[flying], ships.vel[flying], ships.thrust[flying], float(self.tick)
@@ -259,6 +305,7 @@ class Engine:
         events += self._arrivals()
         if flying.size:
             events += self._losses(flying)
+        self._open_collectors(events)
         return events
 
     def _turn(self, flying: NDArray[np.int64]) -> None:
@@ -272,6 +319,8 @@ class Engine:
         for k in np.flatnonzero(guided[flying]).tolist():
             trip = self.trips[int(flying[k])]
             wanted[k] = s.heading[flying[k]]
+            if trip.ring_slot >= 0 and self.tick - trip.start > trip.duration / 2:
+                wanted[k] = self.ring.angle(trip.ring_slot, self.tick) + np.pi  # panels towards the star
             if trip.terminal is not None:
                 motion = trip.vel[self.tick - trip.start] - self.bodies.state(float(self.tick), trip.target)[1][0]
                 if np.linalg.norm(motion) > 1e-3:
@@ -356,7 +405,7 @@ class Engine:
     def _avoidance(self, guided: NDArray[np.bool_]) -> Vectors:
         """Push of each ship away from the ones it would pass too close to."""
         s = self.ships
-        here = np.flatnonzero(s.status != ShipStatus.LOST)
+        here = np.flatnonzero(~np.isin(s.status, (ShipStatus.LOST, ShipStatus.INSTALLED)))
         future = s.pos + s.vel * SAMPLES[:, None, None]
         for i, t in self.trips.items():
             k = self.tick - t.start
@@ -396,6 +445,12 @@ class Engine:
         if at_body.size:
             c, vc = self.bodies.state(float(self.tick), s.body[at_body])
             s.pos[at_body], s.vel[at_body] = c + s.offset[at_body], vc
+        installed = np.flatnonzero(s.status == ShipStatus.INSTALLED)
+        if installed.size:
+            held = {int(ship): k for k, ship in enumerate(self.ring.slots) if ship != docking.FREE}
+            slots, t = np.array([held[i] for i in installed.tolist()]), float(self.tick)
+            s.pos[installed], s.vel[installed] = self.ring.state(slots, np.full(len(slots), t))
+            s.heading[installed] = self.ring.angle(slots, t) + np.pi  # panels towards the star
         beside = np.flatnonzero(rest & (s.body < 0))
         for i in beside.tolist():
             k = int(s.partner[i])
@@ -409,7 +464,7 @@ class Engine:
         events, now = [], set()  # bodies are listed by index, ships as -1 - index
         here = np.flatnonzero(s.status != ShipStatus.LOST)
         guided = self._guided()
-        free = ~np.isin(s.status, STILL) | (self._has_trip() & ~guided)
+        free = ~np.isin(s.status, FIXED) | (self._has_trip() & ~guided)
         index = np.full(len(s) + 1, -1)
         index[here] = np.arange(len(here))
         pos, vel = s.pos[here], s.vel[here]
@@ -455,6 +510,10 @@ class Engine:
             if t.arrival != self.tick:
                 continue
             del self.trips[i]
+            if t.ring_slot >= 0:
+                self._rest(i, ShipStatus.INSTALLED, np.zeros(2))
+                events.append(Event(self.tick, "installed", i, {"slot": t.ring_slot}))
+                continue
             if t.partner >= 0:
                 if s.status[t.partner] != ShipStatus.DERELICT:
                     self._abandon(i)
@@ -501,6 +560,15 @@ class Engine:
                 events.append(Event(self.tick, "left_world", i))
         return events
 
+    def _open_collectors(self, events: list[Event]) -> None:
+        s = self.ships
+        i = np.flatnonzero((s.status == ShipStatus.INSTALLED) & (s.opening < 1))
+        s.opening[i] = np.minimum(s.opening[i] + 1 / self.scenario.parameters.opening_ticks, 1.0)
+        for ship in i[s.opening[i] > 1 - 1e-9].tolist():
+            s.opening[ship] = 1.0
+            events.append(Event(self.tick, "opened", ship))
+        self.harvested += self.power()
+
     # --- internals --------------------------------------------------------------------
 
     def _max_acc(self, ships: NDArray[np.int64]) -> NDArray[np.float64]:
@@ -518,6 +586,8 @@ class Engine:
         self._drifts.pop(ship, None)
         for harbor in self.harbors.values():
             harbor.release(ship)
+        if self.ring is not None:
+            self.ring.release(ship)
 
     def _rest(self, ship: int, status: ShipStatus, offset: Vectors, body: int = -1, partner: int = -1) -> None:
         s = self.ships
@@ -540,10 +610,11 @@ class Engine:
         return np.array(held).reshape(-1, 2)
 
     def _plan(
-        self, ship: int, target: Target, pace: float, mass: float | None, partner: int = -1
+        self, ship: int, target: Target, pace: float, mass: float | None, partner: int = -1,
+        ring_slot: int = -1,
     ) -> Trip | None:
         s, station = self.ships, target.body if target.body in self.harbors else -1
-        if s.status[ship] in GONE or s.status[ship] == ShipStatus.BRAKING:
+        if s.status[ship] in (*GONE, ShipStatus.BRAKING, ShipStatus.INSTALLED):
             return None
         mass = s.mass[ship] if mass is None else mass
         max_acc = self.scenario.hulls[s.hull[ship]].thrust / mass
@@ -560,6 +631,8 @@ class Engine:
             outside = self.planner.berth_distance(here, s.radius[ship])
             out = docking.way_out(s.offset[ship], outside, GUIDED_PACE * max_acc)
             legs.append(self.planner.absolute(out, here, tick))
+            if harbor.bay == ship and not self._lane_clear(ship, here, legs[0].pos):
+                return None  # the lane of the bay crosses the inner circle
             p, v, tick = legs[0].pos[-1], legs[0].vel[-1], tick + legs[0].duration
         found = self.planner.plan(
             p, v, tick, target, max_acc, pace, s.radius[ship], self.scenario.boundary,
@@ -571,6 +644,9 @@ class Engine:
         flight, offset = found
         legs += flight
         slot = None
+        if ring_slot >= 0:
+            arrival = self.tick + sum(leg.duration for leg in legs)
+            legs.append(self.ring.descent(ring_slot, arrival, max_acc))
         if station >= 0:
             arrival = self.tick + sum(leg.duration for leg in legs)
             column = int(np.argmin([abs(docking.turn_between(np.arctan2(offset[1], offset[0]), a))
@@ -580,11 +656,12 @@ class Engine:
             inside = docking.way_in(column, ring, float(np.linalg.norm(offset)), GUIDED_PACE * max_acc)
             legs.append(self.planner.absolute(inside, station, arrival))
             offset = docking.slot_position(column, ring)
-        return self._trip(ship, legs, offset, mass, target.body, partner, slot)
+        return self._trip(ship, legs, offset, mass, target.body, partner, slot, ring_slot=ring_slot)
 
     def _trip(
         self, ship: int, legs: list[Leg], offset: Vectors, mass: float, body: int,
         partner: int = -1, slot: tuple[int, int] | None = None, terminal: int | None = None,
+        ring_slot: int = -1,
     ) -> Trip:
         whole = join(legs)
         guided = np.concatenate([np.full(leg.duration, leg.guided) for leg in legs] + [[legs[-1].guided]])
@@ -592,8 +669,20 @@ class Engine:
         total = float(whole.delta_v[-1])
         return Trip(
             ship, body, self.tick, total * rate, offset, whole.pos, whole.vel,
-            (total - whole.delta_v) * rate, guided, partner, slot, terminal,
+            (total - whole.delta_v) * rate, guided, partner, slot, terminal, ring_slot,
         )
+
+    def _lane_clear(self, ship: int, station: int, pos: Vectors) -> bool:
+        """Whether a ship can follow `pos`, a place for each tick from now, without meeting
+        another one on the lanes of the station."""
+        size = 2 * self.ships.radius[ship] + 0.1
+        for other in self.trips.values():
+            if other.ship == ship or not other.guided.any() or other.target != station and other.partner >= 0:
+                continue
+            k = np.minimum(self.tick - other.start + np.arange(len(pos)), other.duration)
+            if np.linalg.norm(pos - other.pos[k], axis=1).min() < size:
+                return False
+        return True
 
     def _guided_trip(
         self, ship: int, station: int, leg: Leg, slot: tuple[int, int] | None = None,
@@ -601,13 +690,8 @@ class Engine:
     ) -> Trip | None:
         """Move inside the waiting area, if no other ship is on the way."""
         leg_abs = self.planner.absolute(leg, station, self.tick)
-        size = 2 * self.ships.radius[ship] + 0.1
-        for other in self.trips.values():
-            if other.ship == ship or not other.guided.any() or other.target != station and other.partner >= 0:
-                continue
-            k = np.minimum(self.tick - other.start + np.arange(leg.duration + 1), other.duration)
-            if np.linalg.norm(leg_abs.pos - other.pos[k], axis=1).min() < size:
-                return None
+        if not self._lane_clear(ship, station, leg_abs.pos):
+            return None
         trip = self._trip(ship, [leg_abs], leg.pos[-1], self.ships.mass[ship], station, -1, slot, terminal)
         harbor = self.harbors[station]
         harbor.release(ship)

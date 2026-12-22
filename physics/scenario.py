@@ -86,6 +86,7 @@ class Hull:
     capacity: float
     thrust: float
     energy_capacity: float
+    collector: bool = False  # goes to a slot of the Dyson ring and stays there
 
     def scaled(self, k: float) -> Hull:
         return replace(self, thrust=self.thrust * k)
@@ -114,6 +115,8 @@ class Parameters:
     ship_value: float  # what a recovered ship is worth, in energy
     energy_per_impulse: float = 1.0  # energy spent for each unit of mass times delta-v
     sites_per_radius: float = 1.5  # drilling sites of an asteroid, for each unit of its radius
+    collector_power: float = 0.002  # energy gathered by an open collector in a tick
+    opening_ticks: int = 120  # that a collector needs to open its panels
 
     def scaled(self, k: float) -> Parameters:
         # delta-v grows by k: dividing the unit cost keeps every energy budget unchanged

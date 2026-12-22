@@ -12,15 +12,14 @@ import numpy as np
 
 from physics import Engine, load_scenario
 from physics.guidance import Trip
-from physics.orbits import mean_motion
 from physics.scenario import WorldScaleTooSmall, list_scenarios
 
 from .demo import Shuttle
 
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 SPEEDS = (1, 5, 20, 50)  # ticks per snapshot
 WORLD_SCALE_RANGE = (0.5, 100.0)
-SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body")
+SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening")
 ROUTE_POINTS = 48
 
 
@@ -67,17 +66,21 @@ class Session:
             })
         ring = None
         if s.ring:
-            p = e.bodies.index[s.ring.parent]
-            ring = {"parent": p, "radius": s.ring.radius, "slotCount": s.ring.slot_count,
-                    "n": float(mean_motion(e.bodies.mu[p], s.ring.radius))}
+            ring = {"parent": e.ring.parent, "radius": s.ring.radius, "slotCount": s.ring.slot_count,
+                    "n": e.ring.rate}
         return {
             "type": "init", "protocol": PROTOCOL_VERSION, "scenario": s.id,
             "scenarios": list_scenarios(), "speeds": SPEEDS, "seed": self.seed,
-            "worldScale": s.world_scale, "minWorldScale": s.min_world_scale, "boundary": s.boundary, "bodies": bodies, "ring": ring,
-            "ships": [{"id": i, "hull": h, "radius": float(e.ships.radius[i])}
-                      for i, h in enumerate(e.ships.hull)],
+            "worldScale": s.world_scale, "minWorldScale": s.min_world_scale,
+            "boundary": s.boundary, "bodies": bodies, "ring": ring,
+            "ships": [self.ship(i) for i in range(len(e.ships))],
             "shipFields": SHIP_FIELDS,
         }
+
+    def ship(self, i: int) -> dict[str, Any]:
+        """What does not change about a ship. Ships built later come in a `ship` message."""
+        s = self.engine.ships
+        return {"id": i, "hull": s.hull[i], "radius": float(s.radius[i])}
 
     def snapshot(self) -> dict[str, Any]:
         s, hulls = self.engine.ships, self.engine.scenario.hulls
@@ -85,20 +88,22 @@ class Session:
         for i in range(len(s)):
             hull = hulls[s.hull[i]]
             energy = s.energy[i] / s.energy_capacity[i]
-            load = (s.mass[i] - hull.empty_mass) / hull.capacity
+            load = (s.mass[i] - hull.empty_mass) / hull.capacity if hull.capacity else 0.0
             rows.append([
                 i, *(round(float(x), 5) for x in (*s.pos[i], *s.vel[i], s.heading[i])), int(s.status[i]),
                 round(float(energy), 4), round(float(load), 4), int(s.body[i]),
+                round(float(s.opening[i]), 3),
             ])
         return {"type": "snapshot", "tick": self.engine.tick, "paused": self.paused,
-                "speed": self.speed, "ships": rows}
+                "speed": self.speed, "ships": rows,
+                "harvested": round(self.engine.harvested, 3), "power": round(self.engine.power(), 5)}
 
     def route(self, trip: Trip) -> dict[str, Any]:
         """The planned path of a ship, as [tick, x, y] points."""
         k = np.unique(np.linspace(0, trip.duration, ROUTE_POINTS).round().astype(int))
         points = [[trip.start + int(j), *(round(float(x), 3) for x in trip.pos[j])] for j in k]
         return {"type": "route", "ship": trip.ship, "target": trip.target, "partner": trip.partner,
-                "arrival": trip.arrival, "points": points}
+                "ringSlot": trip.ring_slot, "arrival": trip.arrival, "points": points}
 
     def advance(self) -> list[dict[str, Any]]:
         """Advance by `speed` ticks. Produces no messages while paused."""
@@ -108,6 +113,7 @@ class Session:
         for _ in range(self.speed):
             messages += [self.route(t) for t in self.pilot.step()]
             events = self.engine.step()
+            messages += [{"type": "ship", **self.ship(e.ship)} for e in events if e.kind == "built"]
             messages += [
                 {"type": "event", "tick": e.tick, "kind": e.kind, "ship": e.ship, "data": e.data}
                 for e in events

@@ -1,12 +1,12 @@
 import { bodyPositions, hermite, type Point } from "./orbits.ts";
-import { SHIP_STATUS, type Init, type Route, type ShipRow, type Snapshot, type WorldEvent } from "./protocol.ts";
+import { SHIP_STATUS, type Init, type Route, type ShipInfo, type ShipRow, type Snapshot, type WorldEvent } from "./protocol.ts";
 
 export type Selection = { type: "body" | "ship"; id: number } | null;
 export interface DrawnShip extends Point {
   id: number; heading: number; status: number; speed: number;
-  energy: number; load: number; parkedAt: number; route: Route | null;
+  energy: number; load: number; parkedAt: number; opening: number; route: Route | null;
 }
-export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[] }
+export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[]; harvested: number; power: number }
 
 /** Keeps the last two snapshots and rebuilds the world between them. */
 export class World {
@@ -30,6 +30,8 @@ export class World {
     this.to = s;
   }
 
+  addShip({ id, hull, radius }: ShipInfo): void { this.init.ships[id] = { id, hull, radius }; }
+
   setRoute(r: Route): void { this.routes.set(r.ship, r); }
 
   /** Whatever happens to a ship on its way, its trip is over. Contacts only delay it. */
@@ -42,7 +44,7 @@ export class World {
     const dt = to.tick - from.tick, tick = from.tick + u * dt;
     const before = new Map(from.ships.map((r) => [r[0], r]));
     return {
-      tick,
+      tick, harvested: to.harvested, power: to.power,
       bodies: bodyPositions(this.init.bodies, tick),
       ships: to.ships.map((r) => this.ship(before.get(r[0]) ?? r, r, dt, u)),
     };
@@ -61,6 +63,7 @@ export class World {
       energy: r1[7],
       load: r1[8],
       parkedAt: r1[9],
+      opening: r0[10] + (r1[10] - r0[10]) * u,
       route: this.routes.get(r1[0]) ?? null,
     };
   }
