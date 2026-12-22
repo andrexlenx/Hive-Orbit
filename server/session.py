@@ -13,11 +13,11 @@ import numpy as np
 from physics import Engine, load_scenario
 from physics.guidance import Trip
 from physics.orbits import mean_motion
-from physics.scenario import list_scenarios
+from physics.scenario import WorldScaleTooSmall, list_scenarios
 
 from .demo import Shuttle
 
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 SPEEDS = (1, 5, 20, 50)  # ticks per snapshot
 WORLD_SCALE_RANGE = (0.5, 100.0)
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body")
@@ -73,7 +73,7 @@ class Session:
         return {
             "type": "init", "protocol": PROTOCOL_VERSION, "scenario": s.id,
             "scenarios": list_scenarios(), "speeds": SPEEDS, "seed": self.seed,
-            "worldScale": s.world_scale, "boundary": s.boundary, "bodies": bodies, "ring": ring,
+            "worldScale": s.world_scale, "minWorldScale": s.min_world_scale, "boundary": s.boundary, "bodies": bodies, "ring": ring,
             "ships": [{"id": i, "hull": h, "radius": float(e.ships.radius[i])}
                       for i, h in enumerate(e.ships.hull)],
             "shipFields": SHIP_FIELDS,
@@ -97,7 +97,7 @@ class Session:
         """The planned path of a ship, as [tick, x, y] points."""
         k = np.unique(np.linspace(0, trip.duration, ROUTE_POINTS).round().astype(int))
         points = [[trip.start + int(j), *(round(float(x), 3) for x in trip.pos[j])] for j in k]
-        return {"type": "route", "ship": trip.ship, "target": trip.target,
+        return {"type": "route", "ship": trip.ship, "target": trip.target, "partner": trip.partner,
                 "arrival": trip.arrival, "points": points}
 
     def advance(self) -> list[dict[str, Any]]:
@@ -107,10 +107,12 @@ class Session:
         messages: list[dict[str, Any]] = []
         for _ in range(self.speed):
             messages += [self.route(t) for t in self.pilot.step()]
+            events = self.engine.step()
             messages += [
                 {"type": "event", "tick": e.tick, "kind": e.kind, "ship": e.ship, "data": e.data}
-                for e in self.engine.step()
+                for e in events
             ]
+            messages += [self.route(t) for t in self.pilot.handle(events)]
         return [*messages, self.snapshot()]
 
     def command(self, d: Any) -> list[dict[str, Any]]:
@@ -141,4 +143,7 @@ class Session:
         low, high = WORLD_SCALE_RANGE
         if scale is not None and (type(scale) not in (int, float) or not low <= scale <= high):
             raise InvalidCommand("invalid_world_scale")
-        self._start(scenario, seed, scale)
+        try:
+            self._start(scenario, seed, scale)
+        except WorldScaleTooSmall as error:
+            raise InvalidCommand("invalid_world_scale") from error

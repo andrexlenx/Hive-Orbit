@@ -1,5 +1,6 @@
 {
   "world_scale": 8,
+  "min_world_scale": 6,
   "boundary": 900,
   "bodies": [
     {
@@ -256,6 +257,10 @@
       "parent": "MegaStation"
     },
     {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
       "hull": "miner",
       "parent": "MegaStation"
     },
@@ -266,10 +271,54 @@
     {
       "hull": "miner",
       "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "miner",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "miner",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "miner",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "miner",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
     }
   ],
   "parameters": {
-    "communication_radius": 25.0,
+    "communication_radius": 120.0,
     "transfer_efficiency": 0.6,
     "ship_value": 1.0
   }

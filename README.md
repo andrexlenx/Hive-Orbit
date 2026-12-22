@@ -4,7 +4,7 @@ Project for the teaching "Artifical And Swarm Intelligence"
 
 Multi-agent simulation in space: autonomous ships mine asteroids and build a Dyson swarm, with no central coordinator.
 
-So far there are orbits, gravity, ship guidance and the map in the browser. A placeholder pilot (`server/demo.py`) sends the ships back and forth between the station and the asteroids. Docking and the real agents come in the next steps.
+So far there are orbits, gravity, ship guidance, docking, the recovery of derelicts and the map in the browser. A placeholder pilot (`server/demo.py`) sends the ships back and forth between the station and the asteroids; now and then one leaves with too little energy, so that there is something to recover. The Dyson swarm and the real agents come in the next steps.
 
 ## Getting started
 
@@ -27,7 +27,7 @@ To work on the interface, keep `python -m server` running and start `npm --prefi
 
 | Folder | Contents |
 | --- | --- |
-| `physics/` | the engine: celestial bodies, orbits, gravity, ships, guidance. Depends only on numpy |
+| `physics/` | the engine: celestial bodies, orbits, gravity, ships, guidance, docking, traffic. Depends only on numpy |
 | `scenarios/` | the worlds, in JSON |
 | `server/` | FastAPI and WebSocket |
 | `web/` | map in PixiJS, panels in React |
@@ -39,6 +39,8 @@ To work on the interface, keep `python -m server` running and start `npm --prefi
 Lengths are in units of 1,000 Orbit ship units: a Hauler is 1.22 long and the MegaStation about 5.5.
 
 `world_scale` in a scenario enlarges everything except ships and stations: bodies, orbits, boundary and Dyson ring. With the default of 8, Earth has a radius of 32. Periods stay the same: masses, thrust and communication radius are scaled to match, so travel times and energy budgets do not change.
+
+Ships need room to queue at the station, so a scenario can set `min_world_scale`: 6 for `planetary`, where the station orbits Earth.
 
 To try other values, use the "World scale" menu in the browser or `python -m server --world-scale 16`.
 
@@ -53,7 +55,31 @@ engine.go_to(ship, target, pace=0.4)                 # leaves
 - `target` is the index of an asteroid or a station. The ship stops beside it and then moves with it.
 - `pace` is the share of the thrust to use, from 0 to 1. Slower trips cost less energy.
 - The path goes around stars, planets, moons and asteroids, wherever they will be during the trip. Both calls return `None` when no route exists at that moment, for example because another asteroid covers the target.
-- Ships do not avoid each other yet.
+- Ships keep clear of each other by themselves: each one looks 40 ticks ahead and moves aside a little. This costs time and energy. Hulls that still touch never overlap, and a `contact` event reports it.
+
+## Docking
+
+A ship sent to a station stops in its waiting area, which has 48 places in three rings. From there it asks for one of the two terminals:
+
+```python
+engine.queue(station)           # waiting ships that can be called now
+engine.dock(ship, terminal=0)   # None if the terminal or the way there is taken
+engine.go_to(ship, asteroid, pace=0.4)  # a docked ship leaves through its own lane
+```
+
+The engine does not decide who goes first: it only grants a free place to the first ship that asks. Lanes are reserved, and the station powers the ships on them, so a ship out of energy never blocks the others.
+
+## Derelicts
+
+When the energy left is only just enough, a ship brakes into a circular orbit and becomes a derelict (events `braking`, `derelict`). A Hauler can reach it and trade energy for cargo:
+
+```python
+trip = engine.estimate_meeting(hauler, derelict, pace=0.4)
+engine.meet(hauler, derelict, pace=0.4)              # raises a `meeting` event on arrival
+engine.exchange(hauler, derelict, energy=2, cargo=1)
+```
+
+The derelict receives `energy * transfer_efficiency`. This parameter of the scenario, together with `ship_value`, makes recovery more or less worthwhile.
 
 ## Adding a planet or a moon
 

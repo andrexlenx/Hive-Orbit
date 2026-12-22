@@ -22,8 +22,8 @@ def test_same_seed_same_state(name):
 @pytest.mark.parametrize("name", list_scenarios())
 def test_world_scale_enlarges_the_world_but_not_its_timing(name):
     """Same motion, k times larger, around ships and stations of unchanged size."""
-    k = 8.0
-    small, large = engine(name, world_scale=1.0), engine(name, world_scale=k)
+    k, base = 8.0, 6.0
+    small, large = engine(name, world_scale=base), engine(name, world_scale=base * k)
     push = [0.6 * small.scenario.hulls["hauler"].thrust, 0.0]
     small.ships.thrust[0] = push
     large.ships.thrust[0] = np.multiply(push, k)

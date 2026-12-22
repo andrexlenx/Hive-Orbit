@@ -13,13 +13,17 @@ body is treated as a straight segment, so nothing slips through between samples.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
 
+from . import docking
 from .bodies import BodySystem
+from .docking import Leg
 from .orbits import Vectors
+from .traffic import closest
 
 GRID = 4  # ticks between two samples
 HORIZON = 8000  # longest trip considered, in ticks
@@ -38,21 +42,51 @@ _BERTH_ANGLES = np.radians([0, 45, -45, 90, -90, 135, -135, 180])
 
 @dataclass(frozen=True)
 class Trip:
-    """A plan. Row k of `pos` and `vel` is the state at tick start + k."""
+    """A plan. Row k of the tables is the state at tick start + k."""
 
     ship: int
-    target: int
+    target: int  # body where the trip ends, -1 if it ends beside a ship
     start: int
-    arrival: int
     energy: float
-    offset: NDArray[np.float64]  # of the berth from the centre of the target
+    offset: NDArray[np.float64]  # of the final place from the centre of the target
     pos: Vectors
     vel: Vectors
-    acc: Vectors  # mean acceleration over each tick, gravity included
+    energy_left: NDArray[np.float64]  # still to spend at each tick
+    guided: NDArray[np.bool_]  # on a reserved lane: the others give way
+    partner: int = -1  # ship to stop beside
+    slot: tuple[int, int] | None = None  # waiting slot held at the station
+    terminal: int | None = None
 
     @property
     def duration(self) -> int:
-        return self.arrival - self.start
+        return len(self.pos) - 1
+
+    @property
+    def arrival(self) -> int:
+        return self.start + self.duration
+
+
+@dataclass(frozen=True)
+class Target:
+    """Something to stop beside: a body, or a ship that drifts."""
+
+    states: Callable[[NDArray[np.int64]], tuple[Vectors, Vectors]]  # at ticks multiple of GRID
+    distance: float  # between the centres, once arrived
+    # places to stop, best first, given the side the ship comes from and the arrival tick
+    places: Callable[[Vectors, int], Sequence[Vectors]]
+    body: int = -1
+    horizon: int = HORIZON
+
+
+def around(side: Vectors, distance: float, taken: Vectors, spacing: float) -> list[Vectors]:
+    """Places at `distance` that keep `spacing` from the taken ones, nearest side first."""
+    found = []
+    for angle in _BERTH_ANGLES:
+        co, si = np.cos(angle), np.sin(angle)
+        o = distance * np.array([co * side[0] - si * side[1], si * side[0] + co * side[1]])
+        if len(taken) == 0 or np.linalg.norm(taken - o, axis=1).min() >= spacing:
+            found.append(o)
+    return found
 
 
 class Ephemeris:
@@ -125,74 +159,65 @@ class _Path:
         return self._evaluate(t, 2)
 
 
-def _closest(d: Vectors) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.float64]]:
-    """Closest approach to the origin of polylines d (samples, bodies, 2).
-
-    Returns, for each body, the distance, the segment and the fraction along it.
-    """
-    a, w = d[:-1], np.diff(d, axis=0)
-    length2 = np.maximum(np.einsum("sbc,sbc->sb", w, w), 1e-30)
-    u = np.clip(-np.einsum("sbc,sbc->sb", a, w) / length2, 0, 1)
-    q = a + u[..., None] * w
-    r2 = np.einsum("sbc,sbc->sb", q, q)
-    k = r2.argmin(axis=0)
-    b = np.arange(d.shape[1])
-    return np.sqrt(r2[k, b]), k, u[k, b]
-
-
 class Planner:
     def __init__(self, bodies: BodySystem) -> None:
         self.bodies = bodies
         self.ephemeris = Ephemeris(bodies)
+        # ships that are only passing by stay out of the waiting area of a station
+        self.zone = np.array([
+            docking.ZONE_RADIUS if b.kind == "station" else r
+            for b, r in zip(bodies.bodies, bodies.keep_out_radius, strict=True)
+        ])
 
-    def berth_distance(self, target: int, ship_radius: float) -> float:
-        return float(self.bodies.keep_out_radius[target] + ship_radius + BERTH_GAP)
+    def berth_distance(self, body: int, ship_radius: float) -> float:
+        return float(self.zone[body] + ship_radius + BERTH_GAP)
+
+    def absolute(self, leg: Leg, body: int, tick: int) -> Leg:
+        """From the frame of a body to the one of the world."""
+        c, vc = (x[:, 0] for x in self.bodies.state(tick + np.arange(leg.duration + 1.0), body))
+        return Leg(c + leg.pos, vc + leg.vel, leg.delta_v, leg.guided)
 
     def plan(
-        self, ship: int, p: Vectors, v: Vectors, tick: int, target: int,
-        max_acc: float, pace: float, ship_radius: float, energy_rate: float, boundary: float,
-        parked_at: int = -1,
-    ) -> Trip | None:
-        """Shortest trip whose acceleration stays below pace * max_acc. None if there is none.
+        self, p: Vectors, v: Vectors, tick: int, target: Target, max_acc: float, pace: float,
+        ship_radius: float, boundary: float, start_body: int = -1, beside: Vectors | None = None,
+        occupied: Sequence[int] = (),
+    ) -> tuple[list[Leg], Vectors] | None:
+        """Shortest way whose acceleration stays below pace * max_acc, with the place where it
+        ends. None if there is none.
 
-        `energy_rate` is the energy spent for each unit of delta-v.
+        `start_body` is the body beside which the ship is parked: the ship slides around it,
+        without touching the other ships parked at the offsets `beside`. Bodies in `occupied`
+        have ships beside them: the route passes outside of those too.
         """
-        if self.bodies.mu[target] > 0:
-            raise ValueError("ships can only stop beside asteroids and stations")
         if not 0 < pace <= 1:
             raise ValueError(f"pace outside (0, 1]: {pace}")
         limit = pace * max_acc
-        needed = self.bodies.keep_out_radius + ship_radius + CLEARANCE
-        berth = self.berth_distance(target, ship_radius)
-        slides = [] if parked_at < 0 else self._slides(p, v, tick, parked_at, target, berth, needed, limit)
+        needed = self.zone + ship_radius + CLEARANCE
+        passing = [b for b in occupied if b not in (start_body, target.body)]
+        needed[passing] += BERTH_GAP + 2 * ship_radius
+        slides = []
+        if start_body >= 0:
+            slides = [leg for leg, offsets in self._slides(p, v, tick, start_body, target, needed, limit)
+                      if beside is None or len(beside) == 0
+                      or np.linalg.norm(offsets[:, None] - beside, axis=-1).min() > 2 * ship_radius + CLEARANCE]
         for slide in [*slides, None]:
-            start = (p, v, tick) if slide is None else (slide[0][-1], slide[1][-1], tick + len(slide[0]) - 1)
-            leg = self._cruise(*start, target, berth, needed, limit, max_acc, boundary)
-            if leg is not None:
-                break
-        else:
-            return None
-        path, arrival, offset, delta_v = leg
-        whole = np.arange(path.duration + 1)
-        pos, vel = path.pos(whole), path.vel(whole)
-        if slide is not None:
-            pos, vel = np.concatenate([slide[0][:-1], pos]), np.concatenate([slide[1][:-1], vel])
-            delta_v += slide[2]
-        return Trip(
-            ship, target, tick, arrival, delta_v * energy_rate, offset, pos, vel, np.diff(vel, axis=0)
-        )
+            start = (p, v, tick) if slide is None else (slide.pos[-1], slide.vel[-1], tick + slide.duration)
+            cruise = self._cruise(*start, target, needed, limit, max_acc, boundary)
+            if cruise is not None:
+                return ([cruise[0]] if slide is None else [slide, cruise[0]]), cruise[1]
+        return None
 
     def _straight(
-        self, p: Vectors, v: Vectors, tick: int, target: int, berth: float, limit: float
+        self, p: Vectors, v: Vectors, tick: int, target: Target, limit: float
     ) -> tuple[Vectors, ...]:
         """Arrival ticks that an unobstructed trip can meet, with the state of the target then
         and the side of it that faces the ship."""
-        arrivals = np.arange(tick // GRID + 2, (tick + HORIZON) // GRID + 1) * GRID
-        centre, speed = (x[:, 0] for x in self.bodies.state(arrivals.astype(float), target))
+        arrivals = np.arange(tick // GRID + 2, (tick + target.horizon) // GRID + 1) * GRID
+        centre, speed = target.states(arrivals)
         side = p - centre
         side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-12)
         T = (arrivals - tick)[:, None].astype(float)
-        zem, zev = centre + side * berth - p - v * T, speed - v
+        zem, zev = centre + side * target.distance - p - v * T, speed - v
         peak = np.maximum(
             np.linalg.norm(6 * zem / T**2 - 2 * zev / T, axis=1),
             np.linalg.norm(-6 * zem / T**2 + 4 * zev / T, axis=1),
@@ -201,52 +226,41 @@ class Planner:
         return arrivals[ok], centre[ok], speed[ok], side[ok]
 
     def _slides(
-        self, p: Vectors, v: Vectors, tick: int, body: int, target: int, berth: float,
-        needed: Vectors, limit: float,
-    ) -> list[tuple[Vectors, Vectors, float]]:
+        self, p: Vectors, v: Vectors, tick: int, body: int, target: Target, needed: Vectors, limit: float
+    ) -> list[tuple[Leg, Vectors]]:
         """Free arcs around the body where the ship is parked, from rest to rest, shortest first.
+        Each one comes with its offsets from the body.
 
         The body falls freely like the ship, so only the motion around it costs thrust.
         """
-        arrivals, centre, _, _ = self._straight(p, v, tick, target, berth, limit)
+        arrivals, centre, _, _ = self._straight(p, v, tick, target, limit)
         if not len(arrivals):
             return []
         offset = p - self.bodies.state(float(tick), body)[0][0]
         ahead = centre[0] - self.bodies.state(float(arrivals[0]), body)[0][0]
-        turn = np.arctan2(offset[0] * ahead[1] - offset[1] * ahead[0], offset @ ahead)
+        turn = docking.turn_between(np.arctan2(offset[1], offset[0]), np.arctan2(ahead[1], ahead[0]))
         if abs(turn) <= _LAUNCH_ANGLE:
             return []
         way = 1.0 if turn > 0 else -1.0
-        r, start = np.linalg.norm(offset), np.arctan2(offset[1], offset[0])
         found = []
         for angle in (turn - way * _LAUNCH_ANGLE, turn - way * (2 * np.pi - _LAUNCH_ANGLE)):
-            # smooth step s^3 (10 - 15 s + 6 s^2): its derivatives peak at 1.875 and 5.774
-            effort = r * (5.774 * abs(angle) + (1.875 * angle) ** 2)
-            duration = int(np.ceil(np.sqrt(effort / (0.8 * limit))))
-            s = np.arange(duration + 1) / duration
-            theta = start + angle * s**3 * (10 - 15 * s + 6 * s**2)
-            rate = angle * 30 * s**2 * (1 - s) ** 2 / duration
-            c, vc = (x[:, 0] for x in self.bodies.state(tick + np.arange(duration + 1.0), body))
-            out = np.stack([np.cos(theta), np.sin(theta)], axis=1)
-            around = r * rate[:, None] * np.stack([-out[:, 1], out[:, 0]], axis=1)
-            pos = c + r * out
-
-            k = np.unique(np.append(np.arange(0, duration, GRID), duration))
-            d = pos[k, None] - self.bodies.state(tick + k.astype(float))[0]
+            turn_leg = docking.arc(offset, angle, 0.8 * limit, guided=False)
+            leg = self.absolute(turn_leg, body, tick)
+            k = np.unique(np.append(np.arange(0, leg.duration, GRID), leg.duration))
+            d = leg.pos[k, None] - self.bodies.state(tick + k.astype(float))[0]
             allowed = np.minimum(needed, 0.999 * np.linalg.norm(d[0], axis=1))
-            free = _closest(d)[0] >= allowed
+            free = closest(d)[0] >= allowed
             free[body] = True
             if free.all():
-                delta_v = float(np.linalg.norm(np.diff(around, axis=0), axis=1).sum())
-                found.append((pos, vc + around, delta_v))
+                found.append((leg, turn_leg.pos))
         return found
 
     def _cruise(
-        self, p: Vectors, v: Vectors, tick: int, target: int, berth: float,
+        self, p: Vectors, v: Vectors, tick: int, target: Target,
         needed: Vectors, limit: float, max_acc: float, boundary: float,
-    ) -> tuple[_Path, int, Vectors, float] | None:
-        """Path, arrival tick, berth and delta-v of the first trip that touches nothing."""
-        arrivals, centre, speed, side = self._straight(p, v, tick, target, berth, limit)
+    ) -> tuple[Leg, Vectors] | None:
+        """The first flight that touches nothing, with the place where it ends."""
+        arrivals, centre, speed, side = self._straight(p, v, tick, target, limit)
         now = np.linalg.norm(self.bodies.state(float(tick))[0] - p, axis=1)
         # a ship that starts inside a forbidden zone must at least not go deeper
         needed = np.minimum(needed, 0.999 * now)
@@ -259,31 +273,33 @@ class Planner:
             if duration > MAX_DETOUR * (arrivals[0] - tick):
                 break
             next_duration = duration * DURATION_GROWTH
-            offset = self._berth(arrival, target, side[k] * berth, needed)
-            if offset is None:
+            place = self._place(arrival, target, centre[k], side[k], needed)
+            if place is None:
                 continue
-            path = _Path(p, v, centre[k] + offset, speed[k], duration)
+            path = _Path(p, v, centre[k] + place, speed[k], duration)
             route = self._route(path, tick, arrival, needed, limit, max_acc, boundary)
             if route is not None:
-                return route[0], arrival, offset, route[1]
+                path, times, spent = route
+                whole = np.arange(duration + 1)
+                return Leg(path.pos(whole), path.vel(whole), np.interp(whole, times, spent)), place
         return None
 
-    def _berth(self, arrival: int, target: int, offset: Vectors, needed: Vectors) -> Vectors | None:
-        """First free place around the target, or None."""
+    def _place(
+        self, arrival: int, target: Target, centre: Vectors, side: Vectors, needed: Vectors
+    ) -> Vectors | None:
+        """First place around the target that no other body covers, or None."""
         c = self.ephemeris.positions(arrival // GRID, arrival // GRID)[0]
-        others = np.arange(len(c)) != target
-        for angle in _BERTH_ANGLES:
-            co, si = np.cos(angle), np.sin(angle)
-            o = np.array([co * offset[0] - si * offset[1], si * offset[0] + co * offset[1]])
-            if np.all(np.linalg.norm(c[target] + o - c, axis=1)[others] >= needed[others]):
+        others = np.arange(len(c)) != target.body
+        for o in target.places(side, arrival):
+            if np.all(np.linalg.norm(centre + o - c, axis=1)[others] >= needed[others]):
                 return o
         return None
 
     def _route(
         self, path: _Path, tick: int, arrival: int, needed: Vectors,
         limit: float, max_acc: float, boundary: float,
-    ) -> tuple[_Path, float] | None:
-        """Bend the path around the bodies in the way. Returns it with its delta-v."""
+    ) -> tuple[_Path, Vectors, Vectors] | None:
+        """Bend the path around the bodies in the way. Returns it with the delta-v spent over time."""
         g0 = tick // GRID
         centres = self.ephemeris.positions(g0, arrival // GRID).copy()
         times = np.arange(g0, arrival // GRID + 1) * float(GRID) - tick
@@ -303,13 +319,13 @@ class Planner:
                     break
                 obstacle = self._obstacle(candidate, times, centres, needed, limit)
                 if obstacle is None:
-                    delta_v = self._delta_v(candidate, times, centres, max_acc)
+                    spent = self._delta_v(candidate, times, centres, max_acc)
                     inside = np.linalg.norm(candidate.pos(times), axis=1).max() < boundary
-                    if delta_v is not None and inside:
-                        found.append((candidate, delta_v))
+                    if spent is not None and inside:
+                        found.append((candidate, times, spent))
                     break
                 candidate = self._push(candidate, obstacle, needed, 1)
-        return min(found, key=lambda f: f[1], default=None)
+        return min(found, key=lambda f: f[2][-1], default=None)
 
     def _obstacle(
         self, path: _Path, times: Vectors, centres: Vectors, needed: Vectors, limit: float
@@ -319,11 +335,11 @@ class Planner:
         # a rough pass on few samples leaves out the bodies that are surely far
         rough = np.append(np.arange(0, len(times) - 1, _COARSE), len(times) - 1)
         bend = 1.5 * limit * (_COARSE * GRID) ** 2 / 8
-        near = np.flatnonzero(_closest(x[rough, None] - centres[rough])[0] < needed + bend)
+        near = np.flatnonzero(closest(x[rough, None] - centres[rough])[0] < needed + bend)
         if near.size == 0:
             return None
         d = x[:, None] - centres[:, near]
-        r, k, u = _closest(d)
+        r, k, u = closest(d)
         depth = (needed[near] - r) / needed[near]
         worst = int(depth.argmax())
         if depth[worst] <= 0:
@@ -345,8 +361,8 @@ class Planner:
         at = min(max(at, 0.05 * path.duration), 0.95 * path.duration)
         return path.with_bump(at, way * normal * 1.05 * needed[body] - d)
 
-    def _delta_v(self, path: _Path, times: Vectors, centres: Vectors, max_acc: float) -> float | None:
-        """Delta-v of the engines along the path, or None if they are too weak."""
+    def _delta_v(self, path: _Path, times: Vectors, centres: Vectors, max_acc: float) -> Vectors | None:
+        """Delta-v spent by the engines up to each time, or None if they are too weak."""
         a = self.bodies.attractors
         d = centres[:, a] - path.pos(times)[:, None]
         r2 = np.einsum("sbc,sbc->sb", d, d)
@@ -354,4 +370,4 @@ class Planner:
         thrust = np.linalg.norm(path.acc(times) - gravity, axis=1)
         if thrust.max() > (1 - THRUST_RESERVE) * max_acc:
             return None
-        return float(np.sum((thrust[1:] + thrust[:-1]) / 2 * np.diff(times)))
+        return np.append(0.0, np.cumsum((thrust[1:] + thrust[:-1]) / 2 * np.diff(times)))

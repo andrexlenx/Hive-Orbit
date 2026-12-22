@@ -1,5 +1,6 @@
 {
   "world_scale": 8,
+  "min_world_scale": 1,
   "boundary": 130,
   "bodies": [
     {
@@ -122,6 +123,10 @@
       "parent": "MegaStation"
     },
     {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
       "hull": "miner",
       "parent": "MegaStation"
     },
@@ -131,6 +136,50 @@
     },
     {
       "hull": "miner",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "miner",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "miner",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "miner",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "miner",
+      "parent": "MegaStation"
+    },
+    {
+      "hull": "hauler",
       "parent": "MegaStation"
     }
   ],

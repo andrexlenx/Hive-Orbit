@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Connection } from "./connection.ts";
 import { createI18n, initialLocale, locales, saveLocale, type I18n } from "./i18n/index.ts";
-import { PROTOCOL_VERSION, type Command, type Init, type Message, type ServerError, type WorldEvent } from "./protocol.ts";
+import { PROTOCOL_VERSION, SHIP_STATUS, type Command, type Init, type Message, type ServerError, type WorldEvent } from "./protocol.ts";
 import { Scene } from "./scene.ts";
-import { World, type Frame, type Selection } from "./world.ts";
+import { World, type DrawnShip, type Frame, type Selection } from "./world.ts";
 
 const WORLD_SCALES = [1, 4, 8, 16, 32];
+/** Events worth a notice: the others are routine. */
+const NEWS = new Set<WorldEvent["kind"]>(["impact", "left_world", "derelict", "exchange"]);
 
 /** Kept as data, so that it changes language with the rest of the interface. */
 type Notice = WorldEvent | ServerError | { type: "protocol_mismatch" };
@@ -51,7 +53,7 @@ export function App() {
           break;
         case "event":
           scene.current?.world?.handle(m);
-          if (m.kind !== "arrival") setNotice(m); // arrivals are routine
+          if (NEWS.has(m.kind)) setNotice(m);
           break;
         case "error":
           setNotice(m);
@@ -80,7 +82,7 @@ export function App() {
   useEffect(() => { document.documentElement.lang = i18n.locale; }, [i18n]);
 
   const send = (c: Command) => connection.current?.send(c);
-  const scales = init ? [...new Set([...WORLD_SCALES, init.worldScale])].sort((a, b) => a - b) : [];
+  const scales = init ? [...new Set([...WORLD_SCALES.filter((k) => k >= init.minWorldScale), init.worldScale])].sort((a, b) => a - b) : [];
 
   return (
     <main>
@@ -114,6 +116,8 @@ export function App() {
               <dt>{t.tick}</dt><dd>{number(Math.floor(frame?.tick ?? 0))}</dd>
               <dt>{t.bodies}</dt><dd>{number(init.bodies.length)}</dd>
               <dt>{t.ships}</dt><dd>{number(init.ships.length)}</dd>
+              <dt>{t.derelicts}</dt>
+              <dd>{number(frame?.ships.filter((s) => s.status === SHIP_STATUS.derelict).length ?? 0)}</dd>
             </dl>
             <button onClick={() => scene.current?.showAll()}>{t.showAll}</button>
           </>
@@ -142,8 +146,21 @@ function noticeText(n: Notice, init: Init | null, { t, number, bodyName, shipNam
   const tick = number(n.tick), ship = shipName(init?.ships[n.ship]?.hull ?? "", n.ship);
   switch (n.kind) {
     case "impact": return t.events.impact(tick, ship, bodyName(n.data.body));
-    case "arrival": return "";
-    default: return t.events[n.kind](tick, ship);
+    case "exchange": return t.events.exchange(tick, ship, shipName(init?.ships[n.data.other]?.hull ?? "", n.data.other));
+    case "left_world": case "derelict": return t.events[n.kind](tick, ship);
+    default: return "";
+  }
+}
+
+function shipStatus(s: DrawnShip, init: Init, { t, bodyName }: I18n): string {
+  const body = init.bodies[s.parkedAt], name = body ? bodyName(body.name) : "";
+  switch (s.status) {
+    case SHIP_STATUS.lost: return t.lost;
+    case SHIP_STATUS.braking: return t.braking;
+    case SHIP_STATUS.derelict: return t.derelict;
+    case SHIP_STATUS.docked: return t.dockedAt(name);
+    case SHIP_STATUS.parked: return !body ? t.besideShip : body.kind === "station" ? t.waitingAt(name) : t.parkedAt(name);
+    default: return s.route ? t.travelling : t.coasting;
   }
 }
 
@@ -160,6 +177,10 @@ function Details({ init, frame, selection, following, i18n, onFollow }: {
     rows.push([t.kind, t.kinds[b.kind]]);
     if (b.spectralClass) rows.push([t.spectralClass, t.spectralClasses[b.spectralClass]]);
     rows.push([t.radius, t.units(number(b.radius, 1))]);
+    if (b.kind === "station") {
+      const count = (status: number) => number(frame.ships.filter((s) => s.parkedAt === selection.id && s.status === status).length);
+      rows.push([t.waitingShips, count(SHIP_STATUS.parked)], [t.dockedShips, count(SHIP_STATUS.docked)]);
+    }
     const parent = init.bodies[b.parent], q = frame.bodies[b.parent];
     if (b.orbit && parent && q) {
       rows.push([t.orbits, bodyName(parent.name)], [t.distance, t.units(number(Math.hypot(p.x - q.x, p.y - q.y), 1))],
@@ -169,10 +190,12 @@ function Details({ init, frame, selection, following, i18n, onFollow }: {
     const s = frame.ships.find((k) => k.id === selection.id), info = init.ships[selection.id];
     if (!s || !info) return null;
     title = shipName(info.hull, s.id);
-    const parkedAt = init.bodies[s.parkedAt], destination = s.route && init.bodies[s.route.target];
-    rows.push([t.status, s.lost ? t.lost : parkedAt ? t.parkedAt(bodyName(parkedAt.name)) : s.route ? t.travelling : t.coasting]);
+    const destination = s.route && (s.route.partner >= 0
+      ? shipName(init.ships[s.route.partner]?.hull ?? "", s.route.partner)
+      : bodyName(init.bodies[s.route.target]?.name ?? ""));
+    rows.push([t.status, shipStatus(s, init, i18n)]);
     if (s.route && destination) {
-      rows.push([t.destination, bodyName(destination.name)],
+      rows.push([t.destination, destination],
         [t.arrivesIn, t.ticks(number(Math.max(0, Math.ceil(s.route.arrival - frame.tick))))]);
     }
     rows.push([t.energy, percent(s.energy)], [t.load, percent(s.load)],

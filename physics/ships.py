@@ -10,7 +10,10 @@ import numpy as np
 class ShipStatus(IntEnum):
     IN_FLIGHT = 0
     LOST = 1  # left the world or fell onto a body
-    PARKED = 2  # beside a body, moving with it
+    PARKED = 2  # beside a body or another ship, moving with it
+    DOCKED = 3  # in a terminal of a station
+    BRAKING = 4  # giving up the trip to stop in a circular orbit
+    DERELICT = 5  # drifting without enough energy to go anywhere
 
 
 class Ships:
@@ -25,8 +28,9 @@ class Ships:
         self.status = np.zeros(0, dtype=np.int64)
         self.energy = np.zeros(0)
         self.energy_capacity = np.zeros(0)
-        self.body = np.zeros(0, dtype=np.int64)  # where the ship is parked, -1 if it is not
-        self.offset = np.zeros((0, 2))  # from the centre of that body
+        self.body = np.zeros(0, dtype=np.int64)  # where the ship is parked or docked, else -1
+        self.partner = np.zeros(0, dtype=np.int64)  # ship beside which it is, or is going, else -1
+        self.offset = np.zeros((0, 2))  # from the centre of that body or ship
 
     def __len__(self) -> int:
         return len(self.hull)
@@ -46,5 +50,6 @@ class Ships:
         self.energy = np.append(self.energy, energy)
         self.energy_capacity = np.append(self.energy_capacity, energy)
         self.body = np.append(self.body, -1)
+        self.partner = np.append(self.partner, -1)
         self.offset = np.vstack([self.offset, np.zeros(2)])
         return len(self) - 1
