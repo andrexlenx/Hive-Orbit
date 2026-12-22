@@ -1,0 +1,35 @@
+/* Colori e raggi dai token di Orbit. */
+:root {
+  --spazio: #060d1f; --testo: #e8f4ff; --testo-tenue: #9fb3cc; --accento: #7ff6ff; --avviso: #ffd36b;
+  color: var(--testo); background: var(--spazio); color-scheme: dark;
+  font: 400 14px/20px "Space Grotesk", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main, .scena { position: fixed; inset: 0; overflow: hidden; }
+canvas { display: block; cursor: grab; }
+canvas:active { cursor: grabbing; }
+h1, h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.pannello {
+  position: absolute; top: 16px; width: 248px; max-width: calc(50vw - 24px); padding: 16px;
+  display: grid; gap: 12px; border: 1px solid #9fb3cc33; border-radius: 12px; background: #0b1a33e0;
+}
+.controlli { left: 16px; }
+.dettagli { right: 16px; }
+label { display: grid; gap: 4px; color: var(--testo-tenue); }
+.riga { display: flex; flex-wrap: wrap; gap: 8px; }
+.gruppo { display: flex; gap: 2px; }
+button, select {
+  min-height: 32px; padding: 4px 10px; border: 1px solid #9fb3cc55; border-radius: 4px;
+  background: #13284a; color: var(--testo); font: inherit; cursor: pointer;
+}
+.gruppo button { padding: 4px 8px; }
+button:hover:not(:disabled) { border-color: var(--accento); }
+button:disabled { color: var(--testo-tenue); cursor: default; }
+button[aria-pressed="true"] { background: var(--accento); border-color: var(--accento); color: var(--spazio); }
+:focus-visible { outline: 2px solid var(--accento); outline-offset: 2px; }
+dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+dl > div { display: contents; }
+dt { color: var(--testo-tenue); }
+dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.avviso { margin: 0; color: var(--avviso); }

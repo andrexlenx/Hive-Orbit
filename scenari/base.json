@@ -1,0 +1,108 @@
+{
+  "nome": "Base",
+  "bordo": 130,
+  "corpi": [
+    {
+      "nome": "Stella",
+      "tipo": "stella",
+      "raggio": 8,
+      "mu": 0.44,
+      "raggio_vietato": 22
+    },
+    {
+      "nome": "MegaStation",
+      "tipo": "stazione",
+      "raggio": 3,
+      "genitore": "Stella",
+      "orbita": {
+        "a": 40
+      }
+    }
+  ],
+  "fasce": [
+    {
+      "prefisso": "AST",
+      "genitore": "Stella",
+      "n": 90,
+      "a": [
+        70,
+        110
+      ],
+      "raggio": [
+        1,
+        3
+      ],
+      "classi": {
+        "C": 0.5,
+        "S": 0.3,
+        "M": 0.2
+      }
+    }
+  ],
+  "anello": {
+    "genitore": "Stella",
+    "raggio": 16,
+    "n_slot": 120
+  },
+  "scafi": {
+    "miner": {
+      "raggio": 0.65,
+      "massa_vuota": 1.0,
+      "capienza": 2.0,
+      "spinta": 0.01
+    },
+    "hauler": {
+      "raggio": 0.65,
+      "massa_vuota": 1.0,
+      "capienza": 2.0,
+      "spinta": 0.01
+    }
+  },
+  "navi": [
+    {
+      "scafo": "hauler",
+      "genitore": "Stella",
+      "orbita": {
+        "a": 55,
+        "e": 0.2,
+        "omega": 0.5,
+        "m0": 1.0
+      }
+    },
+    {
+      "scafo": "hauler",
+      "genitore": "Stella",
+      "orbita": {
+        "a": 60,
+        "e": 0.35,
+        "omega": 2.6,
+        "m0": 3.0
+      }
+    },
+    {
+      "scafo": "miner",
+      "genitore": "Stella",
+      "orbita": {
+        "a": 75,
+        "e": 0.4,
+        "omega": 4.0,
+        "m0": 0.4
+      }
+    },
+    {
+      "scafo": "miner",
+      "genitore": "Stella",
+      "orbita": {
+        "a": 85,
+        "e": 0.1,
+        "omega": 5.3,
+        "m0": 5.0
+      }
+    }
+  ],
+  "parametri": {
+    "raggio_comunicazione": 25.0,
+    "coefficiente_trasferimento": 0.6,
+    "valore_nave": 1.0
+  }
+}
