@@ -109,6 +109,7 @@ def test_a_terminal_serves_one_ship_at_a_time():
     while a in e.trips:
         e.step()
     assert e.ships.status[a] == ShipStatus.DOCKED and np.allclose(e.ships.offset[a], [0, 1.85])
+    assert np.cos(e.ships.heading[a] + np.pi / 2) > 0.99  # nose first: it points down, into the upper terminal
     assert e.dock(b, 0) is None
     assert e.go_to(a, asteroids(e)[4], 0.8) is not None
     while e.dock(b, 0) is None:  # possible again as soon as the lane is clear

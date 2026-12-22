@@ -1,6 +1,7 @@
 import { Application, Container, FillGradient, Graphics, Text } from "pixi.js";
 import { anomalyTowards, orbitPoint, type Point } from "./orbits.ts";
 import { SHIP_STATUS, type Body, type BodyKind, type Init, type Route } from "./protocol.ts";
+import { Gallery, type Picture } from "./sprites.ts";
 import type { DrawnShip, Frame, Selection, World } from "./world.ts";
 
 // Colours taken from the Orbit tokens.
@@ -21,7 +22,27 @@ const DYSON_SEGMENT_LENGTH = 0.76;
 const DRAWING_RADIUS = 200; // bodies are drawn at this radius: PixiJS picks circle smoothness from it
 const MAX_ZOOM = 220; // pixels per unit
 
-interface BodyNode { node: Container; label: Text | null }
+// Below these sizes in pixels the Orbit drawings are a blur: a simple icon reads better.
+const DETAIL_RADIUS_PX: Record<BodyKind, number> = { star: 0, planet: 5, moon: 5, asteroid: 14, station: 12 };
+const DETAIL_SHIP_LENGTH_PX = 18;
+
+/** Something on the map: an icon from afar, and while its drawing loads, then the drawing. */
+interface Item { node: Container; icon: Container; picture: Picture | null }
+interface BodyNode extends Item { label: Text | null }
+
+function item(icon: Container, picture: Picture | null): Item {
+  const node = new Container();
+  node.addChild(icon);
+  if (picture) node.addChild(picture.node);
+  return { node, icon, picture };
+}
+
+/** Choose between icon and drawing, and size the chosen one. `unit` is in pixels. */
+function showItem({ icon, picture }: Item, unit: number, detailed: boolean, resolution: number, lightAngle?: number): void {
+  const drawn = detailed && !!picture?.update(unit, resolution, lightAngle);
+  icon.visible = !drawn;
+  if (picture) picture.node.visible = drawn;
+}
 
 /** Deterministic generator: the shape of an asteroid depends only on its seed. */
 function seededRandom(seed: number): () => number {
@@ -43,7 +64,7 @@ const radialGradient = (stops: [number, number, number][]) => new FillGradient({
   })),
 });
 
-/** Draws a body with radius DRAWING_RADIUS: the scene then scales it to pixels. */
+/** Icon of a body, with radius DRAWING_RADIUS: the scene then scales it to pixels. */
 function drawBody(b: Body): Container {
   const g = new Graphics();
   const circle = (x: number, y: number, r: number) => g.circle(x * DRAWING_RADIUS, y * DRAWING_RADIUS, r * DRAWING_RADIUS);
@@ -88,7 +109,7 @@ function drawBody(b: Body): Container {
   return g;
 }
 
-/** Ship of length 1, nose to the right. Placeholder until the Orbit sprites. */
+/** Icon of a ship of length 1, nose to the right. */
 function drawShip(hull: string): Container {
   const g = new Graphics();
   g.poly([0.5, 0, 0.12, -0.17, -0.42, -0.17, -0.5, -0.1, -0.5, 0.1, -0.42, 0.17, 0.12, 0.17]).fill(HULL_COLOR[hull] ?? COLOR.hull);
@@ -112,7 +133,8 @@ export class Scene {
   private readonly marker = new Graphics();
   private readonly labelLayer = new Container();
   private bodyNodes: BodyNode[] = [];
-  private readonly shipNodes = new Map<number, Container>();
+  private readonly shipNodes = new Map<number, Item>();
+  private readonly gallery = new Gallery();
   private lastFrame: Frame | null = null;
   private readonly listeners = new AbortController();
 
@@ -139,6 +161,7 @@ export class Scene {
   destroy(): void {
     this.listeners.abort();
     this.app.destroy({ removeView: true }, { children: true });
+    this.gallery.destroy();
   }
 
   load(world: World): void {
@@ -149,12 +172,13 @@ export class Scene {
     }
     this.shipNodes.clear();
     this.bodyNodes = world.init.bodies.map((b) => {
-      const node = this.bodyLayer.addChild(drawBody(b));
+      const drawn = item(drawBody(b), this.gallery.body(b));
+      this.bodyLayer.addChild(drawn.node);
       const label = b.kind === "asteroid" || b.kind === "star" ? null : this.labelLayer.addChild(new Text({
         text: b.name,
         style: { fill: COLOR.label, fontSize: 12, fontFamily: '"Space Grotesk", system-ui, sans-serif' },
       }));
-      return { node, label };
+      return { ...drawn, label };
     });
     // star, planets and stations stay above the asteroids
     world.init.bodies.forEach((b, i) => { if (b.kind !== "asteroid") this.bodyLayer.addChild(this.bodyNodes[i]!.node); });
@@ -235,10 +259,17 @@ export class Scene {
     if (this.following && selected) this.center = { x: selected.x, y: selected.y };
 
     this.drawLines(world.init, f);
-    this.bodyNodes.forEach(({ node, label }, k) => {
+    const resolution = this.app.renderer.resolution;
+    const star = this.toScreen(f.bodies[world.init.bodies.findIndex((b) => b.kind === "star")] ?? { x: 0, y: 0 });
+    this.bodyNodes.forEach((drawn, k) => {
+      const { node, icon, label } = drawn;
       const body = world.init.bodies[k]!, p = this.toScreen(f.bodies[k]!), r = this.bodyRadiusPx(body);
       node.position.set(p.x, p.y);
-      node.scale.set(r / DRAWING_RADIUS);
+      icon.scale.set(r / DRAWING_RADIUS);
+      // what is off screen needs no drawing, so its texture is not even loaded
+      const reach = 3 * r, { width, height } = this.app.screen;
+      node.visible = p.x > -reach && p.y > -reach && p.x < width + reach && p.y < height + reach;
+      if (node.visible) showItem(drawn, r, r >= DETAIL_RADIUS_PX[body.kind], resolution, Math.atan2(star.y - p.y, star.x - p.x));
       if (label) {
         const parent = body.parent >= 0 ? this.toScreen(f.bodies[body.parent]!) : null;
         // moons and stations drawn against their planet have no room for a name
@@ -247,14 +278,17 @@ export class Scene {
       }
     });
     for (const s of f.ships) {
-      let node = this.shipNodes.get(s.id);
-      if (!node) {
-        node = this.shipLayer.addChild(drawShip(world.init.ships[s.id]?.hull ?? "hauler"));
-        this.shipNodes.set(s.id, node);
+      let drawn = this.shipNodes.get(s.id);
+      if (!drawn) {
+        const hull = world.init.ships[s.id]?.hull ?? "hauler";
+        drawn = item(drawShip(hull), this.gallery.ship(hull));
+        this.shipLayer.addChild(drawn.node);
+        this.shipNodes.set(s.id, drawn);
       }
-      const p = this.toScreen(s);
+      const { node, icon } = drawn, p = this.toScreen(s), length = this.shipLengthPx();
       node.position.set(p.x, p.y);
-      node.scale.set(this.shipLengthPx());
+      icon.scale.set(length);
+      showItem(drawn, length, length >= DETAIL_SHIP_LENGTH_PX, resolution);
       node.rotation = -s.heading;
       node.tint = s.status === SHIP_STATUS.lost ? COLOR.lost : s.status === SHIP_STATUS.derelict ? COLOR.derelict : 0xffffff;
     }

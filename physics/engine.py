@@ -28,6 +28,7 @@ GUIDED_PACE = 0.8
 BRAKE_RESERVE = 1.15  # energy kept for the emergency brake, as a multiple of what it needs
 MISSED = 1.0  # from its place: farther than this, the ship has not arrived
 BUMP_SPEED = 0.05  # contacts slower than this raise no event
+TURN_RATE = 0.2  # radians per tick: how fast a ship turns
 GONE = (ShipStatus.LOST,)
 STILL = (ShipStatus.PARKED, ShipStatus.DOCKED)
 
@@ -251,10 +252,7 @@ class Engine:
             ships.pos[flying], ships.vel[flying] = advance(
                 self.bodies, ships.pos[flying], ships.vel[flying], ships.thrust[flying], float(self.tick)
             )
-            # the nose follows the thrust, or the motion when the engines are off
-            thrusting = np.any(ships.thrust[flying] != 0, axis=1, keepdims=True)
-            nose = np.where(thrusting, ships.thrust[flying], ships.vel[flying])
-            ships.heading[flying] = np.arctan2(nose[:, 1], nose[:, 0])
+            self._turn(flying)
         self.tick += 1
         self._follow_hosts()
         events += self._contacts(before)
@@ -262,6 +260,24 @@ class Engine:
         if flying.size:
             events += self._losses(flying)
         return events
+
+    def _turn(self, flying: NDArray[np.int64]) -> None:
+        """The nose follows the thrust, or the motion when the engines are off. Ships enter a
+        terminal nose first and keep their direction on the other lanes, so they back out."""
+        s = self.ships
+        thrusting = np.any(s.thrust[flying] != 0, axis=1, keepdims=True)
+        nose = np.where(thrusting, s.thrust[flying], s.vel[flying])
+        wanted = np.arctan2(nose[:, 1], nose[:, 0])
+        guided = self._guided()
+        for k in np.flatnonzero(guided[flying]).tolist():
+            trip = self.trips[int(flying[k])]
+            wanted[k] = s.heading[flying[k]]
+            if trip.terminal is not None:
+                motion = trip.vel[self.tick - trip.start] - self.bodies.state(float(self.tick), trip.target)[1][0]
+                if np.linalg.norm(motion) > 1e-3:
+                    wanted[k] = np.arctan2(motion[1], motion[0])
+        turn = np.angle(np.exp(1j * (wanted - s.heading[flying])))
+        s.heading[flying] += np.clip(turn, -TURN_RATE, TURN_RATE)
 
     def _has_trip(self) -> NDArray[np.bool_]:
         out = np.zeros(len(self.ships), bool)
