@@ -65,7 +65,8 @@ def test_crowded_space_without_contacts_between_ships(world_scale):
             if i not in e.trips and (e.tick + i) % 25 == 0:
                 e.go_to(i, int(rng.choice(rocks)), 0.8)
         contacts += [x for x in e.step() if x.kind == "contact" and "other" in x.data]
-    assert len(contacts) <= 3 and all(x.data["speed"] < 0.5 for x in contacts)
+    # few, and slower than ships usually cross: an empty hauler is fast
+    assert len(contacts) <= 3 and all(x.data["speed"] < 1.0 for x in contacts)
 
 
 @pytest.mark.parametrize(("name", "seed"), [("base", 1), ("planetary", 2)])

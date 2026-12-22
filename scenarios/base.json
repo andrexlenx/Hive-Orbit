@@ -57,9 +57,9 @@
     "hauler": {
       "radius": 0.65,
       "empty_mass": 1.0,
-      "capacity": 2.0,
-      "thrust": 0.01,
-      "energy_capacity": 6.0
+      "capacity": 4.0,
+      "thrust": 0.0167,
+      "energy_capacity": 12.0
     },
     "collector": {
       "radius": 0.3,
