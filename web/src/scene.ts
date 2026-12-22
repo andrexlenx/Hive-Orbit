@@ -301,7 +301,8 @@ export class Scene {
       let drawn = this.shipNodes.get(s.id);
       if (!drawn) {
         drawn = item(drawShip(hull), this.gallery.ship(hull));
-        this.shipLayer.addChild(drawn.node);
+        // a hauler that stops on top of a miner is drawn above it
+        this.shipLayer.addChildAt(drawn.node, hull === "miner" ? 0 : this.shipLayer.children.length);
         this.shipNodes.set(s.id, drawn);
       }
       const { node, icon } = drawn, p = this.toScreen(s), length = this.shipLengthPx(s.id);

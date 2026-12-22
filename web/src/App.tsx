@@ -163,7 +163,7 @@ function noticeText(n: Notice, init: Init | null, { t, number, bodyName, shipNam
   }
 }
 
-function shipStatus(s: DrawnShip, init: Init, { t, bodyName, percent }: I18n): string {
+function shipStatus(s: DrawnShip, init: Init, { t, bodyName, shipName, percent }: I18n): string {
   const body = init.bodies[s.parkedAt], name = body ? bodyName(body.name) : "";
   switch (s.status) {
     case SHIP_STATUS.lost: return t.lost;
@@ -172,8 +172,8 @@ function shipStatus(s: DrawnShip, init: Init, { t, bodyName, percent }: I18n): s
     case SHIP_STATUS.installed: return s.opening < 1 ? t.opening(percent(s.opening)) : t.installed;
     case SHIP_STATUS.docked: return t.dockedAt(name);
     case SHIP_STATUS.parked:
-      if (!body) return t.besideShip;
-      if (body.kind === "station") return t.waitingAt(name);
+      if (s.partner >= 0) return t.besideShip(shipName(init.ships[s.partner]?.hull ?? "", s.partner));
+      if (body?.kind === "station") return t.waitingAt(name);
       return init.ships[s.id]?.hull === "miner" ? t.landedOn(name) : t.parkedAt(name);
     default: return s.route ? t.travelling : t.coasting;
   }

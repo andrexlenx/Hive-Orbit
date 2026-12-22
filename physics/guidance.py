@@ -52,6 +52,8 @@ class Target:
     body: int = -1
     horizon: int = HORIZON
     closer: tuple[int, float] | None = None  # a body with another forbidden zone, and its radius
+    # where the ship goes from there, on a lane, and where it then points, in the frame of the body
+    final: tuple[Vectors, float] | None = None
 
 
 def around(side: Vectors, distance: float, taken: Vectors, spacing: float) -> list[Vectors]:

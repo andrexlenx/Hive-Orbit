@@ -15,10 +15,10 @@ from physics.scenario import WorldScaleTooSmall, list_scenarios
 
 from .demo import Shuttle
 
-PROTOCOL_VERSION = 6
+PROTOCOL_VERSION = 7
 SPEEDS = (1, 5, 20, 50)  # ticks per snapshot
 WORLD_SCALE_RANGE = (0.5, 100.0)
-SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening")
+SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner")
 ROUTE_POINTS = 48
 
 
@@ -92,7 +92,7 @@ class Session:
             rows.append([
                 i, *(round(float(x), 5) for x in (*s.pos[i], *s.vel[i], s.heading[i])), int(s.status[i]),
                 round(float(energy), 4), round(float(load), 4), int(s.body[i]),
-                round(float(s.opening[i]), 3),
+                round(float(s.opening[i]), 3), int(s.partner[i]),
             ])
         return {"type": "snapshot", "tick": self.engine.tick, "paused": self.paused,
                 "speed": self.speed, "ships": rows,

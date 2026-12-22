@@ -1,6 +1,6 @@
 // Messages exchanged with server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -34,8 +34,9 @@ export interface Init {
 }
 
 /** id, x, y, vx, vy, heading, status, energy (0-1), load (0-1), body it is parked at (-1 = none),
- * opening of the panels of a collector, or of the legs and the drill of a miner (0-1) */
-export type ShipRow = [number, number, number, number, number, number, number, number, number, number, number];
+ * opening of the panels of a collector, or of the legs and the drill of a miner (0-1),
+ * ship it is beside, or going to (-1 = none) */
+export type ShipRow = [number, number, number, number, number, number, number, number, number, number, number, number];
 export const SHIP_STATUS = { inFlight: 0, lost: 1, parked: 2, docked: 3, braking: 4, derelict: 5, installed: 6 } as const;
 
 /** Planned path of a ship: points are [tick, x, y]. It ends at a body, beside another ship
@@ -54,8 +55,8 @@ export type WorldEvent = { type: "event"; tick: number; ship: number } & (
   | { kind: "arrival" | "docking" | "built"; data: { body: string } }
   | { kind: "installed"; data: { slot: number } }
   | { kind: "opened"; data: Record<string, never> }
-  | { kind: "meeting"; data: { other: number } }
-  | { kind: "exchange"; data: { other: number; energy: number; cargo: number } }
+  | { kind: "meeting" | "partner_left"; data: { other: number } }
+  | { kind: "exchange" | "transfer"; data: { other: number; energy: number; cargo: number } }
   | { kind: "contact"; data: { speed: number; body?: string; other?: number } }
   | { kind: "left_world" | "braking" | "derelict"; data: Record<string, never> }
 );

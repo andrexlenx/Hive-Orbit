@@ -78,7 +78,7 @@ class Engine:
         return [int(i) for i in order if i != ship and d[i] <= radius and not lost[i]]
 
     def sites(self, asteroid: int) -> int:
-        """How many ships can work on an asteroid at the same time."""
+        """How many ships can land on an asteroid at the same time. The others do not count."""
         return self.world.sites(asteroid)
 
     def cargo(self, ship: int) -> float:
@@ -99,7 +99,8 @@ class Engine:
         return self._planning.estimate_trip(ship, target, pace, mass)
 
     def estimate_meeting(self, ship: int, other: int, pace: float) -> Trip | None:
-        """Plan a trip that ends beside a derelict."""
+        """Plan a trip that ends beside another ship: a derelict, or one at rest on an asteroid.
+        There it stops behind the other one, or on top of it, without taking a mining site."""
         return self._planning.estimate_meeting(ship, other, pace)
 
     def estimate_slot(self, ship: int, slot: int, pace: float) -> Trip | None:
@@ -119,7 +120,7 @@ class Engine:
         return self.start(self.estimate_trip(ship, target, pace))
 
     def meet(self, ship: int, other: int, pace: float) -> Trip | None:
-        """Leave for a derelict and stop beside it."""
+        """Leave for a derelict, or for a ship on an asteroid, and stop beside it."""
         return self.start(self.estimate_meeting(ship, other, pace))
 
     def go_to_slot(self, ship: int, slot: int, pace: float) -> Trip | None:
@@ -137,7 +138,7 @@ class Engine:
         return self._orders.dock(ship, terminal)
 
     def exchange(self, ship: int, other: int, energy: float, cargo: float) -> bool:
-        """Give energy to a derelict and take cargo from it. Part of the energy is lost on
+        """Give energy to the ship met and take cargo from it. Part of the energy is lost on
         the way. False, and nothing happens, if the two are not side by side or lack either."""
         return self._orders.exchange(ship, other, energy, cargo)
 

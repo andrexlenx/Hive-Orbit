@@ -45,7 +45,7 @@ export const en = {
   installed: "In its slot, gathering energy",
   opening: (share: string) => `Opening its panels, ${share}`,
   ringSlot: (slot: string) => `Dyson ring, slot ${slot}`,
-  besideShip: "Beside another ship",
+  besideShip: (ship: string) => `Beside ${ship}`,
   waitingAt: (body: string) => `Waiting at ${body}`,
   dockedAt: (body: string) => `Docked at ${body}`,
   parkedAt: (body: string) => `Parked at ${body}`,

@@ -25,7 +25,7 @@ def arrivals(world: World, planning: Planning, orders: Orders) -> list[Event]:
             world.rest(i, ShipStatus.INSTALLED, np.zeros(2))
             events.append(Event(world.tick, "installed", i, {"slot": t.ring_slot}))
             continue
-        if t.partner >= 0:
+        if t.partner >= 0 and t.target < 0:
             if s.status[t.partner] != ShipStatus.DERELICT:
                 world.abandon(i)
                 s.status[i] = ShipStatus.IN_FLIGHT
@@ -47,8 +47,14 @@ def arrivals(world: World, planning: Planning, orders: Orders) -> list[Event]:
         c, _ = world.bodies.state(float(world.tick), t.target)
         offset = rotate(s.pos[i] - c[0], -world.bodies.facing(float(world.tick), t.target)[0])
         missed = np.linalg.norm(offset - t.offset) > MISSED
-        if missed and orders.start(planning.estimate_trip(i, t.target, 1.0)) is not None:
-            continue  # pushed off its route by a contact: a short trip to get there
-        world.rest(i, ShipStatus.PARKED, offset, t.target, nose=t.nose)
+        there = t.partner >= 0 and s.partner[i] == t.partner and world.on_asteroid(t.partner)
+        if missed:  # pushed off its route by a contact: a short trip to get there
+            again = planning.estimate_meeting(i, t.partner, 1.0) if there else planning.estimate_trip(i, t.target, 1.0)
+            if orders.start(again) is not None:
+                continue
+        world.rest(i, ShipStatus.PARKED, offset, t.target, t.partner if there else -1, nose=t.nose)
+        if there:
+            events.append(Event(world.tick, "meeting", i, {"other": t.partner}))
+            continue
         events.append(Event(world.tick, "arrival", i, {"body": name}))
     return events
