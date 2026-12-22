@@ -13,11 +13,27 @@ interface Drawing {
   file: string;
   size: number; // canvas units that match one unit of the node: a body radius or a ship length
   remove?: string[]; // parts that belong to the scene around the subject
+  folding?: Folding[]; // parts that come out from under the subject
 }
+
+/** A part that moves between the place it is drawn at and the one in its `data-stowed`. */
+interface Folding {
+  part: string;
+  inside?: string; // the folding part that carries it
+  from: number; // stretch of the deployment, from 0 to 1, in which it moves
+  to: number;
+}
+
+// the legs reach the rock first, then the drill comes out; the other way round to leave
+const LEGS = { from: 0, to: 0.55 }, DRILL = { from: 0.55, to: 1 };
 
 const SHIPS: Record<string, Drawing> = {
   hauler: { file: "Hauler", size: 1220, remove: ["exhaust"] },
-  miner: { file: "Miner", size: 1220, remove: ["exhaust", "asteroid", "effects"] },
+  miner: { file: "Miner", size: 1220, remove: ["exhaust", "asteroid", "effects"], folding: [
+    { part: "drill", ...DRILL },
+    { part: "leg-port", ...LEGS }, { part: "leg-port-shin", inside: "leg-port", ...LEGS },
+    { part: "leg-starboard", ...LEGS }, { part: "leg-starboard-shin", inside: "leg-starboard", ...LEGS },
+  ] },
 };
 // long asteroids reach the edge of their contact circle only with the tips
 const ASTEROIDS: Record<string, Drawing> = {
@@ -37,11 +53,19 @@ function drawingOf(b: Body): Drawing | null {
   }
 }
 
-/** One drawing, or its lighting alone, at the sharpest size asked so far. */
+/** What a texture shows: the drawing without its folding parts, a planet without its lighting,
+ * the lighting alone, or one folding part alone. */
+type Portion = "all" | "unlit" | "lighting" | Folding;
+
+const pixels = (text = "") => text.split(" ").map(parseFloat);
+
+/** One portion of a drawing, at the sharpest size asked so far. */
 class Art {
   texture: Texture | null = null;
-  width = 1; // of the canvas of the drawing
-  anchor = { x: 0.5, y: 0.5 }; // the centre of the subject
+  width = 1; // of the canvas of the drawing, or of the part alone
+  anchor = { x: 0.5, y: 0.5 }; // the centre of the subject, or the pivot of the part
+  pivot = { x: 0, y: 0 }; // the same point, in canvas units
+  stowed = { x: 0, angle: 0 }; // how a folding part moves to go under the subject
   flattening = 1; // height over width of a planet squashed by its spin
   private svg: SVGSVGElement | null = null;
   private level = -1;
@@ -49,11 +73,11 @@ class Art {
   private closed = false;
   private readonly textures: Texture[] = [];
   private readonly drawing: Drawing;
-  private readonly part: "all" | "unlit" | "lighting";
+  private readonly portion: Portion;
 
-  constructor(drawing: Drawing, part: "all" | "unlit" | "lighting") {
+  constructor(drawing: Drawing, portion: Portion) {
     this.drawing = drawing;
-    this.part = part;
+    this.portion = portion;
   }
 
   /** Ask for a texture at least `pixels` wide. The one at hand stays in use until it is ready. */
@@ -102,12 +126,16 @@ class Art {
     const part = (name: string) => svg.querySelector<SVGElement>(`[data-part="${name}"]`);
     const { width, height } = svg.viewBox.baseVal;
     const main = part("ship") ?? part("station") ?? part("globe") ?? part("asteroid");
-    const [x, y] = (main?.style.transformOrigin ?? "").split(" ").map(parseFloat);
+    const [x = width / 2, y = height / 2] = pixels(main?.style.transformOrigin).filter(Number.isFinite);
     this.width = width;
-    if (x && y) this.anchor = { x: x / width, y: y / height };
+    this.pivot = { x, y };
+    this.anchor = { x: x / width, y: y / height };
     for (const name of ["background", ...this.drawing.remove ?? []]) part(name)?.remove();
-    if (this.part === "unlit") part("lighting")?.remove();
-    if (this.part === "lighting") {
+    const alone = typeof this.portion === "object" ? part(this.portion.part) : null;
+    for (const { part: name } of this.drawing.folding ?? []) if (!part(name)?.contains(alone)) part(name)?.remove();
+    if (alone) this.isolate(svg, alone);
+    if (this.portion === "unlit") part("lighting")?.remove();
+    if (this.portion === "lighting") {
       // the light is drawn on a round planet, turned, and only then squashed with it
       const squashed = main?.querySelector<SVGElement>(':scope > g[transform*="scale"]');
       const ratio = /scale\(1,\s*([\d.]+)\)/.exec(squashed?.getAttribute("transform") ?? "")?.[1];
@@ -120,6 +148,27 @@ class Art {
       for (const p of svg.querySelectorAll("[data-part]")) if (!p.contains(lighting) && !lighting?.contains(p)) p.remove();
     }
     return svg;
+  }
+
+  /** Leave only one folding part, on a canvas as large as the part. */
+  private isolate(svg: SVGSVGElement, alone: SVGElement): void {
+    for (let e: Element = alone; e !== svg; e = e.parentElement!) {
+      for (const other of [...e.parentElement!.children]) if (other !== e && other.tagName !== "defs") other.remove();
+    }
+    const [x, y] = pixels(alone.style.transformOrigin);
+    if (x && y) this.pivot = { x, y };
+    const move = alone.dataset.stowed ?? "";
+    this.stowed = {
+      x: Number(/translateX\((.+)px\)/.exec(move)?.[1] ?? 0),
+      angle: Number(/rotate\((.+)deg\)/.exec(move)?.[1] ?? 0) * Math.PI / 180,
+    };
+    document.body.append(svg); // the browser measures only what is in the page
+    const box = (alone as SVGGElement).getBBox(), margin = 4; // for the strokes, that the box leaves out
+    svg.remove();
+    const width = box.width + 2 * margin, height = box.height + 2 * margin;
+    svg.setAttribute("viewBox", `${box.x - margin} ${box.y - margin} ${width} ${height}`);
+    this.width = width;
+    this.anchor = { x: (this.pivot.x - box.x + margin) / width, y: (this.pivot.y - box.y + margin) / height };
   }
 }
 
@@ -142,17 +191,20 @@ export class Gallery {
 
   ship(hull: string): Picture | null {
     const drawing = SHIPS[hull];
-    return drawing ? new Picture(drawing.size, [this.art(drawing, "all")]) : null;
+    if (!drawing) return null;
+    const picture = new Picture(drawing.size, [this.art(drawing, "all")]);
+    for (const f of drawing.folding ?? []) picture.addFolding(f, this.art(drawing, f));
+    return picture;
   }
 
   destroy(): void {
     for (const a of this.arts.values()) a.destroy();
   }
 
-  private art(d: Drawing, part: "all" | "unlit" | "lighting"): Art {
-    const key = `${d.file}:${part}`;
+  private art(d: Drawing, portion: Portion): Art {
+    const key = `${d.file}:${typeof portion === "object" ? portion.part : portion}`;
     let art = this.arts.get(key);
-    if (!art) this.arts.set(key, art = new Art(d, part));
+    if (!art) this.arts.set(key, art = new Art(d, portion));
     return art;
   }
 }
@@ -165,6 +217,7 @@ export class Picture {
   private readonly turning: Container | null = null;
   private readonly squashed = new Container();
   private readonly lit: Art | null;
+  private readonly folding: { spec: Folding; art: Art; node: Container; carrier: Art }[] = [];
   private readonly tilt: number;
 
   constructor(size: number, still: Art[], lit: Art | null = null, tilt = 0, mirror = 1) {
@@ -183,9 +236,19 @@ export class Picture {
     }
   }
 
-  /** `unit` is the length in pixels of a body radius or of a ship. Returns false while the
-   * drawing is not ready. */
-  update(unit: number, resolution: number, lightAngle = 0): boolean {
+  /** Add a part that moves, below the rest. What carries it must come first. */
+  addFolding(spec: Folding, art: Art): void {
+    const carrier = this.folding.find((f) => f.spec.part === spec.inside);
+    const node = new Container();
+    node.addChild(this.layer(art));
+    if (carrier) carrier.node.addChild(node);
+    else this.node.addChildAt(node, 0);
+    this.folding.push({ spec, art, node, carrier: carrier?.art ?? this.layers[0]!.art });
+  }
+
+  /** `unit` is the length in pixels of a body radius or of a ship, `deployed` how far out the
+   * folding parts are, from 0 to 1. Returns false while the drawing is not ready. */
+  update(unit: number, resolution: number, lightAngle = 0, deployed = 0): boolean {
     let ready = true;
     this.node.scale.set(unit / this.size);
     for (const { art, sprite } of this.layers) {
@@ -201,6 +264,12 @@ export class Picture {
     if (this.turning) {
       this.turning.rotation = lightAngle + this.tilt;
       this.squashed.scale.y = this.lit!.flattening;
+    }
+    for (const { spec, art, node, carrier } of this.folding) {
+      const t = Math.min(Math.max((deployed - spec.from) / (spec.to - spec.from), 0), 1);
+      const folded = 1 - t * t * (3 - 2 * t); // starts and stops gently
+      node.position.set(art.pivot.x - carrier.pivot.x + art.stowed.x * folded, art.pivot.y - carrier.pivot.y);
+      node.rotation = art.stowed.angle * folded;
     }
     return ready;
   }

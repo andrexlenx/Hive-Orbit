@@ -2,7 +2,8 @@
 
 A part is a group with a `data-part` name. It never has a transform or an opacity of its own, so an
 animation can set both without changing how the drawing looks at rest. Parts that turn, slide or
-stretch carry their pivot as the CSS `transform-origin`, in canvas units."""
+stretch carry their pivot as the CSS `transform-origin`, in canvas units. Parts that fold away carry
+the transform that does it as `data-stowed`."""
 import re
 from pathlib import Path
 
@@ -13,10 +14,11 @@ VERTICAL = {-1: "up", 1: "down"}
 HORIZONTAL = {-1: "left", 1: "right"}
 
 
-def begin(name, pivot=None):
+def begin(name, pivot=None, stowed=None):
     """Opens a part. Close it with END."""
     origin = "" if pivot is None else f' style="transform-origin:{round(float(pivot[0]), 1):g}px {round(float(pivot[1]), 1):g}px"'
-    return f'<g data-part="{name}"{origin}>'
+    folded = "" if stowed is None else f' data-stowed="{stowed}"'
+    return f'<g data-part="{name}"{origin}{folded}>'
 
 
 def wrap(name, content, pivot=None):

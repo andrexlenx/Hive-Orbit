@@ -159,7 +159,6 @@ def plume(x0, cy, h, length, idx, name):
     plumes.append(wrap(f"exhaust-{name}", s, (X(x0), cy)))
 
 
-
 # ---------------- the asteroid: far bigger than the ship ----------------
 # drill assembly, front to back: boom -> motor -> mounting ring -> drill head
 HF_X, BOOM_LEN, MW, MH, DL, DH = 1010, 100, 113, 90, 130, 76    # motor 180 tall (the max), ring 168, drill + teeth ~173
@@ -260,8 +259,10 @@ for c in nac_cy:
 
 # --- main hull ---
 HF = 1010                                    # hull front
-# --- drill boom: drawn BEFORE the hull so it comes out from inside the nose ---
+# The drill and the legs are drawn BEFORE the hull: they come out from under it, and fold back there.
+# --- drill boom ---
 MX0 = HF + BOOM_LEN - 6                      # motor housing starts where the boom ends
+ship.append(begin("drill", stowed=f"translateX({HF - 10 - TIP_X:g}px)"))   # the tip stops 10px inside the nose
 ship.append(begin("drill-boom"))
 ship.append(part([(HF - 60, CY - BW), (MX0 + 10, CY - BW), (MX0 + 10, CY + BW), (HF - 60, CY + BW)], "url(#hullDark)"))
 # hydraulic lines along the boom, held by two clamps
@@ -275,6 +276,91 @@ for xc in (HF + 26, HF + 64):
 
 ship.append(END)
 
+# --- motor housing and mounting ring ---
+DB = MX0 + MW + 8                            # drill head base
+ship.append(begin("drill-motor"))
+ship.append(part(chamfer(MX0, CY - MH, MW, 2 * MH, 19), "url(#yellow)"))
+for k in range(6):                           # cooling fins across the housing
+    x = MX0 + 19 + k * 15
+    ship.append(f'<path d="M{x + OX},{CY - MH + 20} L{x + OX},{CY + MH - 20}" stroke="#7a5a10" stroke-width="4" stroke-linecap="round" opacity="0.55"/>')
+    ship.append(f'<path d="M{x - 2.5 + OX},{CY - MH + 20} L{x - 2.5 + OX},{CY + MH - 20}" stroke="#fff0b8" stroke-width="1.2" opacity="0.6"/>')
+ship.append(part([(DB - 14, CY - DH - 8), (DB, CY - DH - 8), (DB, CY + DH + 8), (DB - 14, CY + DH + 8)], "url(#hullDeep)"))
+
+ship.append(END)
+
+# drill head: an ogive cone with spiral flutes and carbide teeth
+tt = np.linspace(0, 1, 24)
+upper = [(DB + DL * t, CY - DH * (1 - t ** 1.6)) for t in tt]
+cone = upper + [(x, 2 * CY - y) for x, y in reversed(upper[:-1])]
+defs.append(f'<clipPath id="coneClip"><path d="{P(cone)}"/></clipPath>')
+ship.append(begin("drill-head", (DB + OX, CY)))
+ship.append(f'<path d="{P(cone)}" fill="url(#nozzle)"/>')
+flutes = []
+for k in range(-4, 8):
+    x0 = DB + k * 30
+    flutes.append(f'<path d="{P([(x0, CY - DH - 4), (x0 + 18, CY - DH - 4), (x0 + 62, CY + DH + 4), (x0 + 44, CY + DH + 4)])}" fill="#323b48" opacity="0.55"/>')
+    flutes.append(f'<path d="M{x0 + 18 + OX},{CY - DH - 4} L{x0 + 62 + OX},{CY + DH + 4}" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1.8"/>')
+ship.append(f'<g clip-path="url(#coneClip)">{wrap("drill-flutes", "".join(flutes))}<path d="{P(cone)}" fill="url(#highlightCone)"/></g>')
+defs.append('<linearGradient id="highlightCone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/><stop offset="1" stop-color="#05070d" stop-opacity="0.25"/></linearGradient>')
+ship.append(edges(cone))
+for t in (0.12, 0.32, 0.52, 0.72):          # carbide teeth along both edges
+    for sg in (-1, 1):
+        x = DB + DL * t
+        y = CY + sg * DH * (1 - t ** 1.6)
+        tooth = [(x - 10, y), (x + 10, y), (x + 3, y + sg * 13)]
+        ship.append(part(tooth, "url(#hull)"))
+ship.append(begin("drill-motion"))
+# motion arcs: the head is spinning
+for sg in (-1, 1):
+    ship.append(f'<path d="M{DB + DL * 0.08 + OX:.1f},{CY + sg * DH * 1.08:.1f} Q{DB + DL * 0.45 + OX:.1f},{CY + sg * DH * 1.16:.1f} {DB + DL * 0.78 + OX:.1f},{CY + sg * DH * 0.75:.1f}" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2" stroke-linecap="round"/>')
+
+ship.append(END + END + END)
+
+# --- landing legs braced on the rock ---
+
+
+def seg_poly(p0, p1, w, c=5):
+    p0, p1 = np.array(p0, float), np.array(p1, float)
+    d = (p1 - p0) / np.linalg.norm(p1 - p0)
+    n = np.array([-d[1], d[0]]) * w / 2
+    return [tuple(p0 + n + d * c), tuple(p1 + n - d * c), tuple(p1 + n * 0.6), tuple(p1 - n * 0.6),
+            tuple(p1 - n - d * c), tuple(p0 - n + d * c), tuple(p0 - n * 0.6), tuple(p0 + n * 0.6)]
+
+
+def joint(p, r):
+    x, y = p
+    return (f'<circle cx="{x + OX:.1f}" cy="{y:.1f}" r="{r}" fill="url(#hullDeep)"/>'
+            f'<circle cx="{x + OX:.1f}" cy="{y:.1f}" r="{r * 0.62:.1f}" fill="url(#yellow)"/>'
+            f'<circle cx="{x + OX:.1f}" cy="{y:.1f}" r="{r * 0.22:.1f}" fill="#323b48"/>'
+            f'<circle cx="{x + OX:.1f}" cy="{y:.1f}" r="{r}" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1.2"/>')
+
+
+# stowed, the thigh points aft along the edge of the hull and the shin comes back under it
+FOLD_HIP, FOLD_KNEE = 143, 153
+for sg in (-1, 1):
+    HIP = (944, CY + sg * (BH - 32))                   # hip bearing, under the hull's front shoulder
+    tf = rock_t(sg * 262)
+    FOOT = np.array(rock_pt(tf, inset=3))              # pad pressed slightly into the surface
+    nrm = np.array([np.cos(tf), np.sin(tf)])           # outward normal of the rock
+    tan = np.array([-nrm[1], nrm[0]])
+    ANK = tuple(FOOT + nrm * 24)                       # ankle bearing just above the pad
+    # knee: halfway along, pushed outward (away from the ship's axis)
+    mid = (np.array(HIP) + np.array(ANK)) / 2
+    KNEE = tuple(mid + np.array([-10, sg * 62]))
+    ship.append(begin(f"leg-{SIDE[sg]}", (HIP[0] + OX, HIP[1]), f"rotate({sg * FOLD_HIP}deg)"))
+    ship.append(part(seg_poly(HIP, KNEE, 26), "url(#hullDark)"))
+    ship.append(joint(HIP, 22))
+    ship.append(begin(f"leg-{SIDE[sg]}-shin", (KNEE[0] + OX, KNEE[1]), f"rotate({-sg * FOLD_KNEE}deg)"))
+    ship.append(part(seg_poly(KNEE, ANK, 22), "url(#hullDark)"))
+    pad_c = FOOT + nrm * 7
+    pad = [tuple(pad_c + tan * u + nrm * v) for u, v in [(-40, -7), (40, -7), (46, 0), (40, 7), (-40, 7), (-46, 0)]]
+    ship.append(part(pad, "url(#hullDeep)"))
+    ship.append(part([tuple(np.array(ANK) + tan * u + nrm * v) for u, v in [(-12, -20), (12, -20), (12, 4), (-12, 4)]], "url(#hullDark)"))
+    ship.append(joint(ANK, 13))
+    ship.append(joint(KNEE, 17))
+    ship.append(END + END)
+
+# --- hull ---
 hull = [(380, CY - BH + 22), (410, CY - BH), (960, CY - BH), (HF, CY - BH + 30), (HF, CY + BH - 30),
         (960, CY + BH), (410, CY + BH), (380, CY + BH - 22)]
 ship.append(part(hull, "url(#hull)"))
@@ -358,93 +444,6 @@ ship.append(f'<g clip-path="url(#canopyClip)"><path d="M{898 + OX},{CY - 28} L{9
             f'<path d="M{940 + OX},{CY - 40} L{966 + OX},{CY - 34}" stroke="#ffffff" stroke-opacity="0.65" stroke-width="3" stroke-linecap="round"/></g>')
 
 ship.append(END)
-
-# --- motor housing and mounting ring (the boom is drawn under the hull, above) ---
-MX0 = HF + BOOM_LEN - 6                      # motor housing starts where the boom ends
-DB = MX0 + MW + 8                            # drill head base
-ship.append(begin("drill-motor"))
-ship.append(part(chamfer(MX0, CY - MH, MW, 2 * MH, 19), "url(#yellow)"))
-for k in range(6):                           # cooling fins across the housing
-    x = MX0 + 19 + k * 15
-    ship.append(f'<path d="M{x + OX},{CY - MH + 20} L{x + OX},{CY + MH - 20}" stroke="#7a5a10" stroke-width="4" stroke-linecap="round" opacity="0.55"/>')
-    ship.append(f'<path d="M{x - 2.5 + OX},{CY - MH + 20} L{x - 2.5 + OX},{CY + MH - 20}" stroke="#fff0b8" stroke-width="1.2" opacity="0.6"/>')
-ship.append(part([(DB - 14, CY - DH - 8), (DB, CY - DH - 8), (DB, CY + DH + 8), (DB - 14, CY + DH + 8)], "url(#hullDeep)"))
-
-ship.append(END)
-
-# drill head: an ogive cone with spiral flutes and carbide teeth
-tt = np.linspace(0, 1, 24)
-upper = [(DB + DL * t, CY - DH * (1 - t ** 1.6)) for t in tt]
-cone = upper + [(x, 2 * CY - y) for x, y in reversed(upper[:-1])]
-defs.append(f'<clipPath id="coneClip"><path d="{P(cone)}"/></clipPath>')
-ship.append(begin("drill-head", (DB + OX, CY)))
-ship.append(f'<path d="{P(cone)}" fill="url(#nozzle)"/>')
-flutes = []
-for k in range(-4, 8):
-    x0 = DB + k * 30
-    flutes.append(f'<path d="{P([(x0, CY - DH - 4), (x0 + 18, CY - DH - 4), (x0 + 62, CY + DH + 4), (x0 + 44, CY + DH + 4)])}" fill="#323b48" opacity="0.55"/>')
-    flutes.append(f'<path d="M{x0 + 18 + OX},{CY - DH - 4} L{x0 + 62 + OX},{CY + DH + 4}" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1.8"/>')
-ship.append(f'<g clip-path="url(#coneClip)">{wrap("drill-flutes", "".join(flutes))}<path d="{P(cone)}" fill="url(#highlightCone)"/></g>')
-defs.append('<linearGradient id="highlightCone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/><stop offset="1" stop-color="#05070d" stop-opacity="0.25"/></linearGradient>')
-ship.append(edges(cone))
-for t in (0.12, 0.32, 0.52, 0.72):          # carbide teeth along both edges
-    for sg in (-1, 1):
-        x = DB + DL * t
-        y = CY + sg * DH * (1 - t ** 1.6)
-        tooth = [(x - 10, y), (x + 10, y), (x + 3, y + sg * 13)]
-        ship.append(part(tooth, "url(#hull)"))
-ship.append(begin("drill-motion"))
-# motion arcs: the head is spinning
-for sg in (-1, 1):
-    ship.append(f'<path d="M{DB + DL * 0.08 + OX:.1f},{CY + sg * DH * 1.08:.1f} Q{DB + DL * 0.45 + OX:.1f},{CY + sg * DH * 1.16:.1f} {DB + DL * 0.78 + OX:.1f},{CY + sg * DH * 0.75:.1f}" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2" stroke-linecap="round"/>')
-
-ship.append(END + END)
-
-# --- landing legs braced on the rock ---
-
-
-def seg_poly(p0, p1, w, c=5):
-    p0, p1 = np.array(p0, float), np.array(p1, float)
-    d = (p1 - p0) / np.linalg.norm(p1 - p0)
-    n = np.array([-d[1], d[0]]) * w / 2
-    return [tuple(p0 + n + d * c), tuple(p1 + n - d * c), tuple(p1 + n * 0.6), tuple(p1 - n * 0.6),
-            tuple(p1 - n - d * c), tuple(p0 - n + d * c), tuple(p0 - n * 0.6), tuple(p0 + n * 0.6)]
-
-
-def joint(p, r):
-    x, y = p
-    return (f'<circle cx="{x + OX:.1f}" cy="{y:.1f}" r="{r}" fill="url(#hullDeep)"/>'
-            f'<circle cx="{x + OX:.1f}" cy="{y:.1f}" r="{r * 0.62:.1f}" fill="url(#yellow)"/>'
-            f'<circle cx="{x + OX:.1f}" cy="{y:.1f}" r="{r * 0.22:.1f}" fill="#323b48"/>'
-            f'<circle cx="{x + OX:.1f}" cy="{y:.1f}" r="{r}" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1.2"/>')
-
-
-leg_parts = []
-for sg in (-1, 1):
-    HIP = (968, CY + sg * (BH - 22))                   # hip bearing, inside the hull's front shoulder
-    tf = rock_t(sg * 262)
-    FOOT = np.array(rock_pt(tf, inset=3))              # pad pressed slightly into the surface
-    nrm = np.array([np.cos(tf), np.sin(tf)])           # outward normal of the rock
-    tan = np.array([-nrm[1], nrm[0]])
-    ANK = tuple(FOOT + nrm * 24)                       # ankle bearing just above the pad
-    # knee: halfway along, pushed outward (away from the ship's axis)
-    mid = (np.array(HIP) + np.array(ANK)) / 2
-    KNEE = tuple(mid + np.array([-10, sg * 62]))
-    leg_parts.append(begin(f"leg-{SIDE[sg]}", (HIP[0] + OX, HIP[1])))
-    leg_parts.append(part(seg_poly(HIP, KNEE, 26), "url(#hullDark)"))
-    leg_parts.append(joint(HIP, 22))
-    leg_parts.append(begin(f"leg-{SIDE[sg]}-shin", (KNEE[0] + OX, KNEE[1])))
-    leg_parts.append(part(seg_poly(KNEE, ANK, 22), "url(#hullDark)"))
-    pad_c = FOOT + nrm * 7
-    pad = [tuple(pad_c + tan * u + nrm * v) for u, v in [(-40, -7), (40, -7), (46, 0), (40, 7), (-40, 7), (-46, 0)]]
-    leg_parts.append(part(pad, "url(#hullDeep)"))
-    leg_parts.append(part([tuple(np.array(ANK) + tan * u + nrm * v) for u, v in [(-12, -20), (12, -20), (12, 4), (-12, 4)]], "url(#hullDark)"))
-    leg_parts.append(joint(ANK, 13))
-    leg_parts.append(joint(KNEE, 17))
-    leg_parts.append(END + END)
-ship.extend(leg_parts)
-
-
 
 # --- sparks where the drill bites the rock ---
 fx = []

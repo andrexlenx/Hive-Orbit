@@ -253,6 +253,7 @@ class Engine:
                 self.bodies, ships.pos[flying], ships.vel[flying], ships.thrust[flying], float(self.tick)
             )
             self._turn(flying)
+        self._face_asteroids()
         self.tick += 1
         self._follow_hosts()
         events += self._contacts(before)
@@ -276,8 +277,18 @@ class Engine:
                 motion = trip.vel[self.tick - trip.start] - self.bodies.state(float(self.tick), trip.target)[1][0]
                 if np.linalg.norm(motion) > 1e-3:
                     wanted[k] = np.arctan2(motion[1], motion[0])
-        turn = np.angle(np.exp(1j * (wanted - s.heading[flying])))
-        s.heading[flying] += np.clip(turn, -TURN_RATE, TURN_RATE)
+        self._turn_to(flying, wanted)
+
+    def _face_asteroids(self) -> None:
+        """Ships beside an asteroid point their nose, where the drill is, at its centre."""
+        s = self.ships
+        beside = np.isin(s.body, self._asteroids) & ~np.isin(s.body, list(self.harbors))
+        ships = np.flatnonzero(beside & (s.status == ShipStatus.PARKED) & ~self._has_trip())
+        self._turn_to(ships, np.arctan2(-s.offset[ships, 1], -s.offset[ships, 0]))
+
+    def _turn_to(self, ships: NDArray[np.int64], wanted: NDArray[np.float64]) -> None:
+        turn = np.angle(np.exp(1j * (wanted - self.ships.heading[ships])))
+        self.ships.heading[ships] += np.clip(turn, -TURN_RATE, TURN_RATE)
 
     def _has_trip(self) -> NDArray[np.bool_]:
         out = np.zeros(len(self.ships), bool)
