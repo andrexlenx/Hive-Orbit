@@ -27,6 +27,10 @@ BODY_KINDS = ("star", "planet", "moon", "asteroid", "station")
 FIXED_SIZE_KINDS = ("station",)  # built objects: their radius ignores world_scale
 
 
+class WorldScaleTooSmall(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class Orbit:
     a: float
@@ -109,6 +113,7 @@ class Parameters:
     transfer_efficiency: float  # share of the energy given to a derelict that arrives
     ship_value: float  # what a recovered ship is worth, in energy
     energy_per_impulse: float = 1.0  # energy spent for each unit of mass times delta-v
+    sites_per_radius: float = 1.5  # drilling sites of an asteroid, for each unit of its radius
 
     def scaled(self, k: float) -> Parameters:
         # delta-v grows by k: dividing the unit cost keeps every energy budget unchanged
@@ -116,6 +121,7 @@ class Parameters:
             self,
             communication_radius=self.communication_radius * k,
             energy_per_impulse=self.energy_per_impulse / k,
+            sites_per_radius=self.sites_per_radius / k,
         )
 
 
@@ -123,6 +129,7 @@ class Parameters:
 class Scenario:
     id: str
     world_scale: float
+    min_world_scale: float  # below this the waiting area of a station would touch other bodies
     boundary: float
     bodies: tuple[Body, ...]
     hulls: dict[str, Hull]
@@ -163,6 +170,9 @@ def build_scenario(
     k = float(d.get("world_scale", 1.0) if world_scale is None else world_scale)
     if not (np.isfinite(k) and k > 0):
         raise ValueError(f"world_scale must be positive: {k}")
+    smallest = float(d.get("min_world_scale", 0.0))
+    if k < smallest:
+        raise WorldScaleTooSmall(f"world_scale below {smallest}, the minimum for {id}: {k}")
     bodies = [
         Body(**{**b, "orbit": Orbit(**b["orbit"]) if b.get("orbit") else None}) for b in d["bodies"]
     ]
@@ -172,6 +182,7 @@ def build_scenario(
     return Scenario(
         id=id,
         world_scale=k,
+        min_world_scale=smallest,
         boundary=float(d["boundary"]) * k,
         bodies=tuple(b.scaled(k) for b in bodies),
         hulls={name: Hull(**h).scaled(k) for name, h in d["hulls"].items()},

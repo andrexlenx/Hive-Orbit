@@ -1,9 +1,9 @@
 import { bodyPositions, hermite, type Point } from "./orbits.ts";
-import { SHIP_LOST, type Init, type Route, type ShipRow, type Snapshot, type WorldEvent } from "./protocol.ts";
+import { SHIP_STATUS, type Init, type Route, type ShipRow, type Snapshot, type WorldEvent } from "./protocol.ts";
 
 export type Selection = { type: "body" | "ship"; id: number } | null;
 export interface DrawnShip extends Point {
-  id: number; heading: number; lost: boolean; speed: number;
+  id: number; heading: number; status: number; speed: number;
   energy: number; load: number; parkedAt: number; route: Route | null;
 }
 export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[] }
@@ -32,8 +32,8 @@ export class World {
 
   setRoute(r: Route): void { this.routes.set(r.ship, r); }
 
-  /** Whatever happens to a ship on its way, its trip is over. */
-  handle(e: WorldEvent): void { this.routes.delete(e.ship); }
+  /** Whatever happens to a ship on its way, its trip is over. Contacts only delay it. */
+  handle(e: WorldEvent): void { if (e.kind !== "contact") this.routes.delete(e.ship); }
 
   frame(now: number): Frame | null {
     const { from, to } = this;
@@ -50,13 +50,13 @@ export class World {
 
   private ship(r0: ShipRow, r1: ShipRow, dt: number, u: number): DrawnShip {
     const turn = Math.atan2(Math.sin(r1[5] - r0[5]), Math.cos(r1[5] - r0[5]));
-    const lost = r1[6] === SHIP_LOST;
+    const lost = r1[6] === SHIP_STATUS.lost;
     return {
       id: r1[0],
       x: lost ? r1[1] : hermite(r0[1], r0[3], r1[1], r1[3], dt, u),
       y: lost ? r1[2] : hermite(r0[2], r0[4], r1[2], r1[4], dt, u),
       heading: r0[5] + turn * u,
-      lost,
+      status: r1[6],
       speed: Math.hypot(r1[3], r1[4]),
       energy: r1[7],
       load: r1[8],

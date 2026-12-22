@@ -1,13 +1,13 @@
 import { Application, Container, FillGradient, Graphics, Text } from "pixi.js";
 import { anomalyTowards, orbitPoint, type Point } from "./orbits.ts";
-import type { Body, BodyKind, Init, Route } from "./protocol.ts";
+import { SHIP_STATUS, type Body, type BodyKind, type Init, type Route } from "./protocol.ts";
 import type { DrawnShip, Frame, Selection, World } from "./world.ts";
 
 // Colours taken from the Orbit tokens.
 const COLOR = {
   space: 0x060d1f, star: 0xe8f4ff, label: 0x9fb3cc, orbit: 0x22d3ee, brightCyan: 0x7ff6ff,
   sunCore: 0xfff4c2, sunMid: 0xffc23d, sunEdge: 0xff7a1a, corona: 0xffb347,
-  hull: 0xf2f5f8, hullShade: 0x8a95a3, hullDeep: 0x323b48, yellow: 0xffd36b, lost: 0xff3b30,
+  hull: 0xf2f5f8, hullShade: 0x8a95a3, hullDeep: 0x323b48, yellow: 0xffd36b, lost: 0xff3b30, derelict: 0xff8a5c,
 };
 const ASTEROID_COLOR = { C: 0x5d6471, S: 0xb58a63, M: 0xa9b7c6 } as const;
 const HULL_COLOR: Record<string, number> = { hauler: COLOR.hull, miner: COLOR.yellow };
@@ -256,9 +256,14 @@ export class Scene {
       node.position.set(p.x, p.y);
       node.scale.set(this.shipLengthPx());
       node.rotation = -s.heading;
-      node.tint = s.lost ? COLOR.lost : 0xffffff;
+      node.tint = s.status === SHIP_STATUS.lost ? COLOR.lost : s.status === SHIP_STATUS.derelict ? COLOR.derelict : 0xffffff;
     }
     this.marker.clear();
+    for (const s of f.ships) { // derelicts stand out even from afar
+      if (s.status !== SHIP_STATUS.derelict) continue;
+      const p = this.toScreen(s);
+      this.marker.circle(p.x, p.y, this.shipLengthPx() / 2 + 3).stroke({ color: COLOR.derelict, width: 1.25, alpha: 0.9 });
+    }
     if (selected) {
       const p = this.toScreen(selected);
       this.marker.circle(p.x, p.y, this.radiusPx(this.selection!) + 7).stroke({ color: COLOR.brightCyan, width: 1.5 });
@@ -358,11 +363,17 @@ export class Scene {
   private pick(x: number, y: number): void {
     const f = this.lastFrame;
     if (!f || !this.world) return;
+    // from afar the ships around a station cover it: its name selects it too
+    const named = this.bodyNodes.findIndex(({ label: l }) =>
+      l?.visible && x >= l.x && x <= l.x + l.width && y >= l.y && y <= l.y + l.height);
+    if (named >= 0) return this.onSelect({ type: "body", id: named });
     let best: Selection = null, lowest = Infinity;
     const consider = (s: NonNullable<Selection>, p: Point) => {
       const q = this.toScreen(p), d = Math.hypot(q.x - x, q.y - y), r = this.radiusPx(s);
       // among overlapping things the smallest wins: a ship over its planet stays selectable
-      if (d <= r + 8 && Math.max(d, r) < lowest) { lowest = Math.max(d, r); best = s; }
+      // from afar ships are drawn larger than they are: they count as small anyway
+      const rank = Math.max(d, s.type === "ship" ? Math.min(r, 2) : r);
+      if (d <= r + 8 && rank < lowest) { lowest = rank; best = s; }
     };
     f.ships.forEach((s) => consider({ type: "ship", id: s.id }, s));
     f.bodies.forEach((p, id) => consider({ type: "body", id }, p));

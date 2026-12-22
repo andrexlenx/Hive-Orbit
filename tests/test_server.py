@@ -44,10 +44,21 @@ def test_ships_shuttle_without_losses(name):
     s.command({"command": "speed", "value": 50})
     messages = [m for _ in range(100) for m in s.advance()]
     events = [m["kind"] for m in messages if m["type"] == "event"]
-    assert len(events) > 20 and set(events) == {"arrival"}
+    assert events.count("arrival") > 20 and events.count("docking") > 20
+    assert not {"impact", "left_world"} & set(events)
     for m in messages:
         if m["type"] == "snapshot":
-            assert all(len(row) == len(SHIP_FIELDS) and 0 < row[7] <= 1 for row in m["ships"])
+            assert all(len(row) == len(SHIP_FIELDS) and 0 <= row[7] <= 1 for row in m["ships"])
+
+
+def test_the_pilot_recovers_derelicts():
+    s = Session(seed=2)
+    s.command({"command": "speed", "value": 50})
+    kinds = []
+    while "exchange" not in kinds:
+        kinds += [m["kind"] for m in s.advance() if m["type"] == "event"]
+        assert s.engine.tick < 15000
+    assert "derelict" in kinds and "meeting" in kinds
 
 
 def test_a_new_client_receives_the_routes_under_way():
@@ -66,6 +77,14 @@ def test_restart_keeps_the_world_scale_only_within_a_scenario():
     assert s.command({"command": "restart", "worldScale": 16})[0]["worldScale"] == 16
     assert s.command({"command": "restart", "seed": 2})[0]["worldScale"] == 16
     assert s.command({"command": "restart", "scenario": "planetary"})[0]["worldScale"] == default
+
+
+def test_a_scale_too_small_for_the_scenario_changes_nothing():
+    s = Session("planetary")
+    engine = s.engine
+    with pytest.raises(InvalidCommand, match="invalid_world_scale"):
+        s.command({"command": "restart", "worldScale": 1})
+    assert s.engine is engine and s.init()["minWorldScale"] == 6
 
 
 @pytest.mark.parametrize(("d", "code"), [

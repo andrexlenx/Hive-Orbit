@@ -59,6 +59,7 @@ class BodySystem:
             self.influence_radius[i] = o.a * (1 - o.e) * (b.mu / parent_mu) ** 0.4
 
         self.attractors = np.flatnonzero(self.mu > 0)
+        self._recent: dict[float, Vectors] = {}
         # deepest in the tree first: the first one that contains a point wins
         self._by_dominance = self.attractors[
             np.argsort(-self.depth[self.attractors], kind="stable")
@@ -103,16 +104,24 @@ class BodySystem:
             vel[..., active, :] += v
             i = np.where(i >= 0, self.parent[i], -1)
 
+    def _attractor_positions(self, t: float) -> Vectors:
+        """Positions of the bodies with mass: the same moment is asked for many times in a tick."""
+        if t not in self._recent:
+            if len(self._recent) >= 8:
+                self._recent.pop(next(iter(self._recent)))
+            self._recent[t] = self.state(t, self.attractors)[0]
+        return self._recent[t]
+
     def gravity(self, p: Vectors, t: float) -> Vectors:
         """Acceleration at points p (m, 2): sum over all bodies with mass."""
-        centres, _ = self.state(t, self.attractors)
+        centres = self._attractor_positions(t)
         d = centres[None, :, :] - p[:, None, :]
         r2 = np.einsum("mkc,mkc->mk", d, d)
         return np.einsum("mk,mkc->mc", self.mu[self.attractors] / (r2 * np.sqrt(r2)), d)
 
     def dynamical_time(self, p: Vectors, t: float) -> NDArray[np.float64]:
         """Shortest characteristic time among the attractors: how finely to integrate."""
-        centres, _ = self.state(t, self.attractors)
+        centres = self._attractor_positions(t)
         r = np.linalg.norm(centres[None, :, :] - p[:, None, :], axis=-1)
         r = np.maximum(r, self.radius[self.attractors])
         return np.sqrt(r**3 / self.mu[self.attractors]).min(axis=1)

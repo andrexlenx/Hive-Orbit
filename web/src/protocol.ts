@@ -1,6 +1,6 @@
 // Messages exchanged with server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -23,7 +23,7 @@ export interface Ring { parent: number; radius: number; slotCount: number; n: nu
 
 export interface Init {
   type: "init"; protocol: number; scenario: string; scenarios: string[];
-  speeds: number[]; seed: number; worldScale: number; boundary: number;
+  speeds: number[]; seed: number; worldScale: number; minWorldScale: number; boundary: number;
   bodies: Body[]; ring: Ring | null;
   ships: { id: number; hull: string; radius: number }[];
   shipFields: string[];
@@ -31,12 +31,11 @@ export interface Init {
 
 /** id, x, y, vx, vy, heading, status, energy (0-1), load (0-1), body it is parked at (-1 = none) */
 export type ShipRow = [number, number, number, number, number, number, number, number, number, number];
-export const SHIP_LOST = 1;
-export const SHIP_PARKED = 2;
+export const SHIP_STATUS = { inFlight: 0, lost: 1, parked: 2, docked: 3, braking: 4, derelict: 5 } as const;
 
-/** Planned path of a ship: points are [tick, x, y]. */
+/** Planned path of a ship: points are [tick, x, y]. It ends at a body or beside another ship. */
 export interface Route {
-  type: "route"; ship: number; target: number; arrival: number; points: [number, number, number][];
+  type: "route"; ship: number; target: number; partner: number; arrival: number; points: [number, number, number][];
 }
 
 export interface Snapshot {
@@ -44,8 +43,11 @@ export interface Snapshot {
 }
 export type WorldEvent = { type: "event"; tick: number; ship: number } & (
   | { kind: "impact"; data: { body: string } }
-  | { kind: "arrival"; data: { body: string } }
-  | { kind: "left_world" | "out_of_energy"; data: Record<string, never> }
+  | { kind: "arrival" | "docking"; data: { body: string } }
+  | { kind: "meeting"; data: { other: number } }
+  | { kind: "exchange"; data: { other: number; energy: number; cargo: number } }
+  | { kind: "contact"; data: { speed: number; body?: string; other?: number } }
+  | { kind: "left_world" | "braking" | "derelict"; data: Record<string, never> }
 );
 export type ErrorCode = "invalid_command" | "unknown_scenario" | "invalid_seed" | "invalid_world_scale";
 export interface ServerError { type: "error"; code: ErrorCode }
