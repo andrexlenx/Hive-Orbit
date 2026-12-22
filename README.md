@@ -32,7 +32,9 @@ To work on the interface, keep `python -m server` running and start `npm --prefi
 | `server/` | FastAPI and WebSocket |
 | `web/` | map in PixiJS, panels in React |
 | `web/src/i18n/` | texts of the interface |
-| `tests/` | tests of the engine and the server |
+| `web/src/art/` | drawings of ships, stations and celestial bodies, in SVG |
+| `art/` | scripts that make the drawings, and [how to animate them](art/README.md) |
+| `tests/` | tests of the engine, the server and the drawings |
 
 ## Proportions
 
