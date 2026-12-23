@@ -95,8 +95,12 @@ class Rules:
     longest_rescue_interval: int = 400  # ...which grow apart up to this while nobody accepts
     share_cargo: bool = True  # a hauler can hand its cargo to the ship it helps, and go on collecting
 
+    # choice of a station
+    turn: float = 95.0  # ticks that each ship in the queue is expected to add to the wait
+    queue_lifetime: float = 1500.0  # ticks after which the news of a queue weighs 1/e
+
     # station
-    stock: dict[str, float] = field(default_factory=lambda: {"metal": 6.0, "silicate": 10.0, "energy": 150.0})
+    stock: dict[str, float] = field(default_factory=lambda: {"metal": 6.0, "silicate": 10.0, "energy": 150.0})  # shared by all
     stock_target: dict[str, float] = field(default_factory=lambda: {"metal": 12.0, "silicate": 24.0})
     need_interval: int = 50
     assignment_life: int = 120
@@ -121,6 +125,10 @@ class Rules:
     least_collector_stimulus: float = 0.35
     crowd: float = 1.5  # ships in the queue that halve the wish for another one
     energy_short: float = 0.3  # how much the ships weigh while more energy leaves than arrives
+
+    # arcs of the ring, when there is more than one station
+    arc_slots: int = 6
+    arc_deadline: int = 5  # ticks to answer
 
     # collector
     slots_compared: int = 4

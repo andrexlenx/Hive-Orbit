@@ -1,4 +1,4 @@
-"""What the agents act on besides the physics: deposits, beacons, the warehouse of the station
+"""What the agents act on besides the physics: deposits, beacons, the warehouses of the stations
 and what the ore on board is made of. It decides nothing.
 """
 
@@ -14,6 +14,22 @@ from .ontology import Cargo, Site
 from .rules import MATERIALS, Rules, SpectralClass
 
 
+class Warehouse:
+    """What a station owns."""
+
+    def __init__(self, stock: NDArray[np.float64], energy: float) -> None:
+        self.stock, self.energy = stock, energy
+        self.saved = 0.0  # part of the energy that the station keeps for what it builds
+        self.delivered = np.zeros(len(MATERIALS))
+        self.received = 0.0  # energy from the ring so far
+        self.recharged = 0.0  # energy given to the ships so far
+
+    def spend(self, materials: NDArray[np.float64], energy: float) -> None:
+        """What a new ship costs."""
+        self.stock -= materials
+        self.energy -= energy
+
+
 class Environment:
     def __init__(self, engine: Engine, rules: Rules, rng: np.random.Generator) -> None:
         self.engine, self.rules = engine, rules
@@ -27,11 +43,12 @@ class Environment:
         self.beacons: dict[int, Site] = {}  # by asteroid: they stay when the miner leaves
         self.updated: set[int] = set()  # beacons written in this tick
         self._on_board: dict[int, NDArray[np.float64]] = {}  # materials in the hold, by ship
-        self.stock = np.array([float(rules.stock[m]) for m in MATERIALS])
-        self.energy = float(rules.stock["energy"])
-        self.saved = 0.0  # part of the energy that the station keeps for what it builds
-        self.delivered = np.zeros(len(MATERIALS))
-        self.recharged = 0.0  # energy given to the ships so far
+        self.stations = list(engine.harbors)
+        n = len(self.stations)  # they share the initial stock: more stations do not start richer
+        self.warehouses = {
+            b: Warehouse(np.array([float(rules.stock[m]) / n for m in MATERIALS]), float(rules.stock["energy"]) / n)
+            for b in self.stations
+        }
 
     # --- what everybody can see ---------------------------------------------------------
 
@@ -90,29 +107,28 @@ class Environment:
             return False
         moved = self._on_board[ship] * (part / amount)
         self._add(ship, -moved)
-        self.stock += moved
-        self.delivered += moved
+        warehouse = self.warehouses[int(self.engine.ships.body[ship])]
+        warehouse.stock += moved
+        warehouse.delivered += moved
         return True
 
     def recharge(self, ship: int) -> None:
         """One tick of recharge, if the station has energy."""
         s = self.engine.ships
+        warehouse = self.warehouses[int(s.body[ship])]
         part = min(self.rules.recharge_rate, float(s.energy_capacity[ship] - s.energy[ship]),
-                   self.energy - self.saved)
+                   warehouse.energy - warehouse.saved)
         if part > 0 and self.engine.recharge(ship, part):
-            self.energy -= part
-            self.recharged += part
+            warehouse.energy -= part
+            warehouse.recharged += part
 
     # ----------------------------------------------------------------------------------------
 
     def collect(self, energy: float) -> None:
-        """The energy of the ring reaches the station."""
-        self.energy += energy
-
-    def spend(self, materials: NDArray[np.float64], energy: float) -> None:
-        """What a new ship costs to the station."""
-        self.stock -= materials
-        self.energy -= energy
+        """The energy of the ring reaches the stations, in equal parts."""
+        for warehouse in self.warehouses.values():
+            warehouse.energy += energy / len(self.warehouses)
+            warehouse.received += energy / len(self.warehouses)
 
     def _add(self, ship: int, materials: NDArray[np.float64]) -> None:
         self._on_board[ship] = np.maximum(self._on_board.get(ship, np.zeros(len(MATERIALS))) + materials, 0.0)

@@ -10,7 +10,7 @@ export interface DrawnShip extends Point {
   energy: number; load: number; parkedAt: number; opening: number; partner: number; route: Route | null;
   state: ShipState | null;
 }
-export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[]; harvested: number; power: number; station: Station }
+export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[]; harvested: number; power: number; stations: Station[] }
 /** A message and when it reached the browser, in ms: the map shows it for a moment. */
 export interface Heard extends Sent { at: number }
 
@@ -49,10 +49,11 @@ export class World {
     if (this.messages.length > 2 * MESSAGES_KEPT) this.messages.splice(0, MESSAGES_KEPT);
   }
 
-  /** The ship of an agent, from a name such as "miner-3", or null for the station. */
-  static shipOf(agent: string): number | null {
-    const number = /-(\d+)$/.exec(agent);
-    return number ? Number(number[1]) - 1 : null;
+  /** Whose agent it is, from the name it has in the messages: a station has the one of its body,
+   * a ship its kind and a number that counts from 1, as in "miner-3". */
+  static whoIs(agent: string, init: Init): Selection {
+    const id = init.bodies.findIndex((b) => b.kind === "station" && b.name === agent);
+    return id >= 0 ? { type: "body", id } : { type: "ship", id: Number(agent.slice(agent.lastIndexOf("-") + 1)) - 1 };
   }
 
   /** Whatever happens to a ship on its way, its trip is over. Contacts only delay it,
@@ -66,7 +67,7 @@ export class World {
     const dt = to.tick - from.tick, tick = from.tick + u * dt;
     const before = new Map(from.ships.map((r) => [r[0], r]));
     return {
-      tick, harvested: to.harvested, power: to.power, station: to.station,
+      tick, harvested: to.harvested, power: to.power, stations: to.stations,
       bodies: bodyPositions(this.init.bodies, tick),
       ships: to.ships.map((r) => this.ship(before.get(r[0]) ?? r, r, dt, u)),
     };

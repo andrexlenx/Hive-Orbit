@@ -24,6 +24,7 @@ class Performative(StrEnum):
 class Protocol(StrEnum):
     CONTRACT_NET = "fipa-contract-net"  # SC00029H
     REQUEST = "fipa-request"  # SC00026H
+    PROPOSE = "fipa-propose"  # SC00036H
 
 
 @dataclass(frozen=True)

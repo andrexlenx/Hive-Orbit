@@ -1,9 +1,10 @@
-"""The short-range radio: it carries the messages from one tick to the next."""
+"""The radio: it carries the messages from one tick to the next. Its range is short, except
+between two stations, whose bridges reach the whole system."""
 
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 import numpy as np
 
@@ -13,8 +14,11 @@ from .acl import Message
 
 
 class Network:
-    def __init__(self, radius: float, position: Callable[[str], Vectors | None]) -> None:
+    def __init__(
+        self, radius: float, position: Callable[[str], Vectors | None], bridges: Collection[str] = ()
+    ) -> None:
         self.radius = radius
+        self.bridges = bridges  # agents that hear each other from any distance
         self.position = position  # of an agent, None if it no longer exists
         self.outbox: list[Message] = []
         self.inboxes: dict[str, list[Message]] = defaultdict(list)
@@ -34,7 +38,8 @@ class Network:
             here = self.position(m.sender)
             for name in m.receivers:
                 there = self.position(name)
-                if here is None or there is None or np.linalg.norm(here - there) > self.radius:
+                bridge = m.sender in self.bridges and name in self.bridges
+                if here is None or there is None or not (bridge or np.linalg.norm(here - there) <= self.radius):
                     self.lost += 1
                 else:
                     self.inboxes[name].append(m)

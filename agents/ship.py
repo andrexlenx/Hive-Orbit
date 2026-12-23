@@ -62,7 +62,8 @@ class ShipAgent(FipaAgent):
         self.state = State.IDLE
         self.since = self.tick  # when it entered this state
         self.ready = self.tick  # no attempts before this tick
-        self.need = Need(1.0, 1.0, 0, -1)
+        self.needs: dict[str, Need] = {}  # by station, the latest news
+        self.home = self.environment.stations[0]  # station where it would go now
         self.sites: dict[int, Site] = {}  # by asteroid, the latest news
         self.waiting: dict[int, tuple[float, int]] = {}  # cargo at each asteroid, and the tick of the news
         self.dock_request: Message | None = None
@@ -97,6 +98,15 @@ class ShipAgent(FipaAgent):
     def body(self) -> int:
         return int(self.engine.ships.body[self.ship])
 
+    @property
+    def need(self) -> Need:
+        """What is missing at the station where it would go, as far as it knows."""
+        name = self._name(self.home)
+        return self.needs.get(name) or Need(name, 1.0, 1.0, 0, -1)
+
+    def _name(self, body: int) -> str:
+        return self.engine.scenario.bodies[body].name
+
     def in_range(self, *hulls: str) -> list[str]:
         """Names of the ships of those kinds that would hear a message."""
         ships = self.engine.neighbors(self.ship, self.model.network.radius)
@@ -121,8 +131,10 @@ class ShipAgent(FipaAgent):
         self.events = []
 
     def hear(self, content: Content) -> None:
-        if isinstance(content, Need) and content.tick > self.need.tick:
-            self.need = content
+        if isinstance(content, Need):
+            known = self.needs.get(content.station)
+            if known is None or content.tick > known.tick:
+                self.needs[content.station] = content
         elif isinstance(content, SiteReport):
             for site in content.sites:
                 self.learn(site)
@@ -140,7 +152,7 @@ class ShipAgent(FipaAgent):
     def notice(self, kind: str, data: dict) -> None:
         """Something happened to this ship."""
         if kind == "arrival":
-            if data["body"] == self.model.station.body_name:
+            if data["body"] in self.model.stations:
                 self.enter(State.QUEUEING)
                 self.dock_request = None
             else:
@@ -212,25 +224,50 @@ class ShipAgent(FipaAgent):
                 return trip
         return None
 
+    def stations_by_wait(self, ship: int | None = None) -> list[int]:
+        """The stations, from the one where a ship, this one if not given, would be served first:
+        about how long the trip takes, plus the queue there according to the latest news."""
+        stations, r = self.environment.stations, self.rules
+        if len(stations) == 1:
+            return stations
+        e, i = self.engine, self.ship if ship is None else ship
+        d = np.linalg.norm(e.bodies.state(float(self.tick), stations)[0] - e.ships.pos[i], axis=1)
+        thrust = r.home_paces[0] * e.scenario.hulls[e.ships.hull[i]].thrust / e.ships.mass[i]
+        wait = 2 * np.sqrt(d / thrust)  # it speeds up for half of the way, then it slows down
+        for k, station in enumerate(stations):
+            news = self.needs.get(self._name(station))
+            if news is not None:
+                wait[k] += r.turn * news.queue * np.exp(-(self.tick - news.tick) / r.queue_lifetime)
+        return [stations[k] for k in np.argsort(wait, kind="stable")]
+
+    def choose_home(self) -> int:
+        self.home = self.stations_by_wait()[0]
+        return self.home
+
     def go_home(self) -> bool:
+        """Leave for the first station that it can reach."""
         if self.tick < self.ready:
             return False
-        station = self.model.station.body
-        for pace in self.rules.home_paces:
-            trip = self.engine.estimate_trip(self.ship, station, pace)
-            if trip is None or trip.energy * self.rules.margin <= self.energy:
-                break
-        else:  # even the slowest is too expensive with the usual margin
-            if trip.energy > self.energy:
-                self.stop()
-                self.enter(State.STRANDED)
-                return False
-        if self.engine.start(trip) is None:
+        stranded = True
+        for station in self.stations_by_wait():
+            for pace in self.rules.home_paces:
+                trip = self.engine.estimate_trip(self.ship, station, pace)
+                if trip is None or trip.energy * self.rules.margin <= self.energy:
+                    break
+            if trip is not None and trip.energy > self.energy:
+                continue  # even the slowest is too expensive
+            stranded = False
+            if self.engine.start(trip) is not None:
+                self.home = station
+                self.enter(State.HOMEWARD)
+                return True
+        if stranded:
+            self.stop()
+            self.enter(State.STRANDED)
+        else:
             self.enter(State.LEAVING)
             self.later()
-            return False
-        self.enter(State.HOMEWARD)
-        return True
+        return False
 
     # --- at the station ----------------------------------------------------------------------
 
@@ -239,9 +276,9 @@ class ShipAgent(FipaAgent):
             self._report()
         if self.state == State.QUEUEING:
             if self.dock_request is None and self.ship in self.engine.queue(self.body):
-                action = Dock(self.model.station.body_name, self.environment.cargo(self.ship), self.energy)
-                self.dock_request = self.send(
-                    Performative.REQUEST, [self.model.station.name], action, Protocol.REQUEST)
+                station = self._name(self.body)
+                action = Dock(station, self.environment.cargo(self.ship), self.energy)
+                self.dock_request = self.send(Performative.REQUEST, [station], action, Protocol.REQUEST)
         elif self.state == State.ASSIGNED:
             if self.engine.dock(self.ship, self.terminal) is not None:
                 self.enter(State.DOCKING)

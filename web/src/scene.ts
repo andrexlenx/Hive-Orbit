@@ -373,8 +373,8 @@ export class Scene {
   private drawMessages(g: Graphics, init: Init, f: Frame): void {
     const now = performance.now(), ships = new Map(f.ships.map((s) => [s.id, s]));
     const place = (agent: string): Point | undefined => {
-      const ship = World.shipOf(agent);
-      return ship === null ? f.bodies[init.bodies.findIndex((b) => b.kind === "station")] : ships.get(ship);
+      const who = World.whoIs(agent, init);
+      return who?.type === "body" ? f.bodies[who.id] : who ? ships.get(who.id) : undefined;
     };
     const messages = this.world!.messages;
     for (let k = messages.length - 1; k >= 0; k--) {

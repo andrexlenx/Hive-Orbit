@@ -1,5 +1,6 @@
 """MegaStation: it manages what it owns, that is terminals, warehouse and bay. It gives no orders
-to the ships and does not know where they are."""
+to the ships and does not know where they are. With the other stations it agrees on the arcs of
+the Dyson ring."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import numpy as np
 
 from .acl import Message, Performative, Protocol
 from .agent import FipaAgent
+from .arcs import Arcs
 from .ontology import Because, Content, Dock, Need, Reason, Terminal
 from .rules import MATERIALS
 
@@ -33,9 +35,10 @@ class Assignment:
 
 class Station(FipaAgent):
     def __init__(self, model: HiveOrbit, body: int) -> None:
-        super().__init__(model, "station")
+        super().__init__(model, model.engine.scenario.bodies[body].name)
         self.body = body
-        self.body_name = self.engine.scenario.bodies[body].name
+        self.warehouse = self.environment.warehouses[body]
+        self.arcs = Arcs(self)
         self.queue: list[Request] = []
         self.assigned: dict[int, Assignment] = {}  # by terminal
         self.stimuli = {"miner": 0.2, "hauler": 0.2}  # how much each kind of ship seems to be missing
@@ -44,16 +47,16 @@ class Station(FipaAgent):
         self.last_build = -self.rules.build_interval
         self.crowd = 0.0  # ships in the queue, smoothed
         self.income, self.expense = 0.0, 0.0  # energy per tick, smoothed
-        self._harvested, self._recharged = 0.0, 0.0  # at the last measure
+        self._received, self._recharged = 0.0, 0.0  # at the last measure
 
     @property
     def harbor(self):
         return self.engine.harbors[self.body]
 
     def need(self) -> Need:
-        stock = self.environment.stock
+        stock = self.warehouse.stock
         target = np.array([self.rules.stock_target[m] for m in MATERIALS])
-        return Need(*np.clip(1 - stock / target, 0, 1).tolist(), len(self.queue), self.tick)
+        return Need(self.name, *np.clip(1 - stock / target, 0, 1).tolist(), len(self.queue), self.tick)
 
     def perceive(self) -> None:
         super().perceive()
@@ -74,9 +77,10 @@ class Station(FipaAgent):
         for m, content in self.mail:
             self._answer(m, content)
         self._assign_terminals()
+        self.arcs.step()
         if self.tick % self.rules.need_interval == 0:
             self._measure_energy()
-            listeners = self.model.near_station()
+            listeners = self.model.near_station(self)
             if listeners:
                 self.send(Performative.INFORM, listeners, self.need())
         self._build()
@@ -86,13 +90,15 @@ class Station(FipaAgent):
     def _answer(self, m: Message, content: Content) -> None:
         if m.performative == Performative.NOT_UNDERSTOOD:
             return
-        if m.protocol != Protocol.REQUEST or not isinstance(content, Dock):
+        if m.protocol == Protocol.PROPOSE:
+            self.arcs.handle(m, content)
+        elif m.protocol != Protocol.REQUEST or not isinstance(content, Dock):
             self.not_understood(m)
         elif m.performative == Performative.CANCEL:
             self.queue = [r for r in self.queue if r.message.conversation_id != m.conversation_id]
         elif m.performative != Performative.REQUEST:
             self.not_understood(m)
-        elif content.station != self.body_name or self.harbor.slot_of(self.model.ship_of(m.sender)) is None:
+        elif content.station != self.name or self.harbor.slot_of(self.model.ship_of(m.sender)) is None:
             self.reply(m, Performative.REFUSE, Because(Reason.NO_ROUTE))
         else:
             self.queue = [r for r in self.queue if r.message.sender != m.sender]
@@ -125,11 +131,11 @@ class Station(FipaAgent):
     # --- production ----------------------------------------------------------------------------
 
     def _measure_energy(self) -> None:
-        e, n = self.environment, self.rules.need_interval
+        w, n = self.warehouse, self.rules.need_interval
         gain = 0.05
-        self.income += gain * ((self.engine.harvested - self._harvested) / n - self.income)
-        self.expense += gain * ((e.recharged - self._recharged) / n - self.expense)
-        self._harvested, self._recharged = self.engine.harvested, e.recharged
+        self.income += gain * ((w.received - self._received) / n - self.income)
+        self.expense += gain * ((w.recharged - self._recharged) / n - self.expense)
+        self._received, self._recharged = w.received, w.recharged
         self.crowd += gain * (len(self.queue) - self.crowd)
 
     def responses(self) -> dict[str, float]:
@@ -163,19 +169,24 @@ class Station(FipaAgent):
         battery = self.engine.scenario.hulls[self.goal].energy_capacity
         charge = battery * (r.collector_charge if self.goal == "collector" else 1.0)
         materials = np.array([product.metal, product.silicate])
-        ready, first = bool(np.all(self.environment.stock >= materials)), r.invest and self.goal == "collector"
-        self.environment.saved = product.energy + charge if ready and first else 0.0
-        affordable = self.environment.energy >= product.energy + charge + (0.0 if first else r.energy_reserve)
+        ready, first = bool(np.all(self.warehouse.stock >= materials)), r.invest and self.goal == "collector"
+        self.warehouse.saved = product.energy + charge if ready and first else 0.0
+        affordable = self.warehouse.energy >= product.energy + charge + (0.0 if first else r.energy_reserve)
         if ready and affordable and self.tick - self.last_build >= r.build_interval:
+            if self.goal == "collector" and not self.arcs.ready():
+                return  # the other stations have not agreed yet
             ship = self.engine.build(self.body, self.goal, charge)
             if ship is None:
                 return  # the bay is not empty yet
-            self.environment.saved = 0.0
-            self.environment.spend(materials, product.energy + charge)
+            self.warehouse.saved = 0.0
+            self.warehouse.spend(materials, product.energy + charge)
             self.model.add_ship(ship)
             self.last_build = self.tick
+            if self.goal == "collector":
+                self.arcs.assign(ship)
             if self.goal in self.stimuli:
                 self.stimuli[self.goal] *= r.stimulus_drop
             self.goal = None
         elif self.tick - self.goal_since > r.goal_life:
-            self.goal, self.environment.saved = None, 0.0
+            self.goal, self.warehouse.saved = None, 0.0
+            self.arcs.withdraw()

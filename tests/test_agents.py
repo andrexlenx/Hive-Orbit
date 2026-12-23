@@ -10,7 +10,7 @@ from agents import HiveOrbit
 from agents.acl import Message, Performative, Protocol
 from agents.network import Network
 from agents.ontology import (
-    Because, Cargo, Dock, InvalidContent, Need, Offer, PickUp, Reason, Rescue, Site, SiteReport, Terminal, decode,
+    Because, Cargo, Dock, FillArc, InvalidContent, Need, Offer, PickUp, Reason, Rescue, Site, SiteReport, Terminal, decode,
 )
 from agents.rules import load_rules
 from agents.ship import State
@@ -19,9 +19,9 @@ from physics import load_scenario
 
 CARGO = Cargo(0.5, 1.0)
 CONTENTS = [
-    CARGO, Need(0.2, 0.9, 3, 50), SiteReport((Site("AST-001", 0.7, 0.9, 1.5, 40), Site("AST-002", 0.1, 1.0, 0.0, 7))),
+    CARGO, Need("MegaStation", 0.2, 0.9, 3, 50), SiteReport((Site("AST-001", 0.7, 0.9, 1.5, 40), Site("AST-002", 0.1, 1.0, 0.0, 7))),
     PickUp("AST-001", CARGO, 0.004, 2.5), Rescue("hauler-3", (1.0, 2.0), (0.1, -0.2), CARGO, 0.1),
-    Dock("MegaStation", CARGO, 3.0), Terminal(1), Offer(340, 1.5, 2.0), Because(Reason.BUSY),
+    Dock("MegaStation", CARGO, 3.0), Terminal(1), FillArc("MegaStation", 118, 6, 2), Offer(340, 1.5, 2.0), Because(Reason.BUSY),
 ]
 
 
@@ -35,6 +35,11 @@ def model(monkeypatch):
     """A world with nobody but the station: each test adds the ships it needs."""
     monkeypatch.setattr("agents.model.load_scenario", lambda *a: replace(load_scenario(*a), ships=()))
     return HiveOrbit()
+
+
+def the_station(model):
+    station, = model.stations.values()
+    return station
 
 
 def at_an_asteroid(model, hull, asteroid, state, cargo=0.0, energy=None):
@@ -233,7 +238,7 @@ def test_calls_for_help_that_nobody_accepts_grow_apart(model):
 
 
 def test_a_long_queue_holds_back_new_ships(model):
-    station = model.station
+    station = the_station(model)
     before = station.responses()
     station.crowd = 10.0
     after = station.responses()
@@ -243,25 +248,26 @@ def test_a_long_queue_holds_back_new_ships(model):
 
 def test_nothing_is_built_once_the_ring_is_complete(model):
     model.engine.ring.slots[:] = 0
-    assert not any(model.station.responses().values())
+    assert not any(the_station(model).responses().values())
 
 
 def test_the_energy_for_a_collector_comes_before_the_recharges(model):
-    env, station = model.environment, model.station
+    env, station = model.environment, the_station(model)
+    warehouse = station.warehouse
     docked = model.engine.build(station.body, "hauler", energy=1.0)
-    env.energy, station.goal, station.last_build = 1.0, "collector", model.engine.tick
+    warehouse.energy, station.goal, station.last_build = 1.0, "collector", model.engine.tick
     model.engine.world.tick = model.rules.first_build
     station._build()
     env.recharge(docked)
-    assert model.engine.ships.energy[docked] == 1.0 and env.energy == 1.0
-    env.stock[:] = 0.0  # without the materials there is nothing to save for
+    assert model.engine.ships.energy[docked] == 1.0 and warehouse.energy == 1.0
+    warehouse.stock[:] = 0.0  # without the materials there is nothing to save for
     station._build()
     env.recharge(docked)
     assert model.engine.ships.energy[docked] > 1.0
 
 
 def test_a_miner_leaves_the_terminal_even_if_all_known_sites_are_taken(model):
-    ship = model.engine.build(model.station.body, "miner")
+    ship = model.engine.build(the_station(model).body, "miner")
     model.add_ship(ship)
     miner = model.ships[ship]
     miner.enter(State.DOCKED)
@@ -286,10 +292,10 @@ def test_poor_sites_are_worth_it_when_the_rich_ones_run_out(model):
 
 
 def test_the_station_serves_the_urgent_first():
-    station = HiveOrbit().station
+    station = the_station(HiveOrbit())
 
     def request(energy, cargo, waited, ship=5):
-        return Request(message(), ship, Dock(station.body_name, Cargo(cargo, 0.0), energy), station.tick - waited)
+        return Request(message(), ship, Dock(station.name, Cargo(cargo, 0.0), energy), station.tick - waited)
 
     hull = station.engine.scenario.hulls[station.engine.ships.hull[5]]
     urgent, full, empty = request(0.1, 0.0, 0), request(3.0, hull.capacity, 0), request(3.0, 0.0, 0)
@@ -312,18 +318,18 @@ def test_the_ring_grows_without_losses(story):
     kinds = Counter(e.kind for e in events)
     assert kinds["opened"] >= 2 and kinds["transfer"] >= 5
     assert not kinds["impact"] and not kinds["left_world"]
-    assert model.engine.harvested > 0 and model.environment.delivered.sum() > 10
+    assert model.engine.harvested > 0 and the_station(model).warehouse.delivered.sum() > 10
 
 
 def test_no_material_appears_or_disappears(story):
     model, _, _ = story
-    env = model.environment
+    env, warehouse = model.environment, the_station(model).warehouse
     dug = sum(env._initial.values()) - sum(env._left.values())
     on_board = sum(env.cargo(i).amount for i in model.ships)
-    assert dug == pytest.approx(on_board + env.delivered.sum())
+    assert dug == pytest.approx(on_board + warehouse.delivered.sum())
     for i in model.ships:
         assert env.cargo(i).amount == pytest.approx(model.engine.cargo(i), abs=1e-6)
-    assert (env.stock >= 0).all() and env.energy >= 0
+    assert (warehouse.stock >= 0).all() and warehouse.energy >= 0
 
 
 def test_all_messages_are_understood(story):
@@ -356,17 +362,18 @@ def test_without_transport_the_miners_carry_their_own_cargo():
 
 def test_a_hold_is_emptied_whatever_the_stock_in_the_scenario():
     model = HiveOrbit("planetary")  # its stock is made of whole numbers
-    ship = model.engine.build(model.station.body, "hauler")
+    ship = model.engine.build(the_station(model).body, "hauler")
     model.engine.ships.mass[ship] += 1.0
     model.environment._add(ship, np.array([0.25, 0.75]))
-    before = model.environment.stock.copy()
+    stock = the_station(model).warehouse.stock
+    before = stock.copy()
     while model.environment.unload(ship):
         pass
-    assert model.environment.stock - before == pytest.approx([0.25, 0.75])
+    assert stock - before == pytest.approx([0.25, 0.75])
 
 
 def test_a_docked_ship_unloads_and_recharges_at_the_same_time(model):
-    ship = model.engine.build(model.station.body, "hauler")
+    ship = model.engine.build(the_station(model).body, "hauler")
     model.add_ship(ship)
     agent, s = model.ships[ship], model.engine.ships
     s.energy[ship] = 1.0

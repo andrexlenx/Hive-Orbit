@@ -90,7 +90,7 @@ class Miner(ShipAgent):
         """Update the beacon, what it expects elsewhere and the cost of the way home."""
         self._mark(self.load)
         self._compare_sites()
-        trip = self.engine.estimate_trip(self.ship, self.model.station.body, self.rules.home_paces[1])
+        trip = self.engine.estimate_trip(self.ship, self.choose_home(), self.rules.home_paces[1])
         self.way_home = self.rules.miner_reserve * self.battery if trip is None else trip.energy
 
     def _compare_sites(self) -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, replace
+from itertools import cycle
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,10 @@ FIXED_SIZE_KINDS = ("station",)  # built objects: their radius ignores world_sca
 
 
 class WorldScaleTooSmall(ValueError):
+    pass
+
+
+class InvalidStations(ValueError):
     pass
 
 
@@ -142,6 +147,7 @@ class Scenario:
     parameters: Parameters
     ships: tuple[InitialShip, ...] = ()
     ring: Ring | None = None
+    max_stations: int = 1  # places that it has for them
 
 
 def _belt(d: dict[str, Any], rng: np.random.Generator) -> list[Body]:
@@ -170,8 +176,18 @@ def _belt(d: dict[str, Any], rng: np.random.Generator) -> list[Body]:
     ]
 
 
+def _body(d: dict[str, Any]) -> Body:
+    return Body(**{**d, "orbit": Orbit(**d["orbit"]) if d.get("orbit") else None})
+
+
+def _deal(ships: list[dict[str, Any]], stations: list[str]) -> list[dict[str, Any]]:
+    """The ships that start at the first station are dealt out to all, one kind at a time."""
+    turns = {s["hull"]: cycle(stations) for s in ships}
+    return [{**s, "parent": next(turns[s["hull"]])} if s["parent"] == stations[0] else s for s in ships]
+
+
 def build_scenario(
-    id: str, d: dict[str, Any], rng: np.random.Generator, world_scale: float | None = None
+    id: str, d: dict[str, Any], rng: np.random.Generator, world_scale: float | None = None, stations: int = 1
 ) -> Scenario:
     k = float(d.get("world_scale", 1.0) if world_scale is None else world_scale)
     if not (np.isfinite(k) and k > 0):
@@ -179,9 +195,13 @@ def build_scenario(
     smallest = float(d.get("min_world_scale", 0.0))
     if k < smallest:
         raise WorldScaleTooSmall(f"world_scale below {smallest}, the minimum for {id}: {k}")
-    bodies = [
-        Body(**{**b, "orbit": Orbit(**b["orbit"]) if b.get("orbit") else None}) for b in d["bodies"]
-    ]
+    more = d.get("more_stations", [])
+    if not 1 <= stations <= 1 + len(more):
+        raise InvalidStations(f"{id} has room for 1 to {1 + len(more)} stations: {stations}")
+    bodies = [_body(b) for b in [*d["bodies"], *more[:stations - 1]]]
+    ships = d.get("ships", [])
+    if stations > 1:
+        ships = _deal(ships, [b.name for b in bodies if b.kind == "station"])
     for belt in d.get("belts", []):
         bodies.extend(_belt(belt, rng))
     ring = Ring(**d["ring"]) if d.get("ring") else None
@@ -197,9 +217,10 @@ def build_scenario(
             InitialShip(
                 s["hull"], s["parent"], Orbit(**s["orbit"]).scaled(k) if s.get("orbit") else None
             )
-            for s in d.get("ships", [])
+            for s in ships
         ),
         ring=ring and replace(ring, radius=ring.radius * k),
+        max_stations=1 + len(more),
     )
 
 
@@ -207,12 +228,15 @@ def list_scenarios() -> list[str]:
     return sorted(p.stem for p in SCENARIO_DIR.glob("*.json"))
 
 
-def load_scenario(id: str, rng: np.random.Generator, world_scale: float | None = None) -> Scenario:
+def load_scenario(
+    id: str, rng: np.random.Generator, world_scale: float | None = None, stations: int = 1
+) -> Scenario:
     """Read scenarios/<id>.json. Only listed ids are accepted.
 
-    `world_scale` overrides the value in the file.
+    `world_scale` overrides the value in the file. `stations` is how many there are: after the
+    first one they take the places listed in "more_stations".
     """
     if id not in list_scenarios():
         raise ValueError(f"unknown scenario: {id!r}")
     text = (SCENARIO_DIR / f"{id}.json").read_text(encoding="utf-8")
-    return build_scenario(id, json.loads(text), rng, world_scale)
+    return build_scenario(id, json.loads(text), rng, world_scale, stations)

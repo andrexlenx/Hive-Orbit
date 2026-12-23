@@ -26,6 +26,7 @@ class Reason(StrEnum):
     GONE = "gone"
     LATE = "late"
     OUTBID = "outbid"
+    TAKEN = "taken"
     NOT_UNDERSTOOD = "not-understood"
 
 
@@ -69,10 +70,11 @@ class Site(Content):
 
 @dataclass(frozen=True)
 class Need(Content):
-    """Of the materials, from 0, the warehouse is full, to 1, it is empty."""
+    """Of the materials at a station, from 0, the warehouse is full, to 1, it is empty."""
 
     KIND: ClassVar[str] = "predicate"
     NAME: ClassVar[str] = "need"
+    station: str
     metal: float
     silicate: float
     queue: int  # ships that wait for a terminal
@@ -125,6 +127,22 @@ class Terminal(Content):
 
 
 @dataclass(frozen=True)
+class FillArc(Content):
+    """Put a collector in one of some slots of the Dyson ring, one beside the other."""
+
+    KIND: ClassVar[str] = "action"
+    NAME: ClassVar[str] = "fill-arc"
+    station: str
+    first: int  # slot
+    slots: int  # how many
+    built: int  # collectors that this station has built so far
+
+    def covers(self, ring: int) -> list[int]:
+        """The slots, in a ring of that many."""
+        return [(self.first + k) % ring for k in range(self.slots)]
+
+
+@dataclass(frozen=True)
 class Offer(Content):
     """What a hauler promises, or what it has done."""
 
@@ -141,7 +159,7 @@ class Because(Content):
 
 
 CONTENTS = {(c.KIND, c.NAME): c for c in (
-    Cargo, Site, Need, SiteReport, PickUp, Rescue, Dock, Terminal, Offer, Because)}
+    Cargo, Site, Need, SiteReport, PickUp, Rescue, Dock, Terminal, FillArc, Offer, Because)}
 
 
 def decode(d: Any) -> Content:

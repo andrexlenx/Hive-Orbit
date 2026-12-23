@@ -29,16 +29,18 @@ class HiveOrbit(mesa.Model):
     """`seed` decides everything: the same one always gives the same simulation."""
 
     def __init__(
-        self, scenario: str = "base", seed: int = 1, world_scale: float | None = None, rules: Rules | None = None
+        self, scenario: str = "base", seed: int = 1, world_scale: float | None = None, rules: Rules | None = None,
+        stations: int = 1,
     ) -> None:
         super().__init__(rng=seed)
         self.rules = rules or load_rules(scenario)
-        self.engine = Engine(load_scenario(scenario, np.random.default_rng(seed), world_scale))
+        self.engine = Engine(load_scenario(scenario, np.random.default_rng(seed), world_scale, stations))
         self.environment = Environment(self.engine, self.rules, self.rng)
-        self.network = Network(self.engine.scenario.parameters.communication_radius, self._position)
         self.calls: Counter[str] = Counter()  # outcomes of the calls for proposals, for the metrics
         self.ships: dict[int, ShipAgent] = {}
-        self.station = Station(self, [b.kind for b in self.engine.scenario.bodies].index("station"))
+        stations = {self.engine.scenario.bodies[b].name: b for b in self.environment.stations}
+        self.network = Network(self.engine.scenario.parameters.communication_radius, self._position, set(stations))
+        self.stations = {name: Station(self, b) for name, b in stations.items()}
         for ship in range(len(self.engine.ships)):
             self.add_ship(ship)
         self.delivered: list[Message] = []  # messages that arrived in the last tick
@@ -59,14 +61,14 @@ class HiveOrbit(mesa.Model):
         return int(name.rsplit("-", 1)[1]) - 1
 
     def _position(self, name: str) -> Vectors | None:
-        if name == self.station.name:
-            return self.engine.bodies.state(float(self.engine.tick), self.station.body)[0][0]
+        if name in self.stations:
+            return self.engine.bodies.state(float(self.engine.tick), self.stations[name].body)[0][0]
         ship = self.ship_of(name)
         return self.engine.ships.pos[ship] if ship in self.ships else None
 
-    def near_station(self) -> list[str]:
-        """Names of the miners and haulers that hear the station."""
-        d = np.linalg.norm(self.engine.ships.pos - self._position(self.station.name), axis=1)
+    def near_station(self, station: Station) -> list[str]:
+        """Names of the miners and haulers that hear a station."""
+        d = np.linalg.norm(self.engine.ships.pos - self._position(station.name), axis=1)
         return [a.name for i, a in self.ships.items() if d[i] <= self.network.radius and a.hull != "collector"]
 
     def step(self) -> None:
@@ -80,7 +82,7 @@ class HiveOrbit(mesa.Model):
             if e.ship in self.ships:
                 self.ships[e.ship].events.append(e)
             if e.kind == "docking":
-                self.station.events.append(e)
+                self.stations[e.data["body"]].events.append(e)
             if self.engine.ships.status[e.ship] == ShipStatus.LOST and e.ship in self.ships:
                 self.ships.pop(e.ship).remove()
         self.environment.collect(self.engine.power())
