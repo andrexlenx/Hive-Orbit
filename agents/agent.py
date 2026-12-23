@@ -36,13 +36,13 @@ class FipaAgent(mesa.Agent):
 
     def send(
         self, performative: Performative, receivers: list[str], content: Content, protocol: Protocol | None = None,
-        *, reply_by: int | None = None, answering: Message | None = None,
+        *, reply_by: int | None = None, answering: Message | None = None, conversation: str | None = None,
     ) -> Message:
         self._count += 1
         own = f"{self.name}:{self._count}"
         m = Message(
             performative, self.name, tuple(receivers), content.encode(), protocol=protocol,
-            conversation_id=answering.conversation_id if answering else own, reply_with=own,
+            conversation_id=answering.conversation_id if answering else conversation or own, reply_with=own,
             in_reply_to=answering.reply_with if answering else None, reply_by=reply_by,
         )
         self.model.network.send(m)

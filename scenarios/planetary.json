@@ -154,6 +154,38 @@
       }
     }
   ],
+  "more_stations": [
+    {
+      "name": "MegaStation-2",
+      "kind": "station",
+      "radius": 3,
+      "parent": "Mars",
+      "orbit": {
+        "a": 8.5,
+        "m0": 1.0
+      }
+    },
+    {
+      "name": "MegaStation-3",
+      "kind": "station",
+      "radius": 3,
+      "parent": "Venus",
+      "orbit": {
+        "a": 8.5,
+        "m0": 2.0
+      }
+    },
+    {
+      "name": "MegaStation-4",
+      "kind": "station",
+      "radius": 3,
+      "parent": "Earth",
+      "orbit": {
+        "a": 8.5,
+        "m0": 0.8584
+      }
+    }
+  ],
   "belts": [
     {
       "prefix": "AST",

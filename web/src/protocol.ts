@@ -1,6 +1,6 @@
 // Messages exchanged with server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -28,6 +28,7 @@ export interface ShipInfo { id: number; hull: string; radius: number }
 export interface Init {
   type: "init"; protocol: number; scenario: string; scenarios: string[];
   speeds: number[]; seed: number; worldScale: number; minWorldScale: number; boundary: number;
+  stations: number; maxStations: number; // how many there are, and how many the scenario has room for
   bodies: Body[]; ring: Ring | null;
   ships: ShipInfo[];
   shipFields: string[];
@@ -54,13 +55,13 @@ export interface Route {
   arrival: number; points: [number, number, number][];
 }
 
-/** What the MegaStation owns, and the hull it wants to build next. */
-export interface Station { metal: number; silicate: number; energy: number; goal: string | null }
+/** What a MegaStation owns, and the hull it wants to build next. */
+export interface Station { body: number; metal: number; silicate: number; energy: number; goal: string | null }
 
 export interface Snapshot {
   type: "snapshot"; tick: number; paused: boolean; speed: number; ships: ShipRow[];
   harvested: number; power: number; // energy gathered by the ring so far, and per tick
-  station: Station;
+  stations: Station[];
 }
 
 /** A FIPA-ACL message between two or more agents, with the names of the standard (see agents/acl.py). */
@@ -73,13 +74,14 @@ export type Performative =
   | "request" | "agree" | "inform" | "failure" | "cancel" | "not-understood";
 export interface Cargo { metal: number; silicate: number }
 export type Reason =
-  | "no-hold" | "low-energy" | "no-route" | "not-worth-it" | "busy" | "gone" | "late" | "outbid" | "not-understood";
+  | "no-hold" | "low-energy" | "no-route" | "not-worth-it" | "busy" | "gone" | "late" | "outbid" | "taken" | "not-understood";
 /** The contents that agents exchange (see agents/ontology.py). */
 export type Content =
   | { action: "pick-up"; asteroid: string; cargo: Cargo; rate: number; energy: number }
   | { action: "rescue"; ship: string; cargo: Cargo; energy: number }
   | { action: "dock"; station: string; cargo: Cargo; energy: number }
-  | { predicate: "need"; metal: number; silicate: number; queue: number; tick: number }
+  | { action: "fill-arc"; station: string; first: number; slots: number; built: number }
+  | { predicate: "need"; station: string; metal: number; silicate: number; queue: number; tick: number }
   | { predicate: "site-report"; sites: unknown[] }
   | { concept: "terminal"; number: number }
   | { concept: "offer"; arrival: number; cargo: number; energy: number }
@@ -99,7 +101,7 @@ export type WorldEvent = { type: "event"; tick: number; ship: number } & (
   | { kind: "contact"; data: { speed: number; body?: string; other?: number } }
   | { kind: "left_world" | "braking" | "derelict"; data: Record<string, never> }
 );
-export type ErrorCode = "invalid_command" | "unknown_scenario" | "invalid_seed" | "invalid_world_scale";
+export type ErrorCode = "invalid_command" | "unknown_scenario" | "invalid_seed" | "invalid_world_scale" | "invalid_stations";
 export interface ServerError { type: "error"; code: ErrorCode }
 /** A ship built after `init`. */
 export type NewShip = { type: "ship" } & ShipInfo;
@@ -108,4 +110,4 @@ export type Message = Init | NewShip | Snapshot | Route | WorldEvent | Sent | Be
 export type Command =
   | { command: "pause"; value: boolean }
   | { command: "speed"; value: number }
-  | { command: "restart"; scenario?: string; seed?: number; worldScale?: number };
+  | { command: "restart"; scenario?: string; seed?: number; worldScale?: number; stations?: number };

@@ -20,6 +20,38 @@
       }
     }
   ],
+  "more_stations": [
+    {
+      "name": "MegaStation-2",
+      "kind": "station",
+      "radius": 3,
+      "parent": "Sun",
+      "orbit": {
+        "a": 40,
+        "m0": 3.1416
+      }
+    },
+    {
+      "name": "MegaStation-3",
+      "kind": "station",
+      "radius": 3,
+      "parent": "Sun",
+      "orbit": {
+        "a": 40,
+        "m0": 1.5708
+      }
+    },
+    {
+      "name": "MegaStation-4",
+      "kind": "station",
+      "radius": 3,
+      "parent": "Sun",
+      "orbit": {
+        "a": 40,
+        "m0": 4.7124
+      }
+    }
+  ],
   "belts": [
     {
       "prefix": "AST",

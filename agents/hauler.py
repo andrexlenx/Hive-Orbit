@@ -1,5 +1,5 @@
 """Hauler: it waits where it expects cargo, answers the calls of the miners and helps the ships
-without energy. On its way it brings the news of the station to the belt."""
+without energy. On its way it brings the news of the stations to the belt."""
 
 from __future__ import annotations
 
@@ -75,12 +75,12 @@ class Hauler(ShipAgent):
         self.enter(State.LISTENING)
         self._measure_way_home()
         listeners = self.in_range("miner", "hauler")
-        if listeners and self.need.tick >= 0:
-            self.send(Performative.INFORM, listeners, self.need)
+        for need in self.needs.values() if listeners else ():
+            self.send(Performative.INFORM, listeners, need)
 
     def _measure_way_home(self) -> None:
         hull = self.engine.scenario.hulls[self.hull]
-        trip = self.engine.estimate_trip(self.ship, self.model.station.body, self.rules.home_paces[1],
+        trip = self.engine.estimate_trip(self.ship, self.choose_home(), self.rules.home_paces[1],
                                          mass=hull.empty_mass + hull.capacity)
         if trip is not None:
             self.way_home = trip.energy
@@ -165,7 +165,7 @@ class Hauler(ShipAgent):
         cargo = min(self.capacity - self.load, action.cargo.amount)
         if handed > max(cargo, r.smallest_pickup):
             cargo = -handed
-        home, pace = self.model.station.body, r.home_paces[1]
+        home, pace = self.stations_by_wait(other)[0], r.home_paces[1]
         trip = e.estimate_meeting(self.ship, other, r.rescue_pace)
         theirs = trip and e.estimate_trip(other, home, pace, mass=s.mass[other] - cargo)
         ours = theirs and e.estimate_trip(other, home, pace, mass=s.mass[self.ship] + cargo)

@@ -14,7 +14,7 @@ export interface I18n {
   percent: (x: number) => string;
   bodyName: (name: string) => string;
   shipName: (hull: string, id: number) => string;
-  /** Of an agent, from the name it uses in the messages: "miner-3", or "station". */
+  /** Of an agent, from the name it uses in the messages: "miner-3", or the name of a station. */
   agentName: (agent: string) => string;
 }
 
@@ -34,7 +34,7 @@ export function createI18n(locale: string): I18n {
     shipName,
     agentName: (agent) => {
       const [, hull, number] = /^(.+)-(\d+)$/.exec(agent) ?? [];
-      return hull ? shipName(hull, Number(number) - 1) : t.kinds.station;
+      return hull && Object.hasOwn(t.hulls, hull) ? shipName(hull, Number(number) - 1) : bodyName(agent);
     },
   };
 }

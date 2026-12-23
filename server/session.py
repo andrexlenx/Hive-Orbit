@@ -13,10 +13,11 @@ import numpy as np
 from agents import HiveOrbit
 from agents.acl import Message
 from agents.rules import load_rules
+from agents.station import Station
 from physics import Trip
-from physics.scenario import WorldScaleTooSmall, list_scenarios
+from physics.scenario import InvalidStations, WorldScaleTooSmall, list_scenarios
 
-PROTOCOL_VERSION = 8
+PROTOCOL_VERSION = 9
 SPEEDS = (0.5, 1, 5, 20, 50)  # ticks per snapshot: below 1, some snapshots are skipped
 WORLD_SCALE_RANGE = (0.5, 100.0)
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner",
@@ -34,15 +35,16 @@ class InvalidCommand(ValueError):
 
 class Session:
     def __init__(self, scenario: str = "base", seed: int = 1, world_scale: float | None = None,
-                 fault_rate: float = 0.0) -> None:
+                 fault_rate: float = 0.0, stations: int = 1) -> None:
         self.fault_rate = fault_rate
         self.paused = False
         self.speed: float = 1
         self._due = 0.0  # part of a tick already waited for
-        self._start(scenario, seed, world_scale)
+        self._start(scenario, seed, world_scale, stations)
 
-    def _start(self, scenario: str, seed: int, world_scale: float | None) -> None:
-        self.model = HiveOrbit(scenario, seed, world_scale, load_rules(scenario, fault_rate=self.fault_rate))
+    def _start(self, scenario: str, seed: int, world_scale: float | None, stations: int) -> None:
+        rules = load_rules(scenario, fault_rate=self.fault_rate)
+        self.model = HiveOrbit(scenario, seed, world_scale, rules, stations)
         self.engine = self.model.engine
         self.seed = seed
 
@@ -78,6 +80,7 @@ class Session:
             "type": "init", "protocol": PROTOCOL_VERSION, "scenario": s.id,
             "scenarios": list_scenarios(), "speeds": SPEEDS, "seed": self.seed,
             "worldScale": s.world_scale, "minWorldScale": s.min_world_scale,
+            "stations": len(e.harbors), "maxStations": s.max_stations,
             "boundary": s.boundary, "bodies": bodies, "ring": ring,
             "ships": [self.ship(i) for i in range(len(e.ships))],
             "shipFields": SHIP_FIELDS,
@@ -101,13 +104,15 @@ class Session:
                 round(float(s.opening[i]), 3), int(s.partner[i]),
                 self.model.ships[i].state.value if i in self.model.ships else None,
             ])
-        environment, station = self.model.environment, self.model.station
-        metal, silicate = environment.stock
         return {"type": "snapshot", "tick": self.engine.tick, "paused": self.paused,
                 "speed": self.speed, "ships": rows,
                 "harvested": round(self.engine.harvested, 3), "power": round(self.engine.power(), 5),
-                "station": {"metal": round(float(metal), 3), "silicate": round(float(silicate), 3),
-                            "energy": round(environment.energy, 3), "goal": station.goal}}
+                "stations": [self.station(s) for s in self.model.stations.values()]}
+
+    def station(self, s: Station) -> dict[str, Any]:
+        metal, silicate = s.warehouse.stock
+        return {"body": s.body, "metal": round(float(metal), 3), "silicate": round(float(silicate), 3),
+                "energy": round(s.warehouse.energy, 3), "goal": s.goal}
 
     def message(self, m: Message, tick: int) -> dict[str, Any]:
         """A message between two agents, with the names of the FIPA standard."""
@@ -168,10 +173,12 @@ class Session:
         return [self.snapshot()]
 
     def _restart(self, d: dict[str, Any]) -> None:
-        """Omitted options keep their value; a new scenario starts at its own world scale."""
+        """Omitted options keep their value; a new scenario starts at its own world scale and
+        with one station."""
         current = self.engine.scenario
         scenario, seed = d.get("scenario", current.id), d.get("seed", self.seed)
         scale = d.get("worldScale", current.world_scale if scenario == current.id else None)
+        stations = d.get("stations", len(self.engine.harbors) if scenario == current.id else 1)
         if scenario not in list_scenarios():
             raise InvalidCommand("unknown_scenario")
         if type(seed) is not int or not 0 <= seed < 2**32:
@@ -179,7 +186,11 @@ class Session:
         low, high = WORLD_SCALE_RANGE
         if scale is not None and (type(scale) not in (int, float) or not low <= scale <= high):
             raise InvalidCommand("invalid_world_scale")
+        if type(stations) is not int:
+            raise InvalidCommand("invalid_stations")
         try:
-            self._start(scenario, seed, scale)
+            self._start(scenario, seed, scale, stations)
         except WorldScaleTooSmall as error:
             raise InvalidCommand("invalid_world_scale") from error
+        except InvalidStations as error:
+            raise InvalidCommand("invalid_stations") from error

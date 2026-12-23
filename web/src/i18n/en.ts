@@ -12,6 +12,7 @@ export const en = {
   scenario: "Scenario",
   scenarios: { base: "Base", planetary: "Planetary system" } as Record<string, string>,
   worldScale: "World scale",
+  stations: "Stations",
   languageLabel: "Language",
   pause: "Pause",
   resume: "Resume",
@@ -104,7 +105,7 @@ export const en = {
   others: (count: string) => `${count} more`,
   /** The communicative acts of FIPA-ACL. */
   performatives: {
-    cfp: "Call", propose: "Offer", refuse: "Refusal", "accept-proposal": "Accepted", "reject-proposal": "Rejected",
+    cfp: "Call", propose: "Proposal", refuse: "Refusal", "accept-proposal": "Accepted", "reject-proposal": "Rejected",
     request: "Request", agree: "Agreed", inform: "News", failure: "Failure", cancel: "Cancelled",
     "not-understood": "Not understood",
   } satisfies Record<Performative, string> as Record<Performative, string>,
@@ -115,15 +116,16 @@ export const en = {
     rescue: (ship: string) => `help ${ship}`,
     dock: (cargo: string) => `a terminal, with ${cargo} on board`,
     terminal: (number: string) => `terminal ${number}`,
+    fillArc: (first: string, last: string) => `slots ${first} to ${last} of the ring`,
     offer: (cargo: string, energy: string, tick: string) => `cargo ${cargo}, energy ${energy}, tick ${tick}`,
     handover: (cargo: string, energy: string, tick: string) => `hands over cargo ${cargo}, energy ${energy}, tick ${tick}`,
-    need: (metal: string, silicate: string, queue: string) => `missing: metal ${metal}, silicate ${silicate}; queue ${queue}`,
+    need: (station: string, metal: string, silicate: string, queue: string) => `${station} is missing: metal ${metal}, silicate ${silicate}; queue ${queue}`,
     siteReport: (count: string) => `sites known: ${count}`,
   },
   reasons: {
     "no-hold": "no room in the hold", "low-energy": "not enough energy", "no-route": "no route now",
     "not-worth-it": "not worth it", busy: "busy", gone: "the ship has left", late: "too late",
-    outbid: "another offer was better", "not-understood": "not understood",
+    outbid: "another offer was better", taken: "already taken by another station", "not-understood": "not understood",
   } satisfies Record<Reason, string> as Record<Reason, string>,
   events: {
     impact: (tick: string, ship: string, body: string) => `Tick ${tick}: ${ship} fell onto ${body}`,
@@ -136,6 +138,7 @@ export const en = {
     unknown_scenario: "This scenario does not exist.",
     invalid_seed: "The seed must be an integer between 0 and 2^32 − 1.",
     invalid_world_scale: "The world scale must be between 0.5 and 100.",
+    invalid_stations: "This scenario has no room for so many stations.",
   },
 };
 

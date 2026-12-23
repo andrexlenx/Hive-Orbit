@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -9,6 +10,7 @@ from mesa.datacollection import DataCollector
 
 from physics.ships import ShipStatus
 
+from .environment import Warehouse
 from .ship import State
 
 if TYPE_CHECKING:
@@ -31,16 +33,21 @@ def _status(status: ShipStatus):
     return lambda m: int(np.count_nonzero(m.engine.ships.status == status))
 
 
+def _stored(what: Callable[[Warehouse], float]):
+    """The total of all the stations."""
+    return lambda m: sum(what(w) for w in m.environment.warehouses.values())
+
+
 REPORTERS = {
     "tick": lambda m: m.engine.tick,
     "harvested": lambda m: m.engine.harvested,
     "power": lambda m: m.engine.power(),
     "collectors": _status(ShipStatus.INSTALLED),
-    "delivered": lambda m: float(m.environment.delivered.sum()),
-    "metal": lambda m: float(m.environment.stock[0]),
-    "silicate": lambda m: float(m.environment.stock[1]),
-    "energy": lambda m: m.environment.energy,
-    "recharged": lambda m: m.environment.recharged,
+    "delivered": _stored(lambda w: float(w.delivered.sum())),
+    "metal": _stored(lambda w: float(w.stock[0])),
+    "silicate": _stored(lambda w: float(w.stock[1])),
+    "energy": _stored(lambda w: w.energy),
+    "recharged": _stored(lambda w: w.recharged),
     "miners": _hull("miner"),
     "haulers": _hull("hauler"),
     "exploring": _in_state(State.EXPLORING),
@@ -55,6 +62,8 @@ REPORTERS = {
     "unanswered": _calls("transport unanswered"),
     "lapsed": _calls("transport lapsed"),
     "rescued": _calls("rescue served"),
+    "arcs": _calls("arc agreed"),
+    "arcs_refused": _calls("arc refused"),
     "messages": lambda m: m.network.sent.total(),
 }
 

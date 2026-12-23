@@ -84,12 +84,12 @@ def test_the_browser_sees_the_ring_grow(session):
     assert {"arrival", "docking", "transfer", "built", "installed", "opened"} <= kinds
     assert len({m["ringSlot"] for m in messages if m["type"] == "route"}) > 1
     last = messages[-1]
-    assert last["power"] > 0 and last["harvested"] > 0 and last["station"].keys() == {"metal", "silicate", "energy", "goal"}
+    assert last["power"] > 0 and last["harvested"] > 0 and [s["body"] for s in last["stations"]] == [1]
 
 
 def test_the_browser_hears_the_agents(session):
     s, messages = session
-    names = {a.name for a in s.model.ships.values()} | {"station"}
+    names = {a.name for a in s.model.ships.values()} | {"MegaStation"}
     heard = [m["message"] for m in messages if m["type"] == "message"]
     assert {"cfp", "propose", "inform"} <= {m["performative"] for m in heard}
     assert all({m["sender"], *m["receiver"]} <= names for m in heard)
@@ -122,6 +122,15 @@ def test_restart_keeps_the_world_scale_only_within_a_scenario():
     assert s.command({"command": "restart", "scenario": "planetary"})[0]["worldScale"] == default
 
 
+def test_restart_changes_the_number_of_stations():
+    s = Session()
+    init, snapshot = s.command({"command": "restart", "stations": 3})[:2]
+    stations = [i for i, b in enumerate(init["bodies"]) if b["kind"] == "station"]
+    assert init["stations"] == 3 <= init["maxStations"] and [x["body"] for x in snapshot["stations"]] == stations
+    assert s.command({"command": "restart", "seed": 2})[0]["stations"] == 3
+    assert s.command({"command": "restart", "scenario": "planetary"})[0]["stations"] == 1
+
+
 def test_a_scale_too_small_for_the_scenario_changes_nothing():
     s = Session("planetary")
     engine = s.engine
@@ -138,6 +147,9 @@ def test_a_scale_too_small_for_the_scenario_changes_nothing():
     ({"command": "pause", "value": 1}, "invalid_command"),
     ({"command": "restart", "scenario": "../secret"}, "unknown_scenario"),
     ({"command": "restart", "seed": -1}, "invalid_seed"),
+    ({"command": "restart", "stations": 0}, "invalid_stations"),
+    ({"command": "restart", "stations": 99}, "invalid_stations"),
+    ({"command": "restart", "stations": 2.0}, "invalid_stations"),
     ({"command": "restart", "seed": True}, "invalid_seed"),
     ({"command": "restart", "worldScale": 0}, "invalid_world_scale"),
     ({"command": "restart", "worldScale": "8"}, "invalid_world_scale"),

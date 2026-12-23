@@ -117,6 +117,14 @@ export function App() {
                 {scales.map((s) => <option key={s} value={s}>{number(s, Number.isInteger(s) ? 0 : 1)}×</option>)}
               </select>
             </label>
+            {init.maxStations > 1 && (
+              <label>
+                {t.stations}
+                <select value={init.stations} onChange={(e) => send({ command: "restart", stations: Number(e.target.value) })}>
+                  {Array.from({ length: init.maxStations }, (_, k) => <option key={k} value={k + 1}>{number(k + 1)}</option>)}
+                </select>
+              </label>
+            )}
             <div className="row">
               <button onClick={() => send({ command: "pause", value: !paused })}>{paused ? t.resume : t.pause}</button>
               <div className="group" role="group" aria-label={t.speed}>
@@ -199,20 +207,25 @@ function shipStatus(s: DrawnShip, init: Init, { t, bodyName, shipName, percent }
 function agentOf(selection: Selection, init: Init): string | null {
   if (!selection) return null;
   if (selection.type === "ship") return `${init.ships[selection.id]?.hull}-${selection.id + 1}`;
-  return init.bodies[selection.id]?.kind === "station" ? "station" : null;
+  const body = init.bodies[selection.id];
+  return body?.kind === "station" ? body.name : null;
 }
 
-function contentText(c: Content, { t, number, percent, bodyName, agentName }: I18n): string {
+function contentText(c: Content, init: Init, { t, number, percent, bodyName, agentName }: I18n): string {
   const amount = (x: { metal: number; silicate: number }) => number(x.metal + x.silicate, 1);
   if ("action" in c) {
     switch (c.action) {
       case "pick-up": return t.contents.pickUp(amount(c.cargo), bodyName(c.asteroid));
       case "rescue": return t.contents.rescue(agentName(c.ship));
       case "dock": return t.contents.dock(amount(c.cargo));
+      case "fill-arc": {
+        const slots = init.ring?.slotCount ?? 1; // the arc can go past the last one
+        return t.contents.fillArc(number(c.first + 1), number(((c.first + c.slots - 1) % slots) + 1));
+      }
     }
   }
   if ("predicate" in c) {
-    return c.predicate === "need" ? t.contents.need(percent(c.metal), percent(c.silicate), number(c.queue))
+    return c.predicate === "need" ? t.contents.need(bodyName(c.station), percent(c.metal), percent(c.silicate), number(c.queue))
       : t.contents.siteReport(number(c.sites.length));
   }
   switch (c.concept) {
@@ -241,7 +254,7 @@ function Messages({ world, selection, i18n }: { world: World | null; selection: 
         {latest.map(({ tick, message: m }) => (
           <li key={m["reply-with"]}>
             <span className="muted">{number(tick)} · {agentName(m.sender)} → {listeners(m.receiver)}</span>
-            <span><b className={m.performative}>{m.performative === "inform" && m.protocol ? t.done : t.performatives[m.performative]}</b> {contentText(m.content, i18n)}</span>
+            <span><b className={m.performative}>{m.performative === "inform" && m.protocol ? t.done : t.performatives[m.performative]}</b> {contentText(m.content, world.init, i18n)}</span>
           </li>
         ))}
       </ol>
@@ -266,9 +279,12 @@ function Details({ init, frame, selection, beacon, following, i18n, onFollow }: 
     if (b.kind === "station") {
       const count = (status: number) => number(frame.ships.filter((s) => s.parkedAt === selection.id && s.status === status).length);
       rows.push([t.waitingShips, count(SHIP_STATUS.parked)], [t.dockedShips, count(SHIP_STATUS.docked)]);
-      const { metal, silicate, energy, goal } = frame.station;
-      rows.push([t.metal, number(metal, 1)], [t.silicate, number(silicate, 1)], [t.storedEnergy, number(energy, 1)]);
-      if (goal) rows.push([t.nextShip, t.hulls[goal] ?? goal]);
+      const station = frame.stations.find((s) => s.body === selection.id);
+      if (station) {
+        const { metal, silicate, energy, goal } = station;
+        rows.push([t.metal, number(metal, 1)], [t.silicate, number(silicate, 1)], [t.storedEnergy, number(energy, 1)]);
+        if (goal) rows.push([t.nextShip, t.hulls[goal] ?? goal]);
+      }
     }
     if (beacon) {
       rows.push([t.grade, percent(beacon.grade)], [t.remaining, percent(beacon.remaining)],

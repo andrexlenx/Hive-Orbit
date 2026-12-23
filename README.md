@@ -4,7 +4,7 @@ Project for the teaching "Artifical And Swarm Intelligence"
 
 Multi-agent simulation in space: autonomous ships mine asteroids and build a Dyson swarm, with no central coordinator.
 
-Miners look for ore, Haulers collect it, and the MegaStation turns it into collectors for the Dyson ring. Each one decides by itself and talks to the others with FIPA-ACL messages. A physics engine moves everything: orbits, gravity, guidance, docking, landing. The browser shows it on a map.
+Miners look for ore, Haulers collect it, and the MegaStations turn it into collectors for the Dyson ring. Each one decides by itself and talks to the others with FIPA-ACL messages. A physics engine moves everything: orbits, gravity, guidance, docking, landing. The browser shows it on a map.
 
 ## Getting started
 
@@ -21,7 +21,7 @@ python -m server
 
 The first run takes a few seconds more: Numba compiles the heaviest loops of the engine and keeps the result.
 
-Then open http://localhost:8000. Use `--scenario planetary` to start with planets and moons, and `--fault-rate 0.0003` to break a battery now and then, so that there are derelicts to recover.
+Then open http://localhost:8000. Use `--scenario planetary` to start with planets and moons, `--stations 3` to have three MegaStations instead of one, and `--fault-rate 0.0003` to break a battery now and then, so that there are derelicts to recover.
 
 To work on the interface, keep `python -m server` running and start `npm --prefix web run dev`.
 
@@ -58,10 +58,11 @@ Inside `agents/`:
 | Module | Contents |
 | --- | --- |
 | `acl`, `ontology` | FIPA-ACL messages, and what they can be about |
-| `network` | short-range radio |
+| `network` | short-range radio, and the bridges between the stations |
 | `contract_net` | who calls for proposals and chooses one |
+| `arcs` | how the stations share the Dyson ring |
 | `rules` | every number that the agents use |
-| `environment` | deposits, beacons, warehouse of the station |
+| `environment` | deposits, beacons, warehouses of the stations |
 | `agent`, `ship` | what all agents, and all ships, have in common |
 | `miner`, `hauler`, `collector`, `station` | the four kinds of agent |
 | `model`, `metrics` | the Mesa model and what it measures |
@@ -76,28 +77,39 @@ At each tick the messages of the last one are delivered, all agents perceive the
 | --- | --- |
 | Miner | explores or goes back to a site it knows, with a probability that grows with the richest one it knows. It digs, calls a Hauler before its hold is full, and leaves when the site is poor in comparison with the others it knows |
 | Hauler | waits where it has heard of cargo, answers the calls with an offer or a reason to refuse, and helps the ships without energy when it is worth it: it takes their cargo or, if its own hold is full, hands over part of it and goes on collecting |
-| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship. A long queue holds back new ships, and the energy for a collector comes before the recharges |
-| Collector | chooses a slot, better if beside other collectors, and stays there |
+| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship. A long queue holds back new ships, and the energy for a collector comes before the recharges. With the other stations it agrees on the arc of the ring for its next collector |
+| Collector | chooses a slot, better if beside other collectors, and stays there. With more than one station, it chooses in the arc that they have agreed on |
 
-What they say follows three FIPA standards: ACL messages ([SC00061G](http://www.fipa.org/specs/fipa00061/)), Contract Net ([SC00029H](http://www.fipa.org/specs/fipa00029/)) and Request ([SC00026H](http://www.fipa.org/specs/fipa00026/)).
+What they say follows four FIPA standards: ACL messages ([SC00061G](http://www.fipa.org/specs/fipa00061/)), Contract Net ([SC00029H](http://www.fipa.org/specs/fipa00029/)), Request ([SC00026H](http://www.fipa.org/specs/fipa00026/)) and Propose ([SC00036H](http://www.fipa.org/specs/fipa00036/)).
 
 | Conversation | Messages |
 | --- | --- |
 | transport of cargo, rescue | `cfp`, then `propose` or `refuse`, then `accept-proposal` or `reject-proposal`, then `inform` or `failure`; `cancel` if it is no longer needed |
 | a terminal at the station | `request`, `agree`, then `inform` with the terminal, or `failure` |
+| an arc of the ring, between stations | `propose`, then `accept-proposal` or `reject-proposal`, then `inform` when the collector has left; `cancel` if the station gives up |
 | news | `inform`: what the station needs and how long its queue is, and the sites known by the ships that wait there |
 
-Agents also talk without messages, as ants do: a Miner writes how rich its site is on a beacon, which stays there for whoever passes by. A message only reaches those within `communication_radius`, one tick later, and the sender does not know who has heard it.
+Agents also talk without messages, as ants do: a Miner writes how rich its site is on a beacon, which stays there for whoever passes by. A message only reaches those within `communication_radius`, one tick later, and the sender does not know who has heard it. Only the stations have bridges that reach each other from any distance.
 
 Rich deposits are rare (`rarity`), so it pays to share the news about them.
 
 On the map a line joins those who are talking. The panel of the messages shows the latest ones, or those of the ship or station you select.
+
+## More than one station
+
+`--stations`, or the menu in the browser, sets how many MegaStations there are: up to four, in the places that the scenario lists under `more_stations`. They share the initial ships and stock, so more stations do not start richer.
+
+- **Ships** belong to no station. Each one goes where it expects to be served first: the time of the trip, plus the queue in the latest news it has.
+- **Energy** of the ring goes to all the stations in equal parts. Each one has its own warehouse for the rest.
+- **Slots**: before it builds a collector, a station proposes an arc of `arc_slots` slots to the others, who refuse if it overlaps with their own. If two propose the same slots in the same tick, the one that has built fewer collectors comes first, then the name decides. An arc is for one collector, because the ring turns faster than the stations and no part of it stays near any of them.
+- With one station there is nobody to agree with, and the collector chooses in the whole ring.
 
 ## Experiments
 
 ```sh
 python -m agents --seeds 1-6 --ticks 10000                       # one line for each seed, and the mean
 python -m agents --set transport=false --csv no-transport.csv    # the same without the Contract Net
+python -m agents --stations 3                                    # with three stations
 ```
 
 `--set` changes a rule of `agents/rules.py`: `transport`, `beacons`, `reports`, `fault_rate`, `dig_rate` and all the others. The CSV holds the metrics every 50 ticks. A scenario can change them too, under `"agents"` in its file. The same seed always gives the same simulation.
