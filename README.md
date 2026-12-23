@@ -135,7 +135,7 @@ engine.go_to(ship, target, pace=0.4)                 # leaves
 - `target` is the index of an asteroid or a station. The ship stops beside it and then moves with it.
 - An asteroid has few mining sites, `engine.sites(asteroid)`. Only the ships that land take one: a Hauler can wait there in any case.
 - `pace` is the share of the thrust to use, from 0 to 1. Slower trips cost less energy.
-- The path goes around stars, planets, moons and asteroids, wherever they will be during the trip. Both calls return `None` when no route exists at that moment, for example because another asteroid covers the target.
+- The path goes around stars, planets, moons and asteroids, wherever they will be during the trip. Both calls return `None` when no route exists at that moment, for example because another asteroid covers the target. A ship that leaves an asteroid stays clear of the others that wait there, if needed by climbing over them.
 - Ships keep clear of each other by themselves: each one looks 40 ticks ahead and moves aside a little. This costs time and energy. Hulls that still touch never overlap, and a `contact` event reports it.
 
 ## Landing

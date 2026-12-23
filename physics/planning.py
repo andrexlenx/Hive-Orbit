@@ -186,20 +186,30 @@ class Planning:
             legs.append(self.planner.absolute(out, here, tick))
             if harbor.bay == ship and not self.lane_clear(ship, here, legs[0].pos):
                 return None  # the lane of the bay crosses the inner circle
-        elif resting and self._needs_lane(ship, here):
-            up = s.offset[ship] * (self.planner.hover_distance(here, s.radius[ship]) / np.linalg.norm(s.offset[ship]))
-            legs.append(self.planner.absolute(line(s.offset[ship], up, pace * max_acc, assisted=False), here, tick))
-            if not self.lane_clear(ship, here, legs[0].pos):
-                return None  # another one is leaving from here
         if legs:
             p, v, tick = legs[0].pos[-1], legs[0].vel[-1], tick + legs[0].duration
         beside = np.array(list(w.berths(here, w.company(ship)).values())).reshape(-1, 2) if resting else None
-        found = self.planner.plan(
-            p, v, tick, target, max_acc, pace, s.radius[ship], w.scenario.boundary,
-            start_body=here if resting else -1, beside=beside,
-            occupied=w.occupied(ship),
-        )
-        if found is None:
+        climbs = [0.0]  # distances from the centre of an asteroid at which the flight can start, 0 from where it is
+        if resting and here not in w.harbors:
+            climbs = [self.planner.hover_distance(here, s.radius[ship]) if self._needs_lane(ship, here) else 0.0]
+            if len(beside):  # if others are in the way, over them
+                climbs.append(self.planner.passing_distance(here, s.radius[ship]))
+        for height in climbs:
+            if height > 0:
+                up = s.offset[ship] * (height / np.linalg.norm(s.offset[ship]))
+                climb = line(s.offset[ship], up, pace * max_acc, assisted=False)
+                legs = [self.planner.absolute(climb, here, w.tick)]
+                if not self.lane_clear(ship, here, legs[0].pos):
+                    return None  # another one is leaving from here
+                p, v, tick = legs[0].pos[-1], legs[0].vel[-1], w.tick + legs[0].duration
+            found = self.planner.plan(
+                p, v, tick, target, max_acc, pace, s.radius[ship], w.scenario.boundary,
+                start_body=here if resting else -1, beside=beside,
+                occupied=w.occupied(ship),
+            )
+            if found is not None:
+                break
+        else:
             return None
         flight, offset = found
         legs += flight

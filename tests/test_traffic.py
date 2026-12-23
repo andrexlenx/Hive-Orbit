@@ -162,3 +162,22 @@ def test_recovery_of_a_derelict():
     while e.trips:
         assert all(ev.kind in ("exchange", "arrival") for ev in e.step())
     assert e.ships.body[lost] == e.ships.body[helper] == station
+
+
+def test_a_ship_leaves_an_asteroid_without_going_through_the_ones_that_wait_there():
+    """It would end up stuck between them and the asteroid, and burn its battery there."""
+    e = engine()
+    rock, *others = asteroids(e)
+    size = e.bodies.radius[rock]
+    crowd = [e.add_parked_ship("hauler", rock, k * 3.0 / size) for k in range(-2, 3)]
+    ship, over = crowd[2], 0
+    for target in others[:40]:
+        trip = e.estimate_trip(ship, target, 0.6)
+        if trip is None:
+            continue
+        ticks = np.arange(trip.duration + 1.0)
+        for other in crowd[:2] + crowd[3:]:
+            there = e.bodies.attached(e.ships.offset[other], ticks, rock)[0]
+            assert np.linalg.norm(trip.pos - there, axis=1).min() > 1.9
+        over += trip.guided[0]
+    assert over >= 5  # some climb first, and fly over the others
