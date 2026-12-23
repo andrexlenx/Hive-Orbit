@@ -19,7 +19,6 @@ BRAKE_RESERVE = 1.15  # energy kept for the emergency brake, as a multiple of wh
 class Control:
     def __init__(self, world: World) -> None:
         self.world = world
-        self._ahead: dict[int, Vectors] = {}  # positions of the asteroids at the next ticks
 
     def guide(self) -> list[Event]:
         """Turn plans, avoidance and emergency brakes into thrust, and spend its energy."""
@@ -101,7 +100,7 @@ class Control:
         # asteroids and stations count too, or a ship could be pushed against one: they do
         # not move aside, and their size leaves alone the ships that follow their plan
         a = w.asteroids
-        rocks = np.stack([self._asteroid_positions(w.tick + int(k)) for k in SAMPLES])
+        rocks = w.bodies.state(w.tick + SAMPLES, a)[0]
         size = w.bodies.keep_out_radius[a] - MARGIN - 0.1
         push = np.zeros((len(s), 2))
         push[here] = avoidance(
@@ -111,12 +110,3 @@ class Control:
             np.concatenate([index[s.partner[here]], np.full(len(a), -1)]),
         )[: len(here)]
         return push
-
-    def _asteroid_positions(self, tick: int) -> Vectors:
-        """Every tick needs the same few moments of the ones before it, plus one."""
-        w = self.world
-        if tick not in self._ahead:
-            for old in [k for k in self._ahead if k < w.tick]:
-                del self._ahead[old]
-            self._ahead[tick] = w.bodies.state(float(tick), w.asteroids)[0]
-        return self._ahead[tick]

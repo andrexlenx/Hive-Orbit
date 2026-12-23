@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from . import kernels
 from .geometry import closest
 from .orbits import Vectors
 
@@ -19,20 +20,6 @@ LOOKAHEAD = 40
 STEP = 4
 MARGIN = 0.7  # free space wanted between two hulls
 SAMPLES = np.arange(0, LOOKAHEAD + 1, STEP)
-
-
-def _pairs(
-    centre: Vectors, reach: NDArray[np.float64], active: NDArray[np.bool_]
-) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-    """Pairs i < j of discs that touch, when at least one of the two is active."""
-    a = np.flatnonzero(active)
-    d = centre[a, None] - centre[None]
-    k, j = np.nonzero(np.einsum("ijc,ijc->ij", d, d) < (reach[a, None] + reach[None]) ** 2)
-    i = a[k]
-    once = (i < j) | ((i > j) & ~active[j])  # two active discs find each other twice
-    i, j = np.minimum(i, j)[once], np.maximum(i, j)[once]
-    order = np.lexsort((j, i))
-    return i[order], j[order]
 
 
 def avoidance(
@@ -46,7 +33,7 @@ def avoidance(
     push = np.zeros(future.shape[1:])
     middle = future[len(SAMPLES) // 2]
     reach = np.linalg.norm(future - middle, axis=-1).max(axis=0) + radius + MARGIN / 2
-    i, j = _pairs(middle, reach, yields)
+    i, j = kernels.touching(middle, reach, yields)
     keep = (partner[i] != j) & (partner[j] != i)
     i, j = i[keep], j[keep]
     if i.size == 0:
@@ -89,7 +76,7 @@ def separate(
     each other. Contacts absorb the energy of the impact.
     """
     step = pos - before
-    i, j = _pairs((before + pos) / 2, np.linalg.norm(step, axis=1) / 2 + radius, movable)
+    i, j = kernels.touching((before + pos) / 2, np.linalg.norm(step, axis=1) / 2 + radius, movable)
     keep = (partner[i] != j) & (partner[j] != i)
     contacts = []
     for a, b in zip(i[keep].tolist(), j[keep].tolist(), strict=True):
