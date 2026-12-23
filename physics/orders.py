@@ -120,7 +120,8 @@ class Orders:
         beside = s.status[ship] == ShipStatus.PARKED and s.partner[ship] == other and ship not in w.trips
         if not beside or not (derelict or w.on_asteroid(other)):
             return False
-        if not (0 <= energy <= s.energy[ship] + EPS and 0 <= cargo <= min(w.hold(ship), w.cargo(other)) + EPS):
+        most = min(w.hold(ship), w.cargo(other)) if cargo > 0 else min(w.hold(other), w.cargo(ship))
+        if not (0 <= energy <= s.energy[ship] + EPS and abs(cargo) <= most + EPS):
             return False
         s.energy[ship] = max(s.energy[ship] - energy, 0.0)
         received = energy * w.scenario.parameters.transfer_efficiency

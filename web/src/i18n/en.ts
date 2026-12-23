@@ -116,7 +116,8 @@ export const en = {
     dock: (cargo: string) => `a terminal, with ${cargo} on board`,
     terminal: (number: string) => `terminal ${number}`,
     offer: (cargo: string, energy: string, tick: string) => `cargo ${cargo}, energy ${energy}, tick ${tick}`,
-    need: (metal: string, silicate: string) => `missing: metal ${metal}, silicate ${silicate}`,
+    handover: (cargo: string, energy: string, tick: string) => `hands over cargo ${cargo}, energy ${energy}, tick ${tick}`,
+    need: (metal: string, silicate: string, queue: string) => `missing: metal ${metal}, silicate ${silicate}; queue ${queue}`,
     siteReport: (count: string) => `sites known: ${count}`,
   },
   reasons: {

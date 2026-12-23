@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
+from numpy.typing import NDArray
 
 from .acl import Message, Protocol
 from .contract_net import Initiator
@@ -22,6 +23,7 @@ class Miner(ShipAgent):
         self.threshold = model.rng.uniform(*self.rules.explore_threshold)
         self.transport = Initiator(self, "transport", lambda o: o.arrival)
         self.called = -self.rules.call_interval
+        self.poor = 0.0  # yield below which a site is not worth it
         self.way_home = 0.0  # energy to go home with this load
 
     # --- where to dig ------------------------------------------------------------------------
@@ -31,27 +33,39 @@ class Miner(ShipAgent):
         c, site = self.environment.spectral_class(asteroid), self.sites.get(asteroid)
         useful = 0.3 + 0.7 * (c.metal * self.need.metal + (1 - c.metal) * self.need.silicate)
         if site is None:
-            return c.expected_grade * useful
+            return self.rules.expected_grade(c) * useful
         age = self.tick - site.tick
         return site.grade * site.remaining * useful * float(np.exp(-age / self.rules.news_lifetime))
 
     def choose_site(self) -> bool:
         """Exploit with a probability that grows with the best site known (a response threshold),
-        then draw a few candidates as ants do, and leave for the best one that is in reach."""
-        r, rng, here = self.rules, self.model.rng, self.body
+        then draw a few candidates as ants do, and leave for the best one that is in reach. If
+        there is none, because others are already there, look elsewhere: a miner that waits at
+        a terminal for a place blocks everybody."""
+        r, here = self.rules, self.body
+        self._compare_sites()
         near = 1 / (1 + self.distances() / r.near)
-        others = [k for k, a in enumerate(self.environment.asteroids.tolist()) if a != here]
-        value = np.array([self.value(a) for a in self.environment.asteroids.tolist()])
-        known = [k for k in others if self._worth_a_visit(int(self.environment.asteroids[k]))]
-        unknown = [k for k in others if int(self.environment.asteroids[k]) not in self.sites]
+        asteroids = self.environment.asteroids.tolist()
+        value = np.array([self.value(a) for a in asteroids])
+        others = [k for k, a in enumerate(asteroids) if a != here]
+        known = [k for k in others if self._worth_a_visit(asteroids[k])]
+        unknown = [k for k in others if asteroids[k] not in self.sites]
         best = max((value[k] for k in known), default=0.0)
-        exploit = bool(known) and rng.random() < best**2 / (best**2 + self.threshold**2)
-        if not unknown:
-            exploit = bool(known)
-        pool = known if exploit else unknown or others
-        weight = value**r.exploit_exponent * near if exploit else value * near**2
+        exploit = bool(known) and self.model.rng.random() < best**2 / (best**2 + self.threshold**2)
+        visit = (State.TO_SITE, known, value**r.exploit_exponent * near)
+        explore = (State.EXPLORING, unknown, value * near**2)
+        anywhere = (State.EXPLORING, others, value * near**2)
+        first, second = (visit, explore) if exploit or not unknown else (explore, visit)
+        for state, pool, weight in (first, second, anywhere):
+            if pool and self._leave_for(pool, value, weight):
+                self.enter(state)
+                return True
+        return False
+
+    def _leave_for(self, pool: list[int], value: NDArray[np.float64], weight: NDArray[np.float64]) -> bool:
+        r = self.rules
         chances = weight[pool] / weight[pool].sum()
-        drawn = rng.choice(pool, min(r.candidates, np.count_nonzero(chances)), replace=False, p=chances)
+        drawn = self.model.rng.choice(pool, min(r.candidates, np.count_nonzero(chances)), replace=False, p=chances)
         trips = []
         for k in drawn.tolist():
             a = int(self.environment.asteroids[k])
@@ -59,14 +73,11 @@ class Miner(ShipAgent):
                                    r.miner_reserve * self.battery, r.paces)
             if trip is not None:
                 trips.append((value[k] / trip.energy, trip))
-        if not trips or self.engine.start(max(trips, key=lambda t: t[0])[1]) is None:
-            return False
-        self.enter(State.TO_SITE if exploit else State.EXPLORING)
-        return True
+        return bool(trips) and self.engine.start(max(trips, key=lambda t: t[0])[1]) is not None
 
     def _worth_a_visit(self, asteroid: int) -> bool:
         site = self.sites.get(asteroid)
-        return site is not None and site.grade * site.remaining > 1.5 * self.rules.exhausted
+        return site is not None and site.grade * site.remaining > 1.5 * self.poor
 
     # --- on the ground -----------------------------------------------------------------------
 
@@ -76,10 +87,19 @@ class Miner(ShipAgent):
         self._look_around()
 
     def _look_around(self) -> None:
-        """Update the beacon and the cost of the way home."""
+        """Update the beacon, what it expects elsewhere and the cost of the way home."""
         self._mark(self.load)
+        self._compare_sites()
         trip = self.engine.estimate_trip(self.ship, self.model.station.body, self.rules.home_paces[1])
         self.way_home = self.rules.miner_reserve * self.battery if trip is None else trip.energy
+
+    def _compare_sites(self) -> None:
+        """A site is poor in comparison with the others (the marginal value theorem of foraging):
+        when the best ones run out, the ones left behind are worth a visit again."""
+        r, e = self.rules, self.environment
+        yields = [site.grade * site.remaining if (site := self.sites.get(a)) else r.expected_grade(e.spectral_class(a))
+                  for a in e.asteroids.tolist()]
+        self.poor = max(r.poor * sum(yields) / len(yields), r.poorest)
 
     def _mark(self, waiting: float) -> None:
         a = self.body
@@ -121,7 +141,7 @@ class Miner(ShipAgent):
             return
         elif self.state == State.FULL and self.tick - self.since > r.self_delivery * r.transport:
             self._leave()
-        elif grade * remaining < r.exhausted:
+        elif grade * remaining < self.poor:
             if self.load > self.capacity / 2 or self.energy < r.miner_reserve * self.battery + r.home_margin:
                 self._leave()
             else:

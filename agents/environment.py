@@ -21,7 +21,7 @@ class Environment:
         self.asteroids = np.array([i for i, b in enumerate(bodies) if b.kind == "asteroid"], dtype=np.int64)
         self.names = {b.name: i for i, b in enumerate(bodies)}
         # hidden until somebody digs there
-        self._grade = {a: float(rng.uniform(*self.spectral_class(a).grades)) for a in self.asteroids.tolist()}
+        self._grade = {a: rules.grade(self.spectral_class(a), float(rng.random())) for a in self.asteroids.tolist()}
         self._initial = {a: rules.ore_per_area * (bodies[a].radius / k) ** 2 for a in self.asteroids.tolist()}
         self._left = dict(self._initial)
         self.beacons: dict[int, Site] = {}  # by asteroid: they stay when the miner leaves
@@ -29,6 +29,7 @@ class Environment:
         self._on_board: dict[int, NDArray[np.float64]] = {}  # materials in the hold, by ship
         self.stock = np.array([float(rules.stock[m]) for m in MATERIALS])
         self.energy = float(rules.stock["energy"])
+        self.saved = 0.0  # part of the energy that the station keeps for what it builds
         self.delivered = np.zeros(len(MATERIALS))
         self.recharged = 0.0  # energy given to the ships so far
 
@@ -66,10 +67,11 @@ class Environment:
 
     def exchange(self, ship: int, other: int, energy: float, cargo: float) -> bool:
         """The same as `Engine.exchange`, for the materials as well."""
-        amount = self.engine.cargo(other)
+        giver = other if cargo > 0 else ship
+        amount = self.engine.cargo(giver)
         if not self.engine.exchange(ship, other, energy, cargo):
             return False
-        moved = self._on_board.get(other, np.zeros(len(MATERIALS))) * (cargo / amount if amount > 0 else 0.0)
+        moved = self._on_board.get(giver, np.zeros(len(MATERIALS))) * (cargo / amount if amount > 0 else 0.0)
         self._add(other, -moved)
         self._add(ship, moved)
         return True
@@ -95,7 +97,8 @@ class Environment:
     def recharge(self, ship: int) -> None:
         """One tick of recharge, if the station has energy."""
         s = self.engine.ships
-        part = min(self.rules.recharge_rate, float(s.energy_capacity[ship] - s.energy[ship]), self.energy)
+        part = min(self.rules.recharge_rate, float(s.energy_capacity[ship] - s.energy[ship]),
+                   self.energy - self.saved)
         if part > 0 and self.engine.recharge(ship, part):
             self.energy -= part
             self.recharged += part
