@@ -38,6 +38,14 @@ def test_speed_and_pause():
     assert s.advance() == []
 
 
+def test_half_speed_advances_every_other_time():
+    s = Session()
+    assert 0.5 in s.init()["speeds"]
+    assert s.command({"command": "speed", "value": 0.5})[0]["speed"] == 0.5
+    ticks = [[m["tick"] for m in s.advance() if m["type"] == "snapshot"] for _ in range(6)]
+    assert ticks == [[], [1], [], [2], [], [3]]
+
+
 @pytest.fixture(scope="module")
 def session():
     """A session that has run long enough for the first collectors, and all it has said."""

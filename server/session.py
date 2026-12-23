@@ -17,7 +17,7 @@ from physics import Trip
 from physics.scenario import WorldScaleTooSmall, list_scenarios
 
 PROTOCOL_VERSION = 8
-SPEEDS = (1, 5, 20, 50)  # ticks per snapshot
+SPEEDS = (0.5, 1, 5, 20, 50)  # ticks per snapshot: below 1, some snapshots are skipped
 WORLD_SCALE_RANGE = (0.5, 100.0)
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner",
                "state")
@@ -37,7 +37,8 @@ class Session:
                  fault_rate: float = 0.0) -> None:
         self.fault_rate = fault_rate
         self.paused = False
-        self.speed = 1
+        self.speed: float = 1
+        self._due = 0.0  # part of a tick already waited for
         self._start(scenario, seed, world_scale)
 
     def _start(self, scenario: str, seed: int, world_scale: float | None) -> None:
@@ -126,11 +127,16 @@ class Session:
                 "ringSlot": trip.ring_slot, "arrival": trip.arrival, "points": points}
 
     def advance(self) -> list[dict[str, Any]]:
-        """Advance by `speed` ticks. Produces no messages while paused."""
+        """Advance by `speed` ticks. Produces no messages while paused, or while a tick is not due yet."""
         if self.paused:
             return []
+        self._due += self.speed
+        ticks = int(self._due)
+        self._due -= ticks
+        if ticks == 0:
+            return []
         messages: list[dict[str, Any]] = []
-        for _ in range(self.speed):
+        for _ in range(ticks):
             tick = self.engine.tick
             self.model.step()
             events = self.model.events
@@ -153,7 +159,7 @@ class Session:
             case "pause" if isinstance(d.get("value"), bool):
                 self.paused = d["value"]
             case "speed" if d.get("value") in SPEEDS:
-                self.speed = int(d["value"])
+                self.speed, self._due = SPEEDS[SPEEDS.index(d["value"])], 0.0
             case "restart":
                 self._restart(d)
                 return self.hello()

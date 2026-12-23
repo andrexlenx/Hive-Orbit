@@ -219,12 +219,23 @@ export class Scene {
     this.zoom = this.minZoom() * 2;
   }
 
+  /** When the view follows something, it goes on with the new selection. */
+  select(s: Selection): void {
+    this.selection = s;
+    this.following &&= s !== null;
+    if (this.following) this.zoom = Math.min(this.zoom, this.zoomFor(s!, 3)); // a planet after a ship must fit
+  }
+
   zoomToSelection(): void {
-    const s = this.selection;
-    if (!this.world || !s) return;
-    const r = s.type === "body" ? this.world.init.bodies[s.id]!.radius : SHIP_LENGTH;
-    this.zoom = Math.min(MAX_ZOOM, Math.min(this.app.screen.width, this.app.screen.height) / (r * 8));
+    if (!this.world || !this.selection) return;
+    this.zoom = this.zoomFor(this.selection, 8);
     this.following = true;
+  }
+
+  /** The zoom at which the screen is as wide as `radii` times the radius of something. */
+  private zoomFor(s: NonNullable<Selection>, radii: number): number {
+    const r = s.type === "body" ? this.world!.init.bodies[s.id]!.radius : SHIP_LENGTH;
+    return Math.min(MAX_ZOOM, Math.min(this.app.screen.width, this.app.screen.height) / (r * radii));
   }
 
   private minZoom(): number {

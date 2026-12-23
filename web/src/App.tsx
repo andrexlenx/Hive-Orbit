@@ -35,7 +35,7 @@ export function App() {
   useEffect(() => {
     let alive = true, lastPanel = 0;
     const select = (s: Selection) => {
-      if (scene.current) { scene.current.selection = s; scene.current.following = false; }
+      scene.current?.select(s);
       setSelection(s);
     };
     const receive = (m: Message) => {
@@ -121,7 +121,7 @@ export function App() {
               <button onClick={() => send({ command: "pause", value: !paused })}>{paused ? t.resume : t.pause}</button>
               <div className="group" role="group" aria-label={t.speed}>
                 {init.speeds.map((v) => (
-                  <button key={v} aria-pressed={v === speed} onClick={() => send({ command: "speed", value: v })}>{v}×</button>
+                  <button key={v} aria-pressed={v === speed} onClick={() => send({ command: "speed", value: v })}>{number(v, Number.isInteger(v) ? 0 : 1)}×</button>
                 ))}
               </div>
             </div>
