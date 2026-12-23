@@ -30,6 +30,7 @@ HORIZON = 8000  # longest trip considered, in ticks
 CLEARANCE = 0.2  # units left free beyond the forbidden zone
 BERTH_GAP = 0.5  # units between a parked ship and its body
 LANDING_GAP = 1.4  # the same for a ship about to land, or just off the ground: clear of the parked ones
+PASSING_GAP = 0.75  # units left free between two hulls: any less, and the one in flight is pushed aside
 THRUST_RESERVE = 0.05  # share of the thrust kept for corrections
 MAX_BUMPS = 6
 MAX_DETOUR = 4.0  # longest trip accepted, as a multiple of the unobstructed one
@@ -132,6 +133,10 @@ class Planner:
         """From where a ship comes down to land, and where it climbs to before it leaves."""
         return float(self.zone[body] + ship_radius + LANDING_GAP)
 
+    def passing_distance(self, body: int, ship_radius: float) -> float:
+        """From where a ship passes over the ones parked beside a body."""
+        return self.berth_distance(body, ship_radius) + 2 * ship_radius + PASSING_GAP
+
     def absolute(self, leg: Leg, body: int, tick: int) -> Leg:
         """From the frame of a body to the one of the world."""
         pos, vel = self.bodies.attached(leg.pos, tick + np.arange(leg.duration + 1.0), body, leg.vel)
@@ -145,9 +150,9 @@ class Planner:
         """Shortest way whose acceleration stays below pace * max_acc, with the place where it
         ends. None if there is none.
 
-        `start_body` is the body beside which the ship is parked: the ship slides around it,
-        without touching the other ships at the places `beside` in its frame. Bodies in `occupied`
-        have ships beside them: the route passes outside of those too.
+        `start_body` is the body beside which the ship is parked: the ship slides around it and
+        leaves without touching the other ships at the places `beside` in its frame. Bodies in
+        `occupied` have ships beside them: the route passes outside of those too.
         """
         if not 0 < pace <= 1:
             raise ValueError(f"pace outside (0, 1]: {pace}")
@@ -163,12 +168,23 @@ class Planner:
             slides = [leg for leg, offsets in self._slides(p, v, tick, start_body, target, needed, limit)
                       if beside is None or len(beside) == 0
                       or np.linalg.norm(offsets[:, None] - beside, axis=-1).min() > 2 * ship_radius + CLEARANCE]
+        crowded = (start_body >= 0 and beside is not None and len(beside) > 0
+                   and self.bodies.bodies[start_body].kind != "station")  # there they wait out of the way
         for slide in [*slides, None]:
             start = (p, v, tick) if slide is None else (slide.pos[-1], slide.vel[-1], tick + slide.duration)
             cruise = self._cruise(*start, target, needed, limit, max_acc, boundary)
-            if cruise is not None:
+            if cruise is not None and not (crowded and self._too_close(
+                    cruise[0], start[2], start_body, beside, 2 * ship_radius + PASSING_GAP)):
                 return ([cruise[0]] if slide is None else [slide, cruise[0]]), cruise[1]
         return None
+
+    def _too_close(self, flight: Leg, tick: int, body: int, beside: Vectors, spacing: float) -> bool:
+        """Whether a flight that leaves a body passes nearer than `spacing` to the ships beside it.
+        If it starts or ends nearer than that to one of them, it must at least not go nearer."""
+        ticks = tick + np.arange(flight.duration + 1.0)
+        centre, facing = self.bodies.state(ticks, body)[0][:, 0], self.bodies.facing(ticks, body)[0]
+        d = np.linalg.norm(rotate(flight.pos - centre, -facing)[:, None] - beside, axis=-1)
+        return bool(np.any(d < np.minimum(spacing, 0.999 * np.minimum(d[0], d[-1]))))
 
     def _straight(
         self, p: Vectors, v: Vectors, tick: int, target: Target, limit: float
