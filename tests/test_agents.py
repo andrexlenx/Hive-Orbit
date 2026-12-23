@@ -278,6 +278,23 @@ def test_a_hold_is_emptied_whatever_the_stock_in_the_scenario():
     assert model.environment.stock - before == pytest.approx([0.25, 0.75])
 
 
+def test_a_docked_ship_unloads_and_recharges_at_the_same_time(model):
+    ship = model.engine.build(model.station.body, "hauler")
+    model.add_ship(ship)
+    agent, s = model.ships[ship], model.engine.ships
+    s.energy[ship] = 1.0
+    s.mass[ship] += 1.0
+    model.environment._add(ship, np.array([0.5, 0.5]))
+    agent.enter(State.DOCKED)
+    cargo, energy = agent.load, agent.energy
+    model.step()
+    assert agent.load < cargo and agent.energy > energy
+    while agent.state == State.DOCKED:
+        assert model.engine.tick < 500
+        model.step()
+    assert agent.load == pytest.approx(0.0)  # it never leaves with something still on board
+
+
 def test_the_file_of_a_scenario_can_change_the_rules():
     assert load_rules("planetary").stock["energy"] > load_rules("base").stock["energy"]
     assert load_rules("planetary", dig_rate=1.0).dig_rate == 1.0

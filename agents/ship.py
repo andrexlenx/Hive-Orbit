@@ -244,8 +244,11 @@ class ShipAgent(FipaAgent):
         elif self.state == State.ASSIGNED:
             if self.engine.dock(self.ship, self.terminal) is not None:
                 self.enter(State.DOCKING)
-        elif self.state == State.DOCKED and not self.environment.unload(self.ship):
-            self.environment.recharge(self.ship)
+        elif self.state == State.DOCKED:
+            unloading = self.environment.unload(self.ship)
+            self.environment.recharge(self.ship)  # in the same tick: neither waits for the other
+            if unloading:
+                return
             enough = (self.tick - self.since > self.rules.longest_service
                       and self.energy > self.rules.enough_charge * self.battery)
             if (enough or self.energy >= self.battery - 0.01) and self.tick >= self.ready:
