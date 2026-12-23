@@ -41,8 +41,9 @@ function item(icon: Container, picture: Picture | null): Item {
 /** Choose between icon and drawing, and size the chosen one. `unit` is in pixels. */
 function showItem(
   { icon, picture }: Item, unit: number, detailed: boolean, resolution: number, lightAngle?: number, deployed?: number,
+  load?: number,
 ): void {
-  const drawn = detailed && !!picture?.update(unit, resolution, lightAngle, deployed);
+  const drawn = detailed && !!picture?.update(unit, resolution, lightAngle, deployed, load);
   icon.visible = !drawn;
   if (picture) picture.node.visible = drawn;
 }
@@ -310,7 +311,7 @@ export class Scene {
       if (!node.visible) continue;
       node.position.set(p.x, p.y);
       icon.scale.set(length);
-      showItem(drawn, length, length >= DETAIL_SHIP_LENGTH_PX, resolution, 0, s.opening);
+      showItem(drawn, length, length >= DETAIL_SHIP_LENGTH_PX, resolution, 0, s.opening, s.load);
       node.rotation = -s.heading;
       node.tint = s.status === SHIP_STATUS.lost ? COLOR.lost : s.status === SHIP_STATUS.derelict ? COLOR.derelict : 0xffffff;
     }

@@ -14,12 +14,15 @@ interface Drawing {
   size: number; // canvas units that match one unit of the node: a body radius or a ship length
   remove?: string[]; // parts that belong to the scene around the subject
   folding?: Folding[]; // parts that come out from under the subject
+  cargo?: Part[]; // containers, in the order in which they fill the hold
   backwards?: boolean; // drawn with its nose to the left
 }
 
+/** A part with a texture of its own. */
+interface Part { part: string }
+
 /** A part that moves between the place it is drawn at and the one in its `data-stowed`. */
-interface Folding {
-  part: string;
+interface Folding extends Part {
   inside?: string; // the folding part that carries it
   from: number; // stretch of the deployment, from 0 to 1, in which it moves
   to: number;
@@ -29,7 +32,9 @@ interface Folding {
 const LEGS = { from: 0, to: 0.5 }, DRILL = { from: 0.5, to: 1 }; // LEGS_OUT in physics/motion.py
 
 const SHIPS: Record<string, Drawing> = {
-  hauler: { file: "Hauler", size: 1220, remove: ["exhaust"] },
+  // ten containers of 0.4 units each. The two rows fill together, from the engines to the nose
+  hauler: { file: "Hauler", size: 1220, remove: ["exhaust"],
+    cargo: [1, 6, 2, 7, 3, 8, 4, 9, 5, 10].map((n) => ({ part: `cargo-${n}` })) },
   miner: { file: "Miner", size: 1220, remove: ["exhaust", "asteroid", "effects"], folding: [
     { part: "drill", ...DRILL },
     { part: "leg-port", ...LEGS }, { part: "leg-port-shin", inside: "leg-port", ...LEGS },
@@ -59,9 +64,9 @@ function drawingOf(b: Body): Drawing | null {
   }
 }
 
-/** What a texture shows: the drawing without its folding parts, a planet without its lighting,
- * the lighting alone, or one folding part alone. */
-type Portion = "all" | "unlit" | "lighting" | Folding;
+/** What a texture shows: the drawing without its folding parts and its cargo, a planet without
+ * its lighting, the lighting alone, or one of those parts alone. */
+type Portion = "all" | "unlit" | "lighting" | Part;
 
 const pixels = (text = "") => text.split(" ").map(parseFloat);
 
@@ -138,7 +143,7 @@ class Art {
     this.anchor = { x: x / width, y: y / height };
     for (const name of ["background", ...this.drawing.remove ?? []]) part(name)?.remove();
     const alone = typeof this.portion === "object" ? part(this.portion.part) : null;
-    for (const { part: name } of this.drawing.folding ?? []) if (!part(name)?.contains(alone)) part(name)?.remove();
+    for (const { part: name } of [...this.drawing.folding ?? [], ...this.drawing.cargo ?? []]) if (!part(name)?.contains(alone)) part(name)?.remove();
     if (alone) this.isolate(svg, alone);
     if (this.portion === "unlit") part("lighting")?.remove();
     if (this.portion === "lighting") {
@@ -156,7 +161,7 @@ class Art {
     return svg;
   }
 
-  /** Leave only one folding part, on a canvas as large as the part. */
+  /** Leave only one part, on a canvas as large as the part. */
   private isolate(svg: SVGSVGElement, alone: SVGElement): void {
     for (let e: Element = alone; e !== svg; e = e.parentElement!) {
       for (const other of [...e.parentElement!.children]) if (other !== e && other.tagName !== "defs") other.remove();
@@ -199,6 +204,7 @@ export class Gallery {
     if (!drawing) return null;
     const picture = new Picture(drawing.size, [this.art(drawing, "all")]);
     for (const f of drawing.folding ?? []) picture.addFolding(f, this.art(drawing, f));
+    for (const c of drawing.cargo ?? []) picture.addContainer(this.art(drawing, c));
     if (drawing.backwards) picture.node.rotation = Math.PI;
     return picture;
   }
@@ -224,6 +230,7 @@ export class Picture {
   private readonly squashed = new Container();
   private readonly lit: Art | null;
   private readonly folding: { spec: Folding; art: Art; node: Container; carrier: Art }[] = [];
+  private readonly containers: { art: Art; sprite: Sprite }[] = [];
   private readonly tilt: number;
 
   constructor(size: number, still: Art[], lit: Art | null = null, tilt = 0, mirror = 1) {
@@ -252,9 +259,15 @@ export class Picture {
     this.folding.push({ spec, art, node, carrier: carrier?.art ?? this.layers[0]!.art });
   }
 
+  /** Add a container, above the rest. */
+  addContainer(art: Art): void {
+    const sprite = this.node.addChild(this.layer(art));
+    this.containers.push({ art, sprite });
+  }
+
   /** `unit` is the length in pixels of a body radius or of a ship, `deployed` how far out the
-   * folding parts are, from 0 to 1. Returns false while the drawing is not ready. */
-  update(unit: number, resolution: number, lightAngle = 0, deployed = 0): boolean {
+   * folding parts are and `load` how full the hold is, from 0 to 1. Returns false while the drawing is not ready. */
+  update(unit: number, resolution: number, lightAngle = 0, deployed = 0, load = 0): boolean {
     let ready = true;
     this.node.scale.set(unit / this.size);
     for (const { art, sprite } of this.layers) {
@@ -277,6 +290,12 @@ export class Picture {
       node.position.set(art.pivot.x - carrier.pivot.x + art.stowed.x * folded, art.pivot.y - carrier.pivot.y);
       node.rotation = art.stowed.angle * folded;
     }
+    const full = Math.ceil(load * this.containers.length - 1e-3); // the last one may be half empty
+    this.containers.forEach(({ art, sprite }, k) => {
+      const { pivot } = this.layers[0]!.art;
+      sprite.position.set(art.pivot.x - pivot.x, art.pivot.y - pivot.y);
+      sprite.visible = k < full;
+    });
     return ready;
   }
 

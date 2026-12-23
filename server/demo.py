@@ -23,6 +23,7 @@ CALL_INTERVAL = 50  # ticks between two calls for help of a derelict
 PACES = (0.8, 0.6, 0.4, 0.3, 0.2)
 PICK_UP_PACE = 0.6
 OUTWARD_SPARE = 0.55  # share of the battery kept on the way out
+KEPT = 0.4  # share of the battery that a hauler keeps for the way back when it recharges a miner
 FAULT_CHANCE = 0.04  # that a battery leaks on the way back: the ship will not make it
 RESCUE_PACE = 0.4
 COLLECTOR_COST = 4.0  # cargo needed to build a collector
@@ -139,11 +140,13 @@ class Shuttle:
         return e.start(trip)
 
     def _load(self, i: int, miner: int) -> None:
-        """The miner has filled its hold meanwhile. It goes on digging after the transfer."""
+        """The miner has filled its hold meanwhile. It gets energy for its cargo and goes on digging."""
         e, s = self.engine, self.engine.ships
         hull = e.scenario.hulls[s.hull[miner]]
         s.mass[miner] = hull.empty_mass + hull.capacity
-        e.exchange(i, miner, 0.0, min(e.cargo(miner), e.scenario.hulls[s.hull[i]].capacity - e.cargo(i)))
+        missing = (s.energy_capacity[miner] - s.energy[miner]) / e.scenario.parameters.transfer_efficiency
+        energy = min(missing, max(s.energy[i] - KEPT * s.energy_capacity[i], 0.0))
+        e.exchange(i, miner, energy, min(e.cargo(miner), e.scenario.hulls[s.hull[i]].capacity - e.cargo(i)))
         self.ready[i] = e.tick + LOADING
         self.ready[miner] = e.tick + LOADING + self.rng.integers(*MINING)
 
@@ -174,7 +177,9 @@ class Shuttle:
         spare = OUTWARD_SPARE if target != self.station else 0.05
         for pace in PACES[int(self.rng.integers(len(PACES) - 1)):]:
             plan = e.estimate_trip(i, target, pace)
-            if plan is not None and plan.energy <= s.energy[i] - spare * s.energy_capacity[i]:
+            if plan is None:
+                break  # something is in the way: going slower would not help
+            if plan.energy <= s.energy[i] - spare * s.energy_capacity[i]:
                 self.spent += plan.energy
                 self.delivered += e.cargo(i) * leaving_asteroid
                 if leaving_asteroid and self.rng.random() < FAULT_CHANCE:

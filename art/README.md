@@ -32,7 +32,7 @@ With the SVG inline in the page, CSS is enough. The pivot is already set:
 @keyframes turn { to { transform: rotate(360deg); } }
 ```
 
-On the map, `web/src/sprites.ts` gives each moving part its own texture. A miner puts out its legs to land on an asteroid, then its drill, and takes them back when it leaves. A collector opens its wings once it is in its slot.
+On the map, `web/src/sprites.ts` gives each moving part its own texture. A miner puts out its legs to land on an asteroid, then its drill, and takes them back when it leaves. A collector opens its wings once it is in its slot. The containers of a hauler appear as its hold fills.
 
 ## Parts
 

@@ -95,8 +95,9 @@ engine.exchange(hauler, miner, energy=0, cargo=1.5)  # raises a `transfer` event
 ```
 
 - The Hauler stops behind the Miner, on the side away from the rock. If a third ship is in the way, it stops on top of it. The two hulls may overlap, and this is not a contact.
+- The hold of a Hauler has room for 4 units: ten containers of 0.4 each, which the map shows as they fill.
 - One Hauler at a time for each Miner, which can go on digging meanwhile.
-- `exchange` can also give energy to the Miner, which receives `energy * transfer_efficiency`. The same calls work for any ship at rest on an asteroid, for example one without the energy to leave.
+- `exchange` can also give energy to the Miner, as the pilot does at every transfer. The Miner receives `energy * transfer_efficiency`. The same calls work for any ship at rest on an asteroid, for example one without the energy to leave.
 - If the Miner leaves first, the Hauler gets a `partner_left` event. It can change its trip at once; otherwise it stops above the asteroid, with an `arrival` event.
 
 ## Docking
