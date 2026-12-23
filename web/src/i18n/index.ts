@@ -14,11 +14,15 @@ export interface I18n {
   percent: (x: number) => string;
   bodyName: (name: string) => string;
   shipName: (hull: string, id: number) => string;
+  /** Of an agent, from the name it uses in the messages: "miner-3", or "station". */
+  agentName: (agent: string) => string;
 }
 
 export function createI18n(locale: string): I18n {
   const code = Object.hasOwn(locales, locale) ? locale : FALLBACK;
   const t = locales[code]!;
+  const bodyName = (name: string) => t.bodyNames[name] ?? name;
+  const shipName = (hull: string, id: number) => t.shipName(t.hulls[hull] ?? hull, id + 1);
   return {
     locale: code,
     t,
@@ -26,8 +30,12 @@ export function createI18n(locale: string): I18n {
       minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: "always",
     }),
     percent: (x) => x.toLocaleString(code, { style: "percent" }),
-    bodyName: (name) => t.bodyNames[name] ?? name,
-    shipName: (hull, id) => t.shipName(t.hulls[hull] ?? hull, id + 1),
+    bodyName,
+    shipName,
+    agentName: (agent) => {
+      const [, hull, number] = /^(.+)-(\d+)$/.exec(agent) ?? [];
+      return hull ? shipName(hull, Number(number) - 1) : t.kinds.station;
+    },
   };
 }
 

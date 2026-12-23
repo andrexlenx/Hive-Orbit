@@ -7,14 +7,16 @@ output of two commits on the same machine: elsewhere the last decimals may diffe
 
 import hashlib
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 
 import numpy as np
 
-from physics import Engine, load_scenario
+from agents import HiveOrbit
+from agents.rules import load_rules
+from physics import Engine, Event, load_scenario
 from physics.ships import ShipStatus
-from server.demo import Shuttle
 
 SHIP_ARRAYS = ("pos", "vel", "heading", "mass", "radius", "thrust", "status", "energy",
                "energy_capacity", "body", "partner", "offset", "nose", "opening")
@@ -24,13 +26,14 @@ KINDS = {"arrival", "braking", "built", "contact with a body", "contact with a s
 
 
 class Trace:
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, advance: Callable[[], list[Event]] | None = None) -> None:
         self.engine, self.hash, self.kinds = engine, hashlib.sha256(), Counter()
+        self.advance = advance or engine.step
 
     def step(self) -> list:
         e = self.engine
         self._trips()
-        events = e.step()
+        events = self.advance()
         for x in events:
             self._add(x.tick, x.kind, x.ship, sorted(x.data.items()))
             of = (" with a ship" if "other" in x.data else " with a body") if x.kind == "contact" else ""
@@ -54,13 +57,12 @@ class Trace:
                       t.offset.tolist(), t.pos[-1].tolist(), t.pos[t.duration // 2].tolist(), int(t.guided.sum()))
 
 
-def pilot(name: str, seed: int) -> Trace:
-    """The world as the server runs it."""
-    trace = Trace(Engine(load_scenario(name, np.random.default_rng(seed))))
-    shuttle = Shuttle(trace.engine, seed)
+def agents(name: str, seed: int) -> Trace:
+    """The world as the server runs it, with some faults, so that there are ships to recover."""
+    model = HiveOrbit(name, seed, rules=load_rules(name, fault_rate=0.001))
+    trace = Trace(model.engine, lambda: (model.step(), model.events)[1])
     for _ in range(3000):
-        shuttle.step()
-        shuttle.handle(trace.step())
+        trace.step()
     return trace
 
 
@@ -121,7 +123,7 @@ def transfers(name: str, seed: int) -> Trace:
     return trace
 
 
-CASES = [(pilot, "base", 1), (pilot, "base", 2), (pilot, "planetary", 1), (pilot, "planetary", 2),
+CASES = [(agents, "base", 1), (agents, "base", 2), (agents, "planetary", 1), (agents, "planetary", 2),
          (accidents, "base", 1), (accidents, "planetary", 2), (transfers, "base", 1)]
 
 

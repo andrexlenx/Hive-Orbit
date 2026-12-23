@@ -58,6 +58,10 @@ class World:
     def cargo(self, ship: int) -> float:
         return float(self.ships.mass[ship] - self.scenario.hulls[self.ships.hull[ship]].empty_mass)
 
+    def hold(self, ship: int) -> float:
+        """Room left for cargo."""
+        return self.scenario.hulls[self.ships.hull[ship]].capacity - self.cargo(ship)
+
     def has_trip(self) -> NDArray[np.bool_]:
         out = np.zeros(len(self.ships), bool)
         out[list(self.trips)] = True

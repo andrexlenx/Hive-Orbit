@@ -38,60 +38,72 @@ def test_speed_and_pause():
     assert s.advance() == []
 
 
+@pytest.fixture(scope="module")
+def session():
+    """A session that has run long enough for the first collectors, and all it has said."""
+    s = Session()
+    s.command({"command": "speed", "value": 50})
+    return s, s.hello() + [m for _ in range(60) for m in s.advance()]
+
+
 @pytest.mark.parametrize("name", list_scenarios())
-def test_ships_shuttle_without_losses(name):
+def test_messages_are_plain_json(name):
     s = Session(name)
     s.command({"command": "speed", "value": 50})
-    messages = [m for _ in range(100) for m in s.advance()]
-    events = [m["kind"] for m in messages if m["type"] == "event"]
-    assert events.count("arrival") > 20 and events.count("docking") > 20
-    assert not {"impact", "left_world"} & set(events)
+    messages = s.hello() + [m for _ in range(10) for m in s.advance()]
+    json.dumps(messages, allow_nan=False)
     for m in messages:
         if m["type"] == "snapshot":
             assert all(len(row) == len(SHIP_FIELDS) and 0 <= row[7] <= 1 for row in m["ships"])
 
 
-def test_the_pilot_recovers_derelicts():
-    s = Session(seed=2)
+def test_ships_are_announced_before_they_appear(session):
+    s, messages = session
+    known = {ship["id"] for ship in messages[0]["ships"]}
+    start = len(known)
+    for m in messages:
+        if m["type"] == "ship":
+            assert m["id"] not in known
+            known.add(m["id"])
+        elif m["type"] == "snapshot":
+            assert {row[0] for row in m["ships"]} <= known
+    assert len(known) > start and {ship["id"] for ship in s.init()["ships"]} == known
+
+
+def test_the_browser_sees_the_ring_grow(session):
+    _, messages = session
+    kinds = {m["kind"] for m in messages if m["type"] == "event"}
+    assert {"arrival", "docking", "transfer", "built", "installed", "opened"} <= kinds
+    assert len({m["ringSlot"] for m in messages if m["type"] == "route"}) > 1
+    last = messages[-1]
+    assert last["power"] > 0 and last["harvested"] > 0 and last["station"].keys() == {"metal", "silicate", "energy", "goal"}
+
+
+def test_the_browser_hears_the_agents(session):
+    s, messages = session
+    names = {a.name for a in s.model.ships.values()} | {"station"}
+    heard = [m["message"] for m in messages if m["type"] == "message"]
+    assert {"cfp", "propose", "inform"} <= {m["performative"] for m in heard}
+    assert all({m["sender"], *m["receiver"]} <= names for m in heard)
+    asteroids = {i for i, b in enumerate(messages[0]["bodies"]) if b["kind"] == "asteroid"}
+    assert set() != {m["body"] for m in messages if m["type"] == "beacon"} <= asteroids
+
+
+def test_faults_make_derelicts():
+    s = Session(fault_rate=0.01)
     s.command({"command": "speed", "value": 50})
-    kinds = []
-    while "exchange" not in kinds:
-        kinds += [m["kind"] for m in s.advance() if m["type"] == "event"]
-        assert s.engine.tick < 15000
-    assert "derelict" in kinds and "meeting" in kinds
+    kinds = set()
+    while "derelict" not in kinds:
+        assert s.engine.tick < 3000
+        kinds |= {m["kind"] for m in s.advance() if m["type"] == "event"}
 
 
-def test_a_new_client_receives_the_routes_under_way():
-    s = Session()
-    for _ in range(150):
-        s.advance()
+def test_a_new_client_receives_the_routes_under_way(session):
+    s, _ = session
     routes = [m for m in s.hello() if m["type"] == "route"]
     assert {r["ship"] for r in routes} == set(s.engine.trips) != set()
     r = routes[0]
     assert r["points"][0][0] <= s.engine.tick < r["points"][-1][0] == r["arrival"]
-
-
-def test_the_pilot_sends_collectors_to_the_ring():
-    s = Session()
-    s.command({"command": "speed", "value": 50})
-    known = {ship["id"] for ship in s.init()["ships"]}
-    kinds, slots = [], set()
-    while "opened" not in kinds:
-        assert s.engine.tick < 5000
-        for m in s.advance():
-            if m["type"] == "ship":
-                assert m["hull"] == "collector" and m["id"] not in known
-                known.add(m["id"])
-            elif m["type"] == "snapshot":
-                assert {row[0] for row in m["ships"]} <= known  # every ship is announced before it appears
-            elif m["type"] == "route":
-                slots.add(m["ringSlot"])
-            elif m["type"] == "event":
-                kinds.append(m["kind"])
-    last = s.hello()
-    snapshot = next(m for m in last if m["type"] == "snapshot")
-    assert snapshot["power"] > 0 and snapshot["harvested"] > 0 and len(slots) > 1
-    assert {ship["id"] for ship in last[0]["ships"]} == known
 
 
 def test_restart_keeps_the_world_scale_only_within_a_scenario():

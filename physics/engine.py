@@ -64,9 +64,10 @@ class Engine:
         it can land."""
         return self._orders.add_parked_ship(hull, body, angle)
 
-    def build(self, station: int, hull: str) -> int | None:
-        """A new ship appears in the construction bay, docked. None if the bay is not empty."""
-        return self._orders.build(station, hull)
+    def build(self, station: int, hull: str, energy: float | None = None) -> int | None:
+        """A new ship appears in the construction bay, docked, with a full battery or with
+        `energy`. None if the bay is not empty."""
+        return self._orders.build(station, hull, energy)
 
     # --- what agents can read ---------------------------------------------------------
 
@@ -108,10 +109,16 @@ class Engine:
         return self._planning.estimate_slot(ship, slot, pace)
 
     def power(self) -> float:
-        """Energy that the collectors gather in a tick."""
-        s = self.ships
-        open_ = s.opening[s.status == ShipStatus.INSTALLED].sum()
-        return float(open_) * self.scenario.parameters.collector_power
+        """Energy that the collectors gather in a tick. Each one yields more with neighbours in
+        the slots beside its own."""
+        if self.ring is None:
+            return 0.0
+        s, p, slots = self.ships, self.scenario.parameters, self.ring.slots
+        installed = np.zeros(len(slots), bool)
+        held = slots >= 0  # some by collectors that are still on their way
+        installed[held] = s.status[slots[held]] == ShipStatus.INSTALLED
+        share = p.isolated_yield + (1 - p.isolated_yield) / 2 * self.ring.neighbors(installed)
+        return float((s.opening[slots[installed]] * share[installed]).sum()) * p.collector_power
 
     # --- what agents can ask ----------------------------------------------------------
 
@@ -141,6 +148,19 @@ class Engine:
         """Give energy to the ship met and take cargo from it. Part of the energy is lost on
         the way. False, and nothing happens, if the two are not side by side or lack either."""
         return self._orders.exchange(ship, other, energy, cargo)
+
+    def dig(self, ship: int, cargo: float, energy: float) -> bool:
+        """Put cargo in the hold of a ship on the ground of an asteroid, for some energy. False,
+        and nothing happens, if it is not there, lacks the energy or has no room."""
+        return self._orders.dig(ship, cargo, energy)
+
+    def unload(self, ship: int, cargo: float) -> bool:
+        """Take cargo from a docked ship. False, and nothing happens, if it has less."""
+        return self._orders.unload(ship, cargo)
+
+    def recharge(self, ship: int, energy: float) -> bool:
+        """Give energy to a docked ship. False, and nothing happens, if it does not fit."""
+        return self._orders.recharge(ship, energy)
 
     # --- the update cycle -------------------------------------------------------------
 

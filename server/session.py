@@ -10,15 +10,17 @@ from typing import Any
 
 import numpy as np
 
-from physics import Engine, Trip, load_scenario
+from agents import HiveOrbit
+from agents.acl import Message
+from agents.rules import load_rules
+from physics import Trip
 from physics.scenario import WorldScaleTooSmall, list_scenarios
 
-from .demo import Shuttle
-
-PROTOCOL_VERSION = 7
+PROTOCOL_VERSION = 8
 SPEEDS = (1, 5, 20, 50)  # ticks per snapshot
 WORLD_SCALE_RANGE = (0.5, 100.0)
-SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner")
+SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner",
+               "state")
 ROUTE_POINTS = 48
 
 
@@ -31,19 +33,22 @@ class InvalidCommand(ValueError):
 
 
 class Session:
-    def __init__(self, scenario: str = "base", seed: int = 1, world_scale: float | None = None) -> None:
+    def __init__(self, scenario: str = "base", seed: int = 1, world_scale: float | None = None,
+                 fault_rate: float = 0.0) -> None:
+        self.fault_rate = fault_rate
         self.paused = False
         self.speed = 1
         self._start(scenario, seed, world_scale)
 
     def _start(self, scenario: str, seed: int, world_scale: float | None) -> None:
-        self.engine = Engine(load_scenario(scenario, np.random.default_rng(seed), world_scale))
-        self.pilot = Shuttle(self.engine, seed)
+        self.model = HiveOrbit(scenario, seed, world_scale, load_rules(scenario, fault_rate=self.fault_rate))
+        self.engine = self.model.engine
         self.seed = seed
 
     def hello(self) -> list[dict[str, Any]]:
         """What a client needs to draw the world from scratch."""
-        return [self.init(), self.snapshot(), *(self.route(t) for t in self.engine.trips.values())]
+        return [self.init(), self.snapshot(), *(self.route(t) for t in self.engine.trips.values()),
+                *(self.beacon(a) for a in self.model.environment.beacons)]
 
     def init(self) -> dict[str, Any]:
         """Everything that does not change: the client derives body positions from here."""
@@ -93,10 +98,25 @@ class Session:
                 i, *(round(float(x), 5) for x in (*s.pos[i], *s.vel[i], s.heading[i])), int(s.status[i]),
                 round(float(energy), 4), round(float(load), 4), int(s.body[i]),
                 round(float(s.opening[i]), 3), int(s.partner[i]),
+                self.model.ships[i].state.value if i in self.model.ships else None,
             ])
+        environment, station = self.model.environment, self.model.station
+        metal, silicate = environment.stock
         return {"type": "snapshot", "tick": self.engine.tick, "paused": self.paused,
                 "speed": self.speed, "ships": rows,
-                "harvested": round(self.engine.harvested, 3), "power": round(self.engine.power(), 5)}
+                "harvested": round(self.engine.harvested, 3), "power": round(self.engine.power(), 5),
+                "station": {"metal": round(float(metal), 3), "silicate": round(float(silicate), 3),
+                            "energy": round(environment.energy, 3), "goal": station.goal}}
+
+    def message(self, m: Message, tick: int) -> dict[str, Any]:
+        """A message between two agents, with the names of the FIPA standard."""
+        return {"type": "message", "tick": tick, "message": m.to_dict()}
+
+    def beacon(self, asteroid: int) -> dict[str, Any]:
+        """What the beacon of an asteroid says."""
+        site = self.model.environment.beacons[asteroid]
+        return {"type": "beacon", "body": asteroid, "grade": round(site.grade, 3),
+                "remaining": round(site.remaining, 3), "waiting": round(site.waiting, 3), "tick": site.tick}
 
     def route(self, trip: Trip) -> dict[str, Any]:
         """The planned path of a ship, as [tick, x, y] points."""
@@ -111,14 +131,18 @@ class Session:
             return []
         messages: list[dict[str, Any]] = []
         for _ in range(self.speed):
-            messages += [self.route(t) for t in self.pilot.step()]
-            events = self.engine.step()
+            tick = self.engine.tick
+            self.model.step()
+            events = self.model.events
             messages += [{"type": "ship", **self.ship(e.ship)} for e in events if e.kind == "built"]
             messages += [
                 {"type": "event", "tick": e.tick, "kind": e.kind, "ship": e.ship, "data": e.data}
                 for e in events
             ]
-            messages += [self.route(t) for t in self.pilot.handle(events)]
+            # after the events, which put an end to the previous trip of a ship
+            messages += [self.route(t) for t in self.engine.trips.values() if t.start == tick]
+            messages += [self.beacon(a) for a in sorted(self.model.environment.updated)]
+            messages += [self.message(m, tick) for m in self.model.delivered]
         return [*messages, self.snapshot()]
 
     def command(self, d: Any) -> list[dict[str, Any]]:
