@@ -19,6 +19,8 @@ npm --prefix web run build
 python -m server
 ```
 
+The first run takes a few seconds more: Numba compiles the heaviest loops of the engine and keeps the result.
+
 Then open http://localhost:8000. Use `--scenario planetary` to start with planets and moons, and `--fault-rate 0.0003` to break a battery now and then, so that there are derelicts to recover.
 
 To work on the interface, keep `python -m server` running and start `npm --prefix web run dev`.
@@ -27,7 +29,7 @@ To work on the interface, keep `python -m server` running and start `npm --prefi
 
 | Folder | Contents |
 | --- | --- |
-| `physics/` | the engine: celestial bodies, orbits, gravity, ships, guidance, docking, traffic, Dyson ring. Depends only on numpy |
+| `physics/` | the engine: celestial bodies, orbits, gravity, ships, guidance, docking, traffic, Dyson ring. Depends only on numpy and Numba |
 | `agents/` | the agents, in Mesa, their messages and the experiments |
 | `scenarios/` | the worlds, in JSON |
 | `server/` | FastAPI and WebSocket |
@@ -42,6 +44,7 @@ Inside `physics/`, each module only imports the ones above it:
 | Module | Contents |
 | --- | --- |
 | `orbits`, `geometry`, `scenario`, `bodies`, `integrator`, `ships` | the basis: orbits, plane geometry, worlds, gravity, integration, arrays of the ships |
+| `kernels` | the heaviest loops, compiled by Numba |
 | `legs` | stretches of a trip |
 | `docking`, `swarm`, `traffic`, `guidance` | places at a station, Dyson ring, avoidance, search of a route |
 | `ground` | surface of the asteroids, places to land |

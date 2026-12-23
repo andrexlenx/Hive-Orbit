@@ -19,9 +19,9 @@ from dataclasses import dataclass, replace
 import numpy as np
 from numpy.typing import NDArray
 
-from . import docking
+from . import docking, kernels
 from .bodies import BodySystem
-from .geometry import apart, closest, rotate, turn_between
+from .geometry import apart, rotate, turn_between
 from .legs import Leg, arc
 from .orbits import Vectors
 
@@ -72,73 +72,47 @@ class Ephemeris:
 
     def __init__(self, bodies: BodySystem) -> None:
         self._bodies = bodies
-        self._blocks: dict[int, Vectors] = {}
+        self._first, self._count = 0, 0  # samples held: the first one, and how many
+        self._samples = np.empty((HORIZON // GRID + 8 * _BLOCK, len(bodies), 2))
 
     def positions(self, start: int, stop: int) -> Vectors:
-        """Samples start..stop, both included. Shape (samples, bodies, 2)."""
-        first, last = start // _BLOCK, stop // _BLOCK
-        for b in range(first, last + 1):
-            if b not in self._blocks:
-                t = GRID * np.arange(b * _BLOCK, (b + 1) * _BLOCK, dtype=float)
-                self._blocks[b] = self._bodies.state(t)[0]
-        joined = np.concatenate([self._blocks[b] for b in range(first, last + 1)])
-        return joined[start - first * _BLOCK : stop + 1 - first * _BLOCK]
+        """Samples start..stop, both included. Shape (samples, bodies, 2). They are not a copy:
+        only to be read, and before asking for others."""
+        while self._first + self._count <= stop:
+            if self._count + _BLOCK > len(self._samples):
+                self._samples = np.concatenate([self._samples, np.empty_like(self._samples)])
+            new = self._first + self._count + np.arange(_BLOCK)
+            self._samples[self._count : self._count + _BLOCK] = self._bodies.state(GRID * new)[0]
+            self._count += _BLOCK
+        return self._samples[start - self._first : stop + 1 - self._first]
 
     def forget(self, start: int) -> None:
         """Drop the samples well before `start`. Not while looking for a route: every attempt
         needs again the samples from the departure on."""
-        for b in [b for b in self._blocks if b < start // _BLOCK - 1]:
-            del self._blocks[b]
+        if 0 <= start - self._first < 4 * _BLOCK:
+            return
+        first = max(start - _BLOCK, 0)
+        kept = max(self._first + self._count - first, 0) if first > self._first else 0
+        self._samples[:kept] = self._samples[self._count - kept : self._count].copy()
+        self._first, self._count = first, kept
 
 
 class _Path:
     """Cubic between two states, plus bumps that vanish with their velocity at both ends."""
 
     def __init__(self, p: Vectors, v: Vectors, pf: Vectors, vf: Vectors, duration: float) -> None:
-        self.p, self.v, self.duration = p, v, duration
         zem, zev = pf - p - v * duration, vf - v
-        self.a0 = 6 * zem / duration**2 - 2 * zev / duration
-        self.a1 = -6 * zem / duration**2 + 4 * zev / duration
-        self.bumps: list[tuple[float, Vectors]] = []
-
-    def with_bump(self, at: float, push: Vectors) -> _Path:
-        """Same ends, but displaced by `push` at time `at`."""
-        q = object.__new__(_Path)
-        q.__dict__.update(self.__dict__)
-        q.bumps = [*self.bumps, (at, push)]
-        return q
-
-    def _evaluate(self, t: NDArray[np.float64], order: int) -> Vectors:
-        T, s = self.duration, t[:, None]
-        jerk = (self.a1 - self.a0) / T
-        if order == 0:
-            x = self.p + s * (self.v + s * (self.a0 / 2 + s * jerk / 6))
-        elif order == 1:
-            x = self.v + s * (self.a0 + s * jerk / 2)
-        else:
-            x = self.a0 + s * jerk
-        for at, push in self.bumps:
-            # deflection of a beam clamped at both ends and loaded at one point
-            left = s <= at
-            a, b = np.where(left, at, T - at), np.where(left, T - at, at)
-            u = np.where(left, s, T - s)
-            if order == 0:
-                w = u**2 * (3 * a * T - u * (3 * a + b)) / (2 * a**3 * b)
-            elif order == 1:
-                w = np.where(left, 1, -1) * 3 * u * (2 * a * T - u * (3 * a + b)) / (2 * a**3 * b)
-            else:
-                w = 3 * (a * T - u * (3 * a + b)) / (a**3 * b)
-            x = x + w * push
-        return x
+        a0 = 6 * zem / duration**2 - 2 * zev / duration
+        a1 = -6 * zem / duration**2 + 4 * zev / duration
+        self.cubic = np.array([p, v, a0 / 2, (a1 - a0) / (6 * duration)])
+        self.duration = duration
+        self.at, self.push = np.zeros(0), np.zeros((0, 2))  # when each bump is highest, and its top
 
     def pos(self, t: NDArray[np.float64]) -> Vectors:
-        return self._evaluate(t, 0)
+        return kernels.evaluate(self.cubic, self.duration, self.at, self.push, t, kernels.POSITION)
 
     def vel(self, t: NDArray[np.float64]) -> Vectors:
-        return self._evaluate(t, 1)
-
-    def acc(self, t: NDArray[np.float64]) -> Vectors:
-        return self._evaluate(t, 2)
+        return kernels.evaluate(self.cubic, self.duration, self.at, self.push, t, kernels.VELOCITY)
 
 
 class Planner:
@@ -203,15 +177,7 @@ class Planner:
         and the side of it that faces the ship."""
         arrivals = np.arange(tick // GRID + 2, (tick + target.horizon) // GRID + 1) * GRID
         centre, speed = target.states(arrivals)
-        side = p - centre
-        side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-12)
-        T = (arrivals - tick)[:, None].astype(float)
-        zem, zev = centre + side * target.distance - p - v * T, speed - v
-        peak = np.maximum(
-            np.linalg.norm(6 * zem / T**2 - 2 * zev / T, axis=1),
-            np.linalg.norm(-6 * zem / T**2 + 4 * zev / T, axis=1),
-        )
-        ok = peak <= limit
+        ok, side = kernels.reachable(p, v, (arrivals - tick).astype(float), centre, speed, target.distance, limit)
         return arrivals[ok], centre[ok], speed[ok], side[ok]
 
     def _slides(
@@ -237,11 +203,9 @@ class Planner:
             turn_leg = arc(rotate(offset, -facing), angle, 0.8 * limit, guided=False)
             leg = self.absolute(turn_leg, body, tick)
             k = np.unique(np.append(np.arange(0, leg.duration, GRID), leg.duration))
-            d = leg.pos[k, None] - self.bodies.state(tick + k.astype(float))[0]
-            allowed = np.minimum(needed, 0.999 * np.linalg.norm(d[0], axis=1))
-            free = closest(d)[0] >= allowed
-            free[body] = True
-            if free.all():
+            centres = self.bodies.state(tick + k)[0]
+            start = np.linalg.norm(leg.pos[0] - centres[0], axis=1)
+            if kernels.clear(leg.pos[k], centres, np.minimum(needed, 0.999 * start), body):
                 found.append((leg, turn_leg.pos))
         return found
 
@@ -273,9 +237,8 @@ class Planner:
             path = _Path(p, v, centre[k] + place, final, duration)
             route = self._route(path, tick, arrival, needed, limit, max_acc, boundary)
             if route is not None:
-                path, times, spent = route
                 whole = np.arange(duration + 1)
-                return Leg(path.pos(whole), path.vel(whole), np.interp(whole, times, spent)), place
+                return Leg(path.pos(whole), path.vel(whole), np.interp(whole, *route)), place
         return None
 
     def _place(
@@ -292,76 +255,18 @@ class Planner:
     def _route(
         self, path: _Path, tick: int, arrival: int, needed: Vectors,
         limit: float, max_acc: float, boundary: float,
-    ) -> tuple[_Path, Vectors, Vectors] | None:
-        """Bend the path around the bodies in the way. Returns it with the delta-v spent over time."""
+    ) -> tuple[Vectors, Vectors] | None:
+        """Bend the path around the bodies in the way. Returns some times, with the delta-v spent
+        by then, or None if there is no way or the engines are too weak."""
         g0 = tick // GRID
-        centres = self.ephemeris.positions(g0, arrival // GRID).copy()
+        centres = self.ephemeris.positions(g0, arrival // GRID)
         times = np.arange(g0, arrival // GRID + 1) * float(GRID) - tick
         # the first sample is moved from the grid to the moment of departure
-        centres[0] += (centres[1] - centres[0]) * (-times[0] / GRID)
+        first = centres[0] + (centres[1] - centres[0]) * (-times[0] / GRID)
         times[0] = 0.0
-
-        obstacle = self._obstacle(path, times, centres, needed, limit)
-        if obstacle is None:
-            sides = [path]
-        else:  # both ways around the first obstacle
-            sides = [self._push(path, obstacle, needed, way) for way in (1, -1)]
-        found = []
-        for candidate in sides:
-            for _ in range(MAX_BUMPS):
-                if np.linalg.norm(candidate.acc(times), axis=1).max() > limit:
-                    break
-                obstacle = self._obstacle(candidate, times, centres, needed, limit)
-                if obstacle is None:
-                    spent = self._delta_v(candidate, times, centres, max_acc)
-                    inside = np.linalg.norm(candidate.pos(times), axis=1).max() < boundary
-                    if spent is not None and inside:
-                        found.append((candidate, times, spent))
-                    break
-                candidate = self._push(candidate, obstacle, needed, 1)
-        return min(found, key=lambda f: f[2][-1], default=None)
-
-    def _obstacle(
-        self, path: _Path, times: Vectors, centres: Vectors, needed: Vectors, limit: float
-    ) -> tuple[int, float, Vectors, Vectors] | None:
-        """The body that the path enters most deeply: index, time, relative position and motion."""
-        x = path.pos(times)
-        # a rough pass on few samples leaves out the bodies that are surely far
-        rough = np.append(np.arange(0, len(times) - 1, _COARSE), len(times) - 1)
-        bend = 1.5 * limit * (_COARSE * GRID) ** 2 / 8
-        near = np.flatnonzero(closest(x[rough, None] - centres[rough])[0] < needed + bend)
-        if near.size == 0:
-            return None
-        d = x[:, None] - centres[:, near]
-        r, k, u = closest(d)
-        depth = (needed[near] - r) / needed[near]
-        worst = int(depth.argmax())
-        if depth[worst] <= 0:
-            return None
-        s, f = int(k[worst]), float(u[worst])
-        motion = d[s + 1, worst] - d[s, worst]
-        at = times[s] + f * (times[s + 1] - times[s])
-        return int(near[worst]), float(at), d[s, worst] + f * motion, motion
-
-    def _push(
-        self, path: _Path, obstacle: tuple[int, float, Vectors, Vectors], needed: Vectors, way: int
-    ) -> _Path:
-        """Move the path sideways, out of the obstacle. way = 1 is the nearest side."""
-        body, at, d, motion = obstacle
-        normal = np.array([-motion[1], motion[0]]) / max(np.linalg.norm(motion), 1e-12)
-        if d @ normal < 0:
-            normal = -normal
-        # not too close to the ends, where even a small bump would need a huge thrust
-        at = min(max(at, 0.05 * path.duration), 0.95 * path.duration)
-        return path.with_bump(at, way * normal * 1.05 * needed[body] - d)
-
-    def _delta_v(self, path: _Path, times: Vectors, centres: Vectors, max_acc: float) -> Vectors | None:
-        """Delta-v spent by the engines up to each time, or None if they are too weak."""
         a = self.bodies.attractors
-        d = centres[:, a] - path.pos(times)[:, None]
-        r2 = np.einsum("sbc,sbc->sb", d, d)
-        gravity = np.einsum("sb,sbc->sc", self.bodies.mu[a] / (r2 * np.sqrt(r2)), d)
-        thrust = np.linalg.norm(path.acc(times) - gravity, axis=1)
-        if thrust.max() > (1 - THRUST_RESERVE) * max_acc:
-            return None
-        return np.append(0.0, np.cumsum((thrust[1:] + thrust[:-1]) / 2 * np.diff(times)))
+        path.at, path.push, spent = kernels.route(
+            path.cubic, path.duration, times, first, centres, needed, limit, (1 - THRUST_RESERVE) * max_acc,
+            boundary, a, self.bodies.mu[a], MAX_BUMPS, _COARSE, 1.5 * limit * (_COARSE * GRID) ** 2 / 8,
+        )
+        return (times, spent) if len(spent) else None

@@ -16,6 +16,9 @@ from .geometry import rotate
 from .orbits import Vectors, mean_motion, relative_state
 from .scenario import Body
 
+BLOCK = 256  # ticks whose positions are computed together
+BLOCKS = 40  # how many of these are kept: more than the longest trip needs
+
 
 class BodySystem:
     def __init__(self, bodies: Sequence[Body]) -> None:
@@ -63,6 +66,9 @@ class BodySystem:
         self._turning = np.array([b.kind == "asteroid" for b in self.bodies])
         self.attractors = np.flatnonzero(self.mu > 0)
         self._recent: dict[float, Vectors] = {}
+        # states of all bodies at whole ticks, computed once: tick t is in row t % (BLOCK * BLOCKS)
+        self._pos, self._vel = np.empty((2, BLOCK * BLOCKS, n, 2))
+        self._held = np.full(BLOCKS, -1)  # which block is in each place
         # deepest in the tree first: the first one that contains a point wins
         self._by_dominance = self.attractors[
             np.argsort(-self.depth[self.attractors], kind="stable")
@@ -90,8 +96,31 @@ class BodySystem:
 
         With t of shape S and k bodies the result has shape S + (k, 2).
         """
+        t = np.asarray(t, float)
+        ticks = t.astype(np.int64)
+        if t.size == 0 or np.any(ticks != t) or not self._hold(int(ticks.min()), int(ticks.max())):
+            return self._compute(t, idx)
+        rows = ticks % len(self._pos)
+        if idx is not None:
+            rows = rows[..., None], np.atleast_1d(np.asarray(idx, int))
+        return self._pos[rows].copy(), self._vel[rows].copy()
+
+    def _hold(self, first: int, last: int) -> bool:
+        """Fill the table from tick `first` to `last`. False if they do not fit."""
+        if first < 0 or last - first > BLOCK * (BLOCKS - 1):
+            return False
+        for b in range(first // BLOCK, last // BLOCK + 1):
+            place = b % BLOCKS
+            if self._held[place] != b:
+                rows = slice(place * BLOCK, (place + 1) * BLOCK)
+                self._pos[rows], self._vel[rows] = self._compute(np.arange(b * BLOCK, (b + 1) * BLOCK, dtype=float))
+                self._held[place] = b
+        return True
+
+    def _compute(self, t: NDArray[np.float64], idx: ArrayLike | None = None) -> tuple[Vectors, Vectors]:
+        """The same as `state`, from the orbits."""
         i = np.arange(len(self)) if idx is None else np.atleast_1d(np.asarray(idx, int))
-        t = np.asarray(t, float)[..., None]
+        t = t[..., None]
         pos = np.zeros(np.broadcast_shapes(t.shape, i.shape) + (2,))
         vel = np.zeros_like(pos)
         while True:

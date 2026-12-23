@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from physics import BodySystem
+from physics.guidance import GRID, Ephemeris
 from physics.integrator import advance
 from physics.orbits import eccentric_anomaly, mean_motion, relative_state
 from physics.scenario import Body, Orbit
@@ -71,3 +72,28 @@ def test_scenario_mistakes_are_reported():
         BodySystem([sun(), sun()])
     with pytest.raises(ValueError, match="unknown kind"):
         Body("A", "comet", 1.0)
+
+
+def test_states_read_from_the_table_are_those_of_the_orbits():
+    s = BodySystem([sun(), Body("A", "planet", 1.0, 0.01, "Sun", Orbit(60.0, 0.3, 1.0, 2.0)),
+                    Body("B", "moon", 0.2, parent="A", orbit=Orbit(5.0, 0.1))])
+    rng = np.random.default_rng(1)
+    # out of order, so that some of them take the place of others in the table
+    for start in (0, 50_000, 300, 9_000, 50_000, 12_000):
+        t = start + rng.integers(0, 8000, 40)
+        for idx in (None, 2, [2, 0]):
+            for found, expected in zip(s.state(t, idx), s._compute(t.astype(float), idx), strict=True):
+                assert found.shape == expected.shape
+                assert np.allclose(found, expected, rtol=0, atol=1e-9)
+    s.state(7.0)[0][:] = 0.0  # a caller can change what it gets
+    assert np.linalg.norm(s.state(7.0, 1)[0]) > 40
+
+
+def test_positions_asked_in_any_order():
+    s = BodySystem([sun(), Body("A", "asteroid", 1.0, parent="Sun", orbit=Orbit(60.0, 0.3))])
+    e = Ephemeris(s)
+    for start in (0, 100, 2000, 1990, 700, 30_000, 31_000):
+        e.forget(start)
+        for stop in (start, start + 2100, start + 5000):  # the last one is longer than any trip
+            t = GRID * np.arange(start, stop + 1)
+            assert np.allclose(e.positions(start, stop), s.state(t)[0], rtol=0, atol=1e-9)
