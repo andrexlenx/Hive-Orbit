@@ -212,12 +212,12 @@ function contentText(c: Content, { t, number, percent, bodyName, agentName }: I1
     }
   }
   if ("predicate" in c) {
-    return c.predicate === "need" ? t.contents.need(percent(c.metal), percent(c.silicate))
+    return c.predicate === "need" ? t.contents.need(percent(c.metal), percent(c.silicate), number(c.queue))
       : t.contents.siteReport(number(c.sites.length));
   }
   switch (c.concept) {
     case "terminal": return t.contents.terminal(number(c.number + 1));
-    case "offer": return t.contents.offer(number(c.cargo, 1), number(c.energy, 1), number(c.arrival));
+    case "offer": return (c.cargo < 0 ? t.contents.handover : t.contents.offer)(number(Math.abs(c.cargo), 1), number(c.energy, 1), number(c.arrival));
     case "reason": return t.reasons[c.code];
   }
 }

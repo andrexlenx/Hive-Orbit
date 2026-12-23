@@ -21,10 +21,6 @@ class SpectralClass:
     metal: float  # share of the ore: the rest is silicate
     grades: tuple[float, float]  # the poorest and the richest that exist
 
-    @property
-    def expected_grade(self) -> float:
-        return sum(self.grades) / 2
-
 
 @dataclass(frozen=True)
 class Product:
@@ -41,8 +37,9 @@ class Rules:
         "S": SpectralClass(0.2, (0.1, 1.0)),
         "M": SpectralClass(0.9, (0.1, 1.0)),
     })
-    dig_rate: float = 0.005  # cargo per tick from an untouched deposit of grade 1
-    ore_per_area: float = 12.0  # of a deposit, for each unit of the squared radius at world scale 1
+    rarity: float = 3.0  # of the rich deposits: 1 makes all grades equally likely
+    dig_rate: float = 0.01  # cargo per tick from an untouched deposit of grade 1
+    ore_per_area: float = 18.0  # of a deposit, for each unit of the squared radius at world scale 1
     dig_cost: float = 0.4  # energy for a unit of cargo
 
     # news about the sites
@@ -72,7 +69,8 @@ class Rules:
     call_interval: int = 40
     recharge_below: float = 0.58  # share of the battery: 3.5 out of 6
     self_delivery: int = 600  # ticks with a full hold and no offers before it goes home by itself
-    exhausted: float = 0.12  # grade times remaining share: below it, the site is left
+    poor: float = 0.45  # a site is left when it yields less than this share of the average one...
+    poorest: float = 0.02  # ...or than this, grade times remaining share
     home_margin: float = 1.15  # it goes home when its energy falls to this multiple of the trip...
     home_spare: float = 0.2  # ...plus this
 
@@ -83,6 +81,7 @@ class Rules:
     full_enough: float = 0.75  # share of the hold with which it goes home
     patience: int = 400  # ticks without contracts...
     patient_load: float = 0.4  # ...after which it goes home with this share of the hold, or tries elsewhere
+    long_queue: int = 4  # ships at the station with which it only goes home when full enough
 
     # contracts
     transport: bool = True  # without it, each miner carries its own cargo
@@ -92,7 +91,9 @@ class Rules:
     proposal_life: int = 12
     contract_margin: float = 1.2  # a contract lapses after this multiple of the time promised...
     contract_spare: int = 50  # ...plus this
-    rescue_interval: int = 50
+    rescue_interval: int = 50  # between two calls for help...
+    longest_rescue_interval: int = 400  # ...which grow apart up to this while nobody accepts
+    share_cargo: bool = True  # a hauler can hand its cargo to the ship it helps, and go on collecting
 
     # station
     stock: dict[str, float] = field(default_factory=lambda: {"metal": 6.0, "silicate": 10.0, "energy": 150.0})
@@ -109,7 +110,8 @@ class Rules:
         "collector": Product(1, 3, 1.0), "miner": Product(3, 1, 2.0), "hauler": Product(3, 1, 2.0),
     })
     collector_charge: float = 0.25  # share of the battery with which a collector leaves
-    energy_reserve: float = 12.0  # building never leaves less than this for the ships
+    energy_reserve: float = 12.0  # building a ship never leaves less than this for the others
+    invest: bool = True  # with the materials for a collector, its energy comes before the recharges
     build_interval: int = 40
     first_build: int = 300
     goal_life: int = 1500  # ticks after which a goal that cannot be built is dropped
@@ -117,11 +119,21 @@ class Rules:
     stimulus_drop: float = 0.7  # after a ship of that kind is built
     thresholds: dict[str, float] = field(default_factory=lambda: {"collector": 0.3, "miner": 0.6, "hauler": 0.6})
     least_collector_stimulus: float = 0.35
+    crowd: float = 1.5  # ships in the queue that halve the wish for another one
     energy_short: float = 0.3  # how much the ships weigh while more energy leaves than arrives
 
     # collector
     slots_compared: int = 4
     compactness: float = 8.0  # added to the weight of a slot for each neighbour
+
+    def grade(self, c: SpectralClass, chance: float) -> float:
+        """Of a deposit, from a number drawn between 0 and 1."""
+        low, high = c.grades
+        return low + (high - low) * chance**self.rarity
+
+    def expected_grade(self, c: SpectralClass) -> float:
+        low, high = c.grades
+        return low + (high - low) / (1 + self.rarity)
 
     def contract_life(self, promised: int) -> int:
         """Ticks to wait for somebody who has promised to arrive in some ticks."""

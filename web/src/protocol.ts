@@ -79,7 +79,7 @@ export type Content =
   | { action: "pick-up"; asteroid: string; cargo: Cargo; rate: number; energy: number }
   | { action: "rescue"; ship: string; cargo: Cargo; energy: number }
   | { action: "dock"; station: string; cargo: Cargo; energy: number }
-  | { predicate: "need"; metal: number; silicate: number; tick: number }
+  | { predicate: "need"; metal: number; silicate: number; queue: number; tick: number }
   | { predicate: "site-report"; sites: unknown[] }
   | { concept: "terminal"; number: number }
   | { concept: "offer"; arrival: number; cargo: number; energy: number }

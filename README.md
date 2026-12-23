@@ -71,9 +71,9 @@ At each tick the messages of the last one are delivered, all agents perceive the
 
 | Agent | What it does |
 | --- | --- |
-| Miner | explores or goes back to a site it knows, with a probability that grows with the richest one it knows. It digs, calls a Hauler before its hold is full, and leaves when the site gets poor |
-| Hauler | waits where it has heard of cargo, answers the calls with an offer or a reason to refuse, and helps the ships without energy when it is worth it |
-| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship |
+| Miner | explores or goes back to a site it knows, with a probability that grows with the richest one it knows. It digs, calls a Hauler before its hold is full, and leaves when the site is poor in comparison with the others it knows |
+| Hauler | waits where it has heard of cargo, answers the calls with an offer or a reason to refuse, and helps the ships without energy when it is worth it: it takes their cargo or, if its own hold is full, hands over part of it and goes on collecting |
+| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship. A long queue holds back new ships, and the energy for a collector comes before the recharges |
 | Collector | chooses a slot, better if beside other collectors, and stays there |
 
 What they say follows three FIPA standards: ACL messages ([SC00061G](http://www.fipa.org/specs/fipa00061/)), Contract Net ([SC00029H](http://www.fipa.org/specs/fipa00029/)) and Request ([SC00026H](http://www.fipa.org/specs/fipa00026/)).
@@ -82,9 +82,11 @@ What they say follows three FIPA standards: ACL messages ([SC00061G](http://www.
 | --- | --- |
 | transport of cargo, rescue | `cfp`, then `propose` or `refuse`, then `accept-proposal` or `reject-proposal`, then `inform` or `failure`; `cancel` if it is no longer needed |
 | a terminal at the station | `request`, `agree`, then `inform` with the terminal, or `failure` |
-| news | `inform`: what the station needs, and the sites known by the ships that wait there |
+| news | `inform`: what the station needs and how long its queue is, and the sites known by the ships that wait there |
 
 Agents also talk without messages, as ants do: a Miner writes how rich its site is on a beacon, which stays there for whoever passes by. A message only reaches those within `communication_radius`, one tick later, and the sender does not know who has heard it.
+
+Rich deposits are rare (`rarity`), so it pays to share the news about them.
 
 On the map a line joins those who are talking. The panel of the messages shows the latest ones, or those of the ship or station you select.
 
@@ -165,7 +167,7 @@ When the energy left is only just enough, a ship brakes into a circular orbit an
 ```python
 trip = engine.estimate_meeting(hauler, derelict, pace=0.4)
 engine.meet(hauler, derelict, pace=0.4)              # raises a `meeting` event on arrival
-engine.exchange(hauler, derelict, energy=2, cargo=1)
+engine.exchange(hauler, derelict, energy=2, cargo=1)  # a negative cargo goes from the hauler to the derelict
 ```
 
 The derelict receives `energy * transfer_efficiency`. This parameter of the scenario, together with `ship_value`, makes recovery more or less worthwhile.

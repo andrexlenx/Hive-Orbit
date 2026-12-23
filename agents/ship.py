@@ -62,13 +62,14 @@ class ShipAgent(FipaAgent):
         self.state = State.IDLE
         self.since = self.tick  # when it entered this state
         self.ready = self.tick  # no attempts before this tick
-        self.need = Need(1.0, 1.0, -1)
+        self.need = Need(1.0, 1.0, 0, -1)
         self.sites: dict[int, Site] = {}  # by asteroid, the latest news
         self.waiting: dict[int, tuple[float, int]] = {}  # cargo at each asteroid, and the tick of the news
         self.dock_request: Message | None = None
         self.terminal = -1
         self.rescue = Initiator(self, "rescue", lambda o: (o.cargo, o.arrival))
-        self.last_call = -model.rules.rescue_interval
+        self.next_call = 0  # tick of the next call for help
+        self.call_gap = model.rules.rescue_interval
 
     # --- what it can read of itself and around ---------------------------------------------
 
@@ -277,14 +278,20 @@ class ShipAgent(FipaAgent):
     # --- without energy ------------------------------------------------------------------------
 
     def _ask_for_rescue(self) -> None:
+        """Again and again, but less and less often while nobody accepts."""
+        r = self.rules
         self.rescue.step()
-        if self.rescue.busy or self.tick - self.last_call < self.rules.rescue_interval:
+        if self.rescue.contract is not None:
+            self.call_gap = r.rescue_interval
+        if self.rescue.busy or self.tick < self.next_call:
             return
-        self.last_call = self.tick
+        self.next_call = self.tick + self.call_gap
         if self.status != ShipStatus.DERELICT and self.go_home():
             return  # the bodies have moved, and now it can make it
         s, i = self.engine.ships, self.ship
-        self.rescue.call(
+        heard = self.rescue.call(
             Rescue(self.name, tuple(s.pos[i].tolist()), tuple(s.vel[i].tolist()),
                    self.environment.cargo(i), self.energy),
             self.in_range("hauler"))
+        if heard:
+            self.call_gap = min(2 * self.call_gap, r.longest_rescue_interval)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
+from numpy.typing import NDArray
 
 from .acl import Message, Performative, Protocol
 from .ontology import Because, Content, Offer, PickUp, Reason, Rescue
@@ -45,23 +46,28 @@ class Hauler(ShipAgent):
     # --- where to wait -----------------------------------------------------------------------
 
     def choose_zone(self) -> bool:
-        """Where cargo has been heard of or, without news, near and rich asteroids."""
+        """Where cargo has been heard of or, without news or a way there, near and rich asteroids."""
         r, e = self.rules, self.environment
         near = 1 / (1 + self.distances() / r.near)
-        weight = np.zeros(len(e.asteroids))
+        cargo = np.zeros(len(e.asteroids))
         for k, a in enumerate(e.asteroids.tolist()):
             amount, tick = self.waiting.get(a, (0.0, 0))
             if amount > 0 and a != self.body and self.tick - tick < r.waiting_expiry:
-                weight[k] = (amount + r.smallest_pickup) * np.exp(-(self.tick - tick) / r.waiting_lifetime) * near[k]
-        if not weight.any():
-            grades = np.array([e.spectral_class(a).expected_grade for a in e.asteroids.tolist()])
-            weight = grades * near**2 * (e.asteroids != self.body)
+                cargo[k] = (amount + r.smallest_pickup) * np.exp(-(self.tick - tick) / r.waiting_lifetime) * near[k]
+        grades = np.array([r.expected_grade(e.spectral_class(a)) for a in e.asteroids.tolist()])
+        for weight in (cargo, grades * near**2 * (e.asteroids != self.body)):
+            if weight.any() and self._leave_for(weight):
+                self.enter(State.PATROLLING)
+                return True
+        return False
+
+    def _leave_for(self, weight: NDArray[np.float64]) -> bool:
+        e, r = self.environment, self.rules
         n = min(r.candidates, np.count_nonzero(weight))
         for a in self.model.rng.choice(e.asteroids, n, replace=False, p=weight / weight.sum()).tolist():
             trip = self.affordable(lambda pace, a=a: self.engine.estimate_trip(self.ship, a, pace),
                                    self.reserve, r.paces)
             if self.engine.start(trip) is not None:
-                self.enter(State.PATROLLING)
                 return True
         return False
 
@@ -93,8 +99,10 @@ class Hauler(ShipAgent):
             if (self.tick + self.ship) % r.beacon_interval == 0:
                 self._measure_way_home()
             waited = self.tick - self.since
+            crowded = self.need.queue >= r.long_queue
+            patient_load = r.full_enough if crowded else r.patient_load
             if (self.load >= r.full_enough * self.capacity or self.energy < self.reserve
-                    or (waited > r.patience and self.load > r.patient_load * self.capacity)):
+                    or (waited > r.patience and self.load > patient_load * self.capacity)):
                 self.go_home()
             elif waited > r.patience and self.tick >= self.ready:
                 self._move_on()
@@ -148,23 +156,28 @@ class Hauler(ShipAgent):
         return Offer(self.tick + duration, cargo, min(action.energy / self._efficiency, spare))
 
     def _offer_rescue(self, action: Rescue, other: int) -> Offer | Reason:
-        """Worth it when the cargo recovered and the value of the ship pay for the detour and
-        for the energy given, part of which is lost."""
+        """Take the cargo of the other ship and go home, or hand over some of its own, which the
+        other one brings home while this one goes on collecting. Worth it when the cargo moved
+        and the value of the ship pay for the trip and for the energy given, part of which is lost."""
         e, r, s = self.engine, self.rules, self.engine.ships
+        free = e.scenario.hulls[s.hull[other]].capacity - action.cargo.amount
+        handed = min(self.load, free) if r.share_cargo else 0.0
         cargo = min(self.capacity - self.load, action.cargo.amount)
+        if handed > max(cargo, r.smallest_pickup):
+            cargo = -handed
         home, pace = self.model.station.body, r.home_paces[1]
         trip = e.estimate_meeting(self.ship, other, r.rescue_pace)
-        light = trip and e.estimate_trip(other, home, pace, mass=s.mass[other] - cargo)
-        back = light and e.estimate_trip(other, home, pace, mass=s.mass[self.ship] + cargo)
-        if trip is None or light is None or back is None:
+        theirs = trip and e.estimate_trip(other, home, pace, mass=s.mass[other] - cargo)
+        ours = theirs and e.estimate_trip(other, home, pace, mass=s.mass[self.ship] + cargo)
+        if trip is None or theirs is None or ours is None:
             return Reason.NO_ROUTE
-        missing = r.home_margin * light.energy + r.home_spare - action.energy
+        missing = r.home_margin * theirs.energy + r.home_spare - action.energy
         given = max(missing, r.home_spare) / self._efficiency
-        detour = trip.energy + back.energy
-        if self.energy < given + r.home_margin * detour:
+        if self.energy < given + r.home_margin * (trip.energy + ours.energy):
             return Reason.LOW_ENERGY  # it would need help as well
         usual_cost = self.spent / self.carried if self.carried > 1 else USUAL_COST
-        if cargo * usual_cost + e.scenario.parameters.ship_value < detour + given:
+        cost = given + trip.energy + (ours.energy if cargo >= 0 else 0.0)
+        if abs(cargo) * usual_cost + e.scenario.parameters.ship_value < cost:
             return Reason.NOT_WORTH_IT
         return Offer(trip.arrival, cargo, given)
 
@@ -194,14 +207,15 @@ class Hauler(ShipAgent):
         self._fail(Reason.NO_ROUTE)
 
     def _load(self) -> None:
-        """Take the cargo and leave some energy."""
+        """Take the cargo, or hand it over, and leave some energy."""
         job, transport = self.job, isinstance(self.job.action, PickUp)
-        cargo = min(self.capacity - self.load, self.engine.cargo(job.other))
+        cargo = min(self.capacity - self.load, self.engine.cargo(job.other)) if transport else job.offer.cargo
         energy = min(job.offer.energy, max(self.energy - self.reserve, 0.0) if transport else self.energy)
-        self.enter(State.LISTENING if transport else State.LEAVING)
-        if not self.environment.exchange(self.ship, job.other, energy, cargo if transport else job.offer.cargo):
+        self.enter(State.LISTENING if transport else State.LEAVING if cargo >= 0 else State.IDLE)
+        if not self.environment.exchange(self.ship, job.other, energy, cargo):
             self._fail(Reason.GONE)
             return
+        self.carried += max(-cargo, 0.0)  # it will reach the station all the same
         self.job = None
         self.reply(job.call, Performative.INFORM, Offer(self.tick, cargo, energy))
 

@@ -42,6 +42,7 @@ class Station(FipaAgent):
         self.goal: str | None = None  # what it is saving for
         self.goal_since = 0
         self.last_build = -self.rules.build_interval
+        self.crowd = 0.0  # ships in the queue, smoothed
         self.income, self.expense = 0.0, 0.0  # energy per tick, smoothed
         self._harvested, self._recharged = 0.0, 0.0  # at the last measure
 
@@ -52,7 +53,7 @@ class Station(FipaAgent):
     def need(self) -> Need:
         stock = self.environment.stock
         target = np.array([self.rules.stock_target[m] for m in MATERIALS])
-        return Need(*np.clip(1 - stock / target, 0, 1).tolist(), self.tick)
+        return Need(*np.clip(1 - stock / target, 0, 1).tolist(), len(self.queue), self.tick)
 
     def perceive(self) -> None:
         super().perceive()
@@ -129,17 +130,21 @@ class Station(FipaAgent):
         self.income += gain * ((self.engine.harvested - self._harvested) / n - self.income)
         self.expense += gain * ((e.recharged - self._recharged) / n - self.expense)
         self._harvested, self._recharged = self.engine.harvested, e.recharged
+        self.crowd += gain * (len(self.queue) - self.crowd)
 
     def responses(self) -> dict[str, float]:
-        """How likely each goal is, before they are compared: a response threshold for each."""
+        """How likely each goal is, before they are compared: a response threshold for each.
+        The queue holds back the other ships: one more would only make it longer."""
         r = self.rules
         ring = self.engine.ring
         stimuli = {"collector": 0.0, **self.stimuli}
-        if ring is not None and ring.free():
-            stimuli["collector"] = max(r.least_collector_stimulus, 1 - self.income / max(self.expense, 1e-6))
+        if ring is None or not ring.free():
+            return {k: 0.0 for k in stimuli}  # nothing left to build for
+        stimuli["collector"] = max(r.least_collector_stimulus, 1 - self.income / max(self.expense, 1e-6))
         out = {k: s**2 / (s**2 + r.thresholds[k] ** 2) for k, s in stimuli.items()}
-        if self.income < self.expense:
-            for kind in self.stimuli:
+        for kind in self.stimuli:
+            out[kind] /= 1 + (self.crowd / r.crowd) ** 2
+            if self.income < self.expense:
                 out[kind] *= r.energy_short
         return out
 
@@ -158,12 +163,14 @@ class Station(FipaAgent):
         battery = self.engine.scenario.hulls[self.goal].energy_capacity
         charge = battery * (r.collector_charge if self.goal == "collector" else 1.0)
         materials = np.array([product.metal, product.silicate])
-        affordable = (np.all(self.environment.stock >= materials)
-                      and self.environment.energy >= r.energy_reserve + product.energy + charge)
-        if affordable and self.tick - self.last_build >= r.build_interval:
+        ready, first = bool(np.all(self.environment.stock >= materials)), r.invest and self.goal == "collector"
+        self.environment.saved = product.energy + charge if ready and first else 0.0
+        affordable = self.environment.energy >= product.energy + charge + (0.0 if first else r.energy_reserve)
+        if ready and affordable and self.tick - self.last_build >= r.build_interval:
             ship = self.engine.build(self.body, self.goal, charge)
             if ship is None:
                 return  # the bay is not empty yet
+            self.environment.saved = 0.0
             self.environment.spend(materials, product.energy + charge)
             self.model.add_ship(ship)
             self.last_build = self.tick
@@ -171,4 +178,4 @@ class Station(FipaAgent):
                 self.stimuli[self.goal] *= r.stimulus_drop
             self.goal = None
         elif self.tick - self.goal_since > r.goal_life:
-            self.goal = None
+            self.goal, self.environment.saved = None, 0.0

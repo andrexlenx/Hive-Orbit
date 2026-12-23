@@ -145,8 +145,8 @@ class Engine:
         return self._orders.dock(ship, terminal)
 
     def exchange(self, ship: int, other: int, energy: float, cargo: float) -> bool:
-        """Give energy to the ship met and take cargo from it. Part of the energy is lost on
-        the way. False, and nothing happens, if the two are not side by side or lack either."""
+        """Give energy to the ship met and take cargo from it, or hand it over if `cargo` is
+        negative. Part of the energy is lost on the way. False, and nothing happens, if the two are not side by side or lack either."""
         return self._orders.exchange(ship, other, energy, cargo)
 
     def dig(self, ship: int, cargo: float, energy: float) -> bool:

@@ -19,7 +19,7 @@ from physics import load_scenario
 
 CARGO = Cargo(0.5, 1.0)
 CONTENTS = [
-    CARGO, Need(0.2, 0.9, 50), SiteReport((Site("AST-001", 0.7, 0.9, 1.5, 40), Site("AST-002", 0.1, 1.0, 0.0, 7))),
+    CARGO, Need(0.2, 0.9, 3, 50), SiteReport((Site("AST-001", 0.7, 0.9, 1.5, 40), Site("AST-002", 0.1, 1.0, 0.0, 7))),
     PickUp("AST-001", CARGO, 0.004, 2.5), Rescue("hauler-3", (1.0, 2.0), (0.1, -0.2), CARGO, 0.1),
     Dock("MegaStation", CARGO, 3.0), Terminal(1), Offer(340, 1.5, 2.0), Because(Reason.BUSY),
 ]
@@ -121,6 +121,7 @@ def test_a_message_arrives_at_the_next_tick_to_those_in_range():
 
 def test_a_full_miner_has_its_cargo_collected_by_the_first_to_arrive(model):
     here, there = neighbours(model)
+    model.environment._grade[here] = 0.3  # worth staying
     miner = at_an_asteroid(model, "miner", here, State.DIGGING, cargo=2.0, energy=2.0)
     haulers = [at_an_asteroid(model, "hauler", a, State.LISTENING) for a in (here, there)]
     messages, events = [], []
@@ -196,6 +197,92 @@ def test_a_ship_without_energy_is_helped(model):
     for _ in range(200):
         model.step()
     assert stranded.state in (State.HOMEWARD, State.QUEUEING, State.LEAVING)
+
+
+def test_a_full_hauler_hands_its_cargo_to_an_empty_ship_and_goes_on(model):
+    here, there = neighbours(model)
+    stranded = at_an_asteroid(model, "hauler", here, State.STRANDED, energy=0.05)
+    helper = at_an_asteroid(model, "hauler", there, State.LISTENING, cargo=4.0)
+    helper.enter(State.HOMEWARD)  # with a full hold it was about to leave
+    messages = []
+    while model.calls["rescue served"] == 0:
+        assert model.engine.tick < 1500
+        messages += run(model, 1)[0]
+    offer = next(decode(m.content) for m in messages if m.performative == Performative.PROPOSE)
+    assert offer.cargo == pytest.approx(-4.0) and offer.energy > 0
+    assert helper.load == pytest.approx(0.0) and stranded.load == pytest.approx(4.0)
+    assert model.environment.cargo(stranded.ship).amount == pytest.approx(4.0)
+    assert helper.state != State.LEAVING
+    while stranded.state != State.QUEUEING:  # with the energy received it gets to the station
+        assert model.engine.tick < 5000
+        model.step()
+
+
+def test_calls_for_help_that_nobody_accepts_grow_apart(model):
+    here, there = neighbours(model)
+    stranded = at_an_asteroid(model, "miner", here, State.STRANDED, energy=0.01)
+    helper = at_an_asteroid(model, "hauler", there, State.LISTENING, energy=0.02)  # it cannot help
+    ticks = []
+    for _ in range(1500):
+        model.step()
+        helper.enter(State.LISTENING)
+        ticks += [model.engine.tick for m in model.delivered if m.performative == Performative.CFP]
+    gaps = np.diff(ticks)
+    assert stranded.state == State.STRANDED and len(gaps) >= 3
+    assert (np.diff(gaps) >= 0).all() and gaps[0] < 120 and gaps[-1] >= 400
+
+
+def test_a_long_queue_holds_back_new_ships(model):
+    station = model.station
+    before = station.responses()
+    station.crowd = 10.0
+    after = station.responses()
+    assert after["collector"] == before["collector"] > 0
+    assert after["miner"] < before["miner"] / 10 and after["hauler"] < before["hauler"] / 10
+
+
+def test_nothing_is_built_once_the_ring_is_complete(model):
+    model.engine.ring.slots[:] = 0
+    assert not any(model.station.responses().values())
+
+
+def test_the_energy_for_a_collector_comes_before_the_recharges(model):
+    env, station = model.environment, model.station
+    docked = model.engine.build(station.body, "hauler", energy=1.0)
+    env.energy, station.goal, station.last_build = 1.0, "collector", model.engine.tick
+    model.engine.world.tick = model.rules.first_build
+    station._build()
+    env.recharge(docked)
+    assert model.engine.ships.energy[docked] == 1.0 and env.energy == 1.0
+    env.stock[:] = 0.0  # without the materials there is nothing to save for
+    station._build()
+    env.recharge(docked)
+    assert model.engine.ships.energy[docked] > 1.0
+
+
+def test_a_miner_leaves_the_terminal_even_if_all_known_sites_are_taken(model):
+    ship = model.engine.build(model.station.body, "miner")
+    model.add_ship(ship)
+    miner = model.ships[ship]
+    miner.enter(State.DOCKED)
+    names = {a: model.engine.scenario.bodies[a].name for a in model.environment.asteroids.tolist()}
+    taken = max(names, key=lambda a: model.environment._initial[a])
+    miner.sites = {a: Site(n, 1.0 if a == taken else 0.01, 1.0, 0.0, 0) for a, n in names.items()}
+    while model.engine.sites(taken) > sum(model.engine.ships.body == taken):
+        model.engine.add_parked_ship("miner", taken)
+    for _ in range(100):
+        model.step()
+    assert miner.state not in (State.DOCKED, State.DOCKING)
+
+
+def test_poor_sites_are_worth_it_when_the_rich_ones_run_out(model):
+    miner = at_an_asteroid(model, "miner", neighbours(model)[0], State.DIGGING)
+    miner._compare_sites()
+    before = miner.poor
+    miner.sites = {a: Site(model.engine.scenario.bodies[a].name, 0.1, 1.0, 0.0, 0) for a in
+                   model.environment.asteroids.tolist()}
+    miner._compare_sites()
+    assert miner.poor == pytest.approx(0.045) and before > 2 * miner.poor
 
 
 def test_the_station_serves_the_urgent_first():

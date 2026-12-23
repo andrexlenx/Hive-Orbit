@@ -69,12 +69,13 @@ class Site(Content):
 
 @dataclass(frozen=True)
 class Need(Content):
-    """From 0, the warehouse is full, to 1, it is empty."""
+    """Of the materials, from 0, the warehouse is full, to 1, it is empty."""
 
     KIND: ClassVar[str] = "predicate"
     NAME: ClassVar[str] = "need"
     metal: float
     silicate: float
+    queue: int  # ships that wait for a terminal
     tick: int
 
 
@@ -129,7 +130,7 @@ class Offer(Content):
 
     NAME: ClassVar[str] = "offer"
     arrival: int  # tick
-    cargo: float  # that it takes
+    cargo: float  # that it takes or, if negative, that it hands over
     energy: float  # that it gives
 
 
