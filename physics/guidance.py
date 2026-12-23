@@ -77,14 +77,18 @@ class Ephemeris:
     def positions(self, start: int, stop: int) -> Vectors:
         """Samples start..stop, both included. Shape (samples, bodies, 2)."""
         first, last = start // _BLOCK, stop // _BLOCK
-        for b in [b for b in self._blocks if b < first - 1]:
-            del self._blocks[b]
         for b in range(first, last + 1):
             if b not in self._blocks:
                 t = GRID * np.arange(b * _BLOCK, (b + 1) * _BLOCK, dtype=float)
                 self._blocks[b] = self._bodies.state(t)[0]
         joined = np.concatenate([self._blocks[b] for b in range(first, last + 1)])
         return joined[start - first * _BLOCK : stop + 1 - first * _BLOCK]
+
+    def forget(self, start: int) -> None:
+        """Drop the samples well before `start`. Not while looking for a route: every attempt
+        needs again the samples from the departure on."""
+        for b in [b for b in self._blocks if b < start // _BLOCK - 1]:
+            del self._blocks[b]
 
 
 class _Path:
@@ -173,6 +177,7 @@ class Planner:
         """
         if not 0 < pace <= 1:
             raise ValueError(f"pace outside (0, 1]: {pace}")
+        self.ephemeris.forget(tick // GRID)
         limit = pace * max_acc
         needed = self.zone + ship_radius + CLEARANCE
         if target.closer is not None:
