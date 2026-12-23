@@ -131,3 +131,24 @@ def test_energy_for_a_miner_that_cannot_leave():
     assert e.exchange(hauler, miner, 2.0, 0.0)
     assert e.ships.energy[miner] == pytest.approx(2 * e.scenario.parameters.transfer_efficiency)
     assert e.ships.energy[hauler] == pytest.approx(before - 2) and e.ships.status[miner] == ShipStatus.PARKED
+
+
+def test_digging_unloading_and_recharging():
+    e = engine()
+    rock, station = asteroids(e)[0], e.bodies.index["MegaStation"]
+    miner, hauler = e.add_parked_ship("miner", rock), e.add_parked_ship("hauler", rock)
+    energy = e.ships.energy[miner]
+    assert e.dig(miner, 1.5, 0.6)
+    assert e.cargo(miner) == pytest.approx(1.5) and e.ships.energy[miner] == pytest.approx(energy - 0.6)
+    assert not e.dig(miner, 1.0, 0.1)  # no room
+    assert not e.dig(miner, 0.1, energy)  # no energy
+    assert not e.dig(hauler, 0.1, 0.1)  # it does not touch the ground
+    assert not e.unload(miner, 1.0) and not e.recharge(miner, 0.1)  # only at a terminal
+
+    docked = e.build(station, "hauler", energy=2.0)
+    assert e.ships.energy[docked] == 2.0
+    e.ships.mass[docked] += 1.0
+    assert e.unload(docked, 0.4) and e.cargo(docked) == pytest.approx(0.6)
+    assert not e.unload(docked, 0.7)
+    assert e.recharge(docked, 3.0) and e.ships.energy[docked] == 5.0
+    assert not e.recharge(docked, 100.0) and not e.dig(docked, 0.1, 0.1)

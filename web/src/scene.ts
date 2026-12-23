@@ -1,8 +1,8 @@
 import { Application, Container, FillGradient, Graphics, Text } from "pixi.js";
 import { anomalyTowards, orbitPoint, type Point } from "./orbits.ts";
-import { SHIP_STATUS, type Body, type BodyKind, type Init, type Ring, type Route } from "./protocol.ts";
+import { SHIP_STATUS, type Body, type BodyKind, type Init, type Performative, type Ring, type Route } from "./protocol.ts";
 import { Gallery, type Picture } from "./sprites.ts";
-import type { DrawnShip, Frame, Selection, World } from "./world.ts";
+import { World, type DrawnShip, type Frame, type Selection } from "./world.ts";
 
 // Colours taken from the Orbit tokens.
 const COLOR = {
@@ -11,6 +11,11 @@ const COLOR = {
   hull: 0xf2f5f8, hullShade: 0x8a95a3, hullDeep: 0x323b48, yellow: 0xffd36b, lost: 0xff3b30, derelict: 0xff8a5c,
 };
 const ASTEROID_COLOR = { C: 0x5d6471, S: 0xb58a63, M: 0xa9b7c6 } as const;
+/** Of the messages on the map: calls, offers, agreements, refusals; the others are news. */
+const MESSAGE_COLOR: Partial<Record<Performative, number>> = {
+  cfp: COLOR.yellow, request: COLOR.yellow, propose: COLOR.brightCyan, "accept-proposal": 0x7dffa8, agree: 0x7dffa8,
+  refuse: COLOR.derelict, "reject-proposal": COLOR.derelict, failure: COLOR.lost, cancel: COLOR.lost,
+};
 const HULL_COLOR: Record<string, number> = { hauler: COLOR.hull, miner: COLOR.yellow };
 
 // Everything is drawn to scale. When zoomed out, things too small to see keep a minimum
@@ -22,6 +27,7 @@ const DYSON_SEGMENT_LENGTH = 0.76; // of an open collector, along the ring
 const SLOT_PITCH_PX = 10; // slots closer than this are drawn as one line
 const DRAWING_RADIUS = 200; // bodies are drawn at this radius: PixiJS picks circle smoothness from it
 const MAX_ZOOM = 220; // pixels per unit
+const MESSAGE_MS = 1500; // how long a message stays on the map
 
 // Below these sizes in pixels the Orbit drawings are a blur: a simple icon reads better.
 const DETAIL_RADIUS_PX: Record<BodyKind, number> = { star: 0, planet: 5, moon: 5, asteroid: 14, station: 12 };
@@ -349,6 +355,31 @@ export class Scene {
     });
     this.drawRing(g, init, f);
     for (const s of f.ships) if (s.route) this.drawRoute(g, s, s.route, f.tick);
+    this.drawMessages(g, init, f);
+  }
+
+  /** A line from who speaks to each of those who listen, that fades away. */
+  private drawMessages(g: Graphics, init: Init, f: Frame): void {
+    const now = performance.now(), ships = new Map(f.ships.map((s) => [s.id, s]));
+    const place = (agent: string): Point | undefined => {
+      const ship = World.shipOf(agent);
+      return ship === null ? f.bodies[init.bodies.findIndex((b) => b.kind === "station")] : ships.get(ship);
+    };
+    const messages = this.world!.messages;
+    for (let k = messages.length - 1; k >= 0; k--) {
+      const { at, message } = messages[k]!, age = (now - at) / MESSAGE_MS;
+      if (age >= 1) break;
+      const from = place(message.sender);
+      if (!from) continue;
+      const a = this.toScreen(from);
+      for (const name of message.receiver) {
+        const to = place(name);
+        if (!to) continue;
+        const b = this.toScreen(to);
+        g.moveTo(a.x, a.y).lineTo(b.x, b.y);
+      }
+      g.stroke({ color: MESSAGE_COLOR[message.performative] ?? COLOR.label, width: 1.25, alpha: 0.8 * (1 - age) });
+    }
   }
 
   /** What is left of a planned trip, up to the point where ship and target will meet. */

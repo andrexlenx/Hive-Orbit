@@ -4,7 +4,7 @@ Project for the teaching "Artifical And Swarm Intelligence"
 
 Multi-agent simulation in space: autonomous ships mine asteroids and build a Dyson swarm, with no central coordinator.
 
-So far there are orbits, gravity, ship guidance, docking, the recovery of derelicts, the Dyson ring and the map in the browser. A placeholder pilot (`server/demo.py`) sends the ships back and forth between the station and the asteroids, has the Haulers collect the cargo of the Miners, and turns the cargo they deliver into collectors for the ring; now and then a ship leaves with too little energy, so that there is something to recover. The real agents come in the next step.
+Miners look for ore, Haulers collect it, and the MegaStation turns it into collectors for the Dyson ring. Each one decides by itself and talks to the others with FIPA-ACL messages. A physics engine moves everything: orbits, gravity, guidance, docking, landing. The browser shows it on a map.
 
 ## Getting started
 
@@ -19,7 +19,7 @@ npm --prefix web run build
 python -m server
 ```
 
-Then open http://localhost:8000. Use `--scenario planetary` to start with planets and moons.
+Then open http://localhost:8000. Use `--scenario planetary` to start with planets and moons, and `--fault-rate 0.0003` to break a battery now and then, so that there are derelicts to recover.
 
 To work on the interface, keep `python -m server` running and start `npm --prefix web run dev`.
 
@@ -28,6 +28,7 @@ To work on the interface, keep `python -m server` running and start `npm --prefi
 | Folder | Contents |
 | --- | --- |
 | `physics/` | the engine: celestial bodies, orbits, gravity, ships, guidance, docking, traffic, Dyson ring. Depends only on numpy |
+| `agents/` | the agents, in Mesa, their messages and the experiments |
 | `scenarios/` | the worlds, in JSON |
 | `server/` | FastAPI and WebSocket |
 | `web/` | map in PixiJS, panels in React |
@@ -49,7 +50,52 @@ Inside `physics/`, each module only imports the ones above it:
 | `control`, `motion`, `contacts` | what moves the ships at each tick |
 | `engine` | what agents and server use |
 
+Inside `agents/`:
+
+| Module | Contents |
+| --- | --- |
+| `acl`, `ontology` | FIPA-ACL messages, and what they can be about |
+| `network` | short-range radio |
+| `contract_net` | who calls for proposals and chooses one |
+| `rules` | every number that the agents use |
+| `environment` | deposits, beacons, warehouse of the station |
+| `agent`, `ship` | what all agents, and all ships, have in common |
+| `miner`, `hauler`, `collector`, `station` | the four kinds of agent |
+| `model`, `metrics` | the Mesa model and what it measures |
+
 `python -m tests.trace_engine` prints a fingerprint of some whole simulations: a refactoring must not change it.
+
+## Agents
+
+At each tick the messages of the last one are delivered, all agents perceive the same instant, then they act in random order, and at last the engine moves the ships. Nobody gives orders, and nobody sees the whole.
+
+| Agent | What it does |
+| --- | --- |
+| Miner | explores or goes back to a site it knows, with a probability that grows with the richest one it knows. It digs, calls a Hauler before its hold is full, and leaves when the site gets poor |
+| Hauler | waits where it has heard of cargo, answers the calls with an offer or a reason to refuse, and helps the ships without energy when it is worth it |
+| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship |
+| Collector | chooses a slot, better if beside other collectors, and stays there |
+
+What they say follows three FIPA standards: ACL messages ([SC00061G](http://www.fipa.org/specs/fipa00061/)), Contract Net ([SC00029H](http://www.fipa.org/specs/fipa00029/)) and Request ([SC00026H](http://www.fipa.org/specs/fipa00026/)).
+
+| Conversation | Messages |
+| --- | --- |
+| transport of cargo, rescue | `cfp`, then `propose` or `refuse`, then `accept-proposal` or `reject-proposal`, then `inform` or `failure`; `cancel` if it is no longer needed |
+| a terminal at the station | `request`, `agree`, then `inform` with the terminal, or `failure` |
+| news | `inform`: what the station needs, and the sites known by the ships that wait there |
+
+Agents also talk without messages, as ants do: a Miner writes how rich its site is on a beacon, which stays there for whoever passes by. A message only reaches those within `communication_radius`, one tick later, and the sender does not know who has heard it.
+
+On the map a line joins those who are talking. The panel of the messages shows the latest ones, or those of the ship or station you select.
+
+## Experiments
+
+```sh
+python -m agents --seeds 1-6 --ticks 10000                       # one line for each seed, and the mean
+python -m agents --set transport=false --csv no-transport.csv    # the same without the Contract Net
+```
+
+`--set` changes a rule of `agents/rules.py`: `transport`, `beacons`, `reports`, `fault_rate`, `dig_rate` and all the others. The CSV holds the metrics every 50 ticks. A scenario can change them too, under `"agents"` in its file. The same seed always gives the same simulation.
 
 ## Proportions
 
@@ -97,7 +143,7 @@ engine.exchange(hauler, miner, energy=0, cargo=1.5)  # raises a `transfer` event
 - The Hauler stops behind the Miner, on the side away from the rock. If a third ship is in the way, it stops on top of it. The two hulls may overlap, and this is not a contact.
 - The hold of a Hauler has room for 4 units: ten containers of 0.4 each, which the map shows as they fill.
 - One Hauler at a time for each Miner, which can go on digging meanwhile.
-- `exchange` can also give energy to the Miner, as the pilot does at every transfer. The Miner receives `energy * transfer_efficiency`. The same calls work for any ship at rest on an asteroid, for example one without the energy to leave.
+- `exchange` can also give energy to the Miner, as the agents do when the battery of a Miner is low. The Miner receives `energy * transfer_efficiency`. The same calls work for any ship at rest on an asteroid, for example one without the energy to leave.
 - If the Miner leaves first, the Hauler gets a `partner_left` event. It can change its trip at once; otherwise it stops above the asteroid, with an `arrival` event.
 
 ## Docking
@@ -138,7 +184,7 @@ engine.power(), engine.harvested           # energy per tick, energy gathered so
 
 - A slot belongs to the first collector that leaves for it, so two never end up in the same place. If that collector becomes a derelict or changes slot, the first one is free again.
 - The trip ends with a guided descent from outside the ring. So close to the star the panels power it, so it costs no energy.
-- Once in place (event `installed`) the panels open in `opening_ticks`. A fully open collector (event `opened`) gathers `collector_power` per tick.
+- Once in place (event `installed`) the panels open in `opening_ticks`. A fully open collector (event `opened`) gathers `collector_power` per tick if both slots beside its own are taken, 85% of it with one neighbour and 70% (`isolated_yield`) alone.
 - The engine counts the energy gathered and leaves its use to the agents.
 
 ## Drawings on the map

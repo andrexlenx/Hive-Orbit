@@ -107,11 +107,22 @@ def test_the_panels_open_slowly_and_then_gather_energy():
     assert e.power() < p.collector_power / 10
     kinds = [x.kind for _ in range(p.opening_ticks + 50) for x in e.step()]
     assert kinds.count("opened") == 1 and e.ships.opening[i] == 1
-    assert e.power() == pytest.approx(p.collector_power)
+    assert e.power() == pytest.approx(p.isolated_yield * p.collector_power)
     before = e.harvested
     for _ in range(10):
         e.step()
-    assert e.harvested - before == pytest.approx(10 * p.collector_power)
+    assert e.harvested - before == pytest.approx(10 * e.power())
+
+
+def test_collectors_side_by_side_gather_more():
+    e = engine()
+    for k, slot in enumerate((5, 6, 7, 20)):
+        i = e.add_ship("collector", np.array([100.0, 10.0 * k]), np.zeros(2))
+        e.ring.slots[slot] = i
+        e.ships.status[i], e.ships.opening[i] = ShipStatus.INSTALLED, 1.0
+    e.ring.slots[8] = e.add_ship("collector", np.array([-100.0, 0.0]), np.zeros(2))  # still on its way: it does not count
+    one = e.scenario.parameters.collector_power
+    assert e.power() == pytest.approx((0.85 + 1 + 0.85 + 0.7) * one)
 
 
 def test_a_whole_ring_fills_without_contacts():

@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Connection } from "./connection.ts";
 import { createI18n, initialLocale, locales, saveLocale, type I18n } from "./i18n/index.ts";
-import { PROTOCOL_VERSION, SHIP_STATUS, type Command, type Init, type Message, type ServerError, type WorldEvent } from "./protocol.ts";
+import {
+  PROTOCOL_VERSION, SHIP_STATUS, type AclMessage, type Beacon, type Command, type Content, type Init, type Message,
+  type ServerError, type WorldEvent,
+} from "./protocol.ts";
 import { Scene } from "./scene.ts";
 import { World, type DrawnShip, type Frame, type Selection } from "./world.ts";
 
 const WORLD_SCALES = [1, 4, 8, 16, 32];
+const MESSAGES_SHOWN = 7;
 /** Events worth a notice: the others are routine. */
 const NEWS = new Set<WorldEvent["kind"]>(["impact", "left_world", "derelict", "exchange"]);
 
@@ -53,6 +57,12 @@ export function App() {
           break;
         case "route":
           scene.current?.world?.setRoute(m);
+          break;
+        case "message":
+          scene.current?.world?.hear(m, performance.now());
+          break;
+        case "beacon":
+          scene.current?.world?.beacons.set(m.body, m);
           break;
         case "event":
           scene.current?.world?.handle(m);
@@ -143,9 +153,15 @@ export function App() {
         )}
         {notice && <p className="notice" role="status">{noticeText(notice, init, i18n)}</p>}
       </section>
-      {init && frame && selection && (
-        <Details init={init} frame={frame} selection={selection} following={following} i18n={i18n}
-          onFollow={() => scene.current?.zoomToSelection()} />
+      {init && frame && (
+        <div className="side">
+          {selection && (
+            <Details init={init} frame={frame} selection={selection} following={following} i18n={i18n}
+              beacon={selection.type === "body" ? scene.current?.world?.beacons.get(selection.id) : undefined}
+              onFollow={() => scene.current?.zoomToSelection()} />
+          )}
+          <Messages world={scene.current?.world ?? null} selection={selection} i18n={i18n} />
+        </div>
       )}
     </main>
   );
@@ -179,8 +195,63 @@ function shipStatus(s: DrawnShip, init: Init, { t, bodyName, shipName, percent }
   }
 }
 
-function Details({ init, frame, selection, following, i18n, onFollow }: {
-  init: Init; frame: Frame; selection: NonNullable<Selection>; following: boolean; i18n: I18n; onFollow: () => void;
+/** The agent of what is selected, with the name it has in the messages. */
+function agentOf(selection: Selection, init: Init): string | null {
+  if (!selection) return null;
+  if (selection.type === "ship") return `${init.ships[selection.id]?.hull}-${selection.id + 1}`;
+  return init.bodies[selection.id]?.kind === "station" ? "station" : null;
+}
+
+function contentText(c: Content, { t, number, percent, bodyName, agentName }: I18n): string {
+  const amount = (x: { metal: number; silicate: number }) => number(x.metal + x.silicate, 1);
+  if ("action" in c) {
+    switch (c.action) {
+      case "pick-up": return t.contents.pickUp(amount(c.cargo), bodyName(c.asteroid));
+      case "rescue": return t.contents.rescue(agentName(c.ship));
+      case "dock": return t.contents.dock(amount(c.cargo));
+    }
+  }
+  if ("predicate" in c) {
+    return c.predicate === "need" ? t.contents.need(percent(c.metal), percent(c.silicate))
+      : t.contents.siteReport(number(c.sites.length));
+  }
+  switch (c.concept) {
+    case "terminal": return t.contents.terminal(number(c.number + 1));
+    case "offer": return t.contents.offer(number(c.cargo, 1), number(c.energy, 1), number(c.arrival));
+    case "reason": return t.reasons[c.code];
+  }
+}
+
+/** The latest messages: of the agent selected, or of all. */
+function Messages({ world, selection, i18n }: { world: World | null; selection: Selection; i18n: I18n }) {
+  const { t, number, agentName } = i18n;
+  if (!world) return null;
+  const agent = agentOf(selection, world.init);
+  const concerns = ({ sender, receiver }: AclMessage) => !agent || sender === agent || receiver.includes(agent);
+  const latest = world.messages.filter((m) => concerns(m.message)).slice(-MESSAGES_SHOWN).reverse();
+  const listeners = (names: string[]) => {
+    const first = agent && names.includes(agent) ? agent : names[0] ?? "";
+    return names.length > 1 ? `${agentName(first)}, ${t.others(number(names.length - 1))}` : agentName(first);
+  };
+  return (
+    <section className="panel messages" aria-label={t.messages}>
+      <h2>{agent ? t.messagesOf(agentName(agent)) : t.messages}</h2>
+      {latest.length === 0 && <p className="muted">{t.noMessages}</p>}
+      <ol>
+        {latest.map(({ tick, message: m }) => (
+          <li key={m["reply-with"]}>
+            <span className="muted">{number(tick)} · {agentName(m.sender)} → {listeners(m.receiver)}</span>
+            <span><b className={m.performative}>{m.performative === "inform" && m.protocol ? t.done : t.performatives[m.performative]}</b> {contentText(m.content, i18n)}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function Details({ init, frame, selection, beacon, following, i18n, onFollow }: {
+  init: Init; frame: Frame; selection: NonNullable<Selection>; beacon: Beacon | undefined; following: boolean; i18n: I18n;
+  onFollow: () => void;
 }) {
   const { t, number, percent, bodyName, shipName } = i18n;
   const rows: [string, string][] = [];
@@ -195,6 +266,14 @@ function Details({ init, frame, selection, following, i18n, onFollow }: {
     if (b.kind === "station") {
       const count = (status: number) => number(frame.ships.filter((s) => s.parkedAt === selection.id && s.status === status).length);
       rows.push([t.waitingShips, count(SHIP_STATUS.parked)], [t.dockedShips, count(SHIP_STATUS.docked)]);
+      const { metal, silicate, energy, goal } = frame.station;
+      rows.push([t.metal, number(metal, 1)], [t.silicate, number(silicate, 1)], [t.storedEnergy, number(energy, 1)]);
+      if (goal) rows.push([t.nextShip, t.hulls[goal] ?? goal]);
+    }
+    if (beacon) {
+      rows.push([t.grade, percent(beacon.grade)], [t.remaining, percent(beacon.remaining)],
+        [t.waitingCargo, number(beacon.waiting, 1)],
+        [t.beaconAge, t.ticksAgo(number(Math.max(0, Math.floor(frame.tick) - beacon.tick)))]);
     }
     const parent = init.bodies[b.parent], q = frame.bodies[b.parent];
     if (b.orbit && parent && q) {
@@ -210,6 +289,7 @@ function Details({ init, frame, selection, following, i18n, onFollow }: {
       ? shipName(init.ships[s.route.partner]?.hull ?? "", s.route.partner)
       : bodyName(init.bodies[s.route.target]?.name ?? ""));
     rows.push([t.status, shipStatus(s, init, i18n)]);
+    if (s.state && !collector) rows.push([t.task, t.states[s.state]]);
     if (s.route && destination) {
       rows.push([t.destination, destination],
         [t.arrivesIn, t.ticks(number(Math.max(0, Math.ceil(s.route.arrival - frame.tick))))]);

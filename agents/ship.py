@@ -1,0 +1,287 @@
+"""What Miners, Haulers and collectors share: beliefs, trips, the way to a terminal and the
+call for help of a ship that cannot move any more."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
+import numpy as np
+from numpy.typing import NDArray
+
+from physics import Trip
+from physics.ships import ShipStatus
+
+from .acl import Message, Performative, Protocol
+from .agent import FipaAgent
+from .contract_net import Initiator
+from .ontology import Content, Dock, Need, Rescue, Site, SiteReport, Terminal
+
+if TYPE_CHECKING:
+    from .model import HiveOrbit
+
+
+class State(StrEnum):
+    """What a ship is doing. The browser shows it: see `states` in web/src/i18n."""
+
+    IDLE = "idle"  # it has to decide where to go
+    HOMEWARD = "homeward"
+    QUEUEING = "queueing"
+    ASSIGNED = "assigned"  # it has a terminal, not yet the way there
+    DOCKING = "docking"
+    DOCKED = "docked"
+    LEAVING = "leaving"  # it wants to go home, but cannot leave yet
+    STRANDED = "stranded"  # no energy to go anywhere
+    # miner
+    EXPLORING = "exploring"
+    TO_SITE = "to-site"
+    DIGGING = "digging"
+    FULL = "full"
+    # hauler
+    PATROLLING = "patrolling"
+    LISTENING = "listening"
+    TO_MINER = "to-miner"
+    LOADING = "loading"
+    TO_RESCUE = "to-rescue"
+    # collector
+    TO_RING = "to-ring"
+    INSTALLED = "installed"
+
+
+TRAVELLING = (State.HOMEWARD, State.EXPLORING, State.TO_SITE, State.PATROLLING, State.TO_MINER, State.TO_RESCUE,
+              State.TO_RING)
+AT_STATION = (State.QUEUEING, State.ASSIGNED, State.DOCKING, State.DOCKED)
+
+
+class ShipAgent(FipaAgent):
+    def __init__(self, model: HiveOrbit, ship: int) -> None:
+        self.ship = ship
+        self.hull = model.engine.ships.hull[ship]
+        super().__init__(model, model.name_of(ship))
+        self.state = State.IDLE
+        self.since = self.tick  # when it entered this state
+        self.ready = self.tick  # no attempts before this tick
+        self.need = Need(1.0, 1.0, -1)
+        self.sites: dict[int, Site] = {}  # by asteroid, the latest news
+        self.waiting: dict[int, tuple[float, int]] = {}  # cargo at each asteroid, and the tick of the news
+        self.dock_request: Message | None = None
+        self.terminal = -1
+        self.rescue = Initiator(self, "rescue", lambda o: (o.cargo, o.arrival))
+        self.last_call = -model.rules.rescue_interval
+
+    # --- what it can read of itself and around ---------------------------------------------
+
+    @property
+    def energy(self) -> float:
+        return float(self.engine.ships.energy[self.ship])
+
+    @property
+    def battery(self) -> float:
+        return float(self.engine.ships.energy_capacity[self.ship])
+
+    @property
+    def load(self) -> float:
+        return self.engine.cargo(self.ship)
+
+    @property
+    def capacity(self) -> float:
+        return self.engine.scenario.hulls[self.hull].capacity
+
+    @property
+    def status(self) -> int:
+        return int(self.engine.ships.status[self.ship])
+
+    @property
+    def body(self) -> int:
+        return int(self.engine.ships.body[self.ship])
+
+    def in_range(self, *hulls: str) -> list[str]:
+        """Names of the ships of those kinds that would hear a message."""
+        ships = self.engine.neighbors(self.ship, self.model.network.radius)
+        return [self.model.name_of(i) for i in ships if self.engine.ships.hull[i] in hulls]
+
+    def distances(self) -> NDArray[np.float64]:
+        """From each asteroid, at world scale 1."""
+        d = np.linalg.norm(self.environment.positions() - self.engine.ships.pos[self.ship], axis=1)
+        return d / self.engine.scenario.world_scale
+
+    # --- perception --------------------------------------------------------------------------
+
+    def perceive(self) -> None:
+        super().perceive()
+        if self.rules.beacons and (self.tick + self.ship) % 10 == 0:
+            near = self.distances() * self.engine.scenario.world_scale <= self.model.network.radius
+            for a in self.environment.asteroids[near].tolist():
+                if a in self.environment.beacons:
+                    self.learn(self.environment.beacons[a])
+        for e in self.events:
+            self.notice(e.kind, e.data)
+        self.events = []
+
+    def hear(self, content: Content) -> None:
+        if isinstance(content, Need) and content.tick > self.need.tick:
+            self.need = content
+        elif isinstance(content, SiteReport):
+            for site in content.sites:
+                self.learn(site)
+
+    def learn(self, site: Site) -> None:
+        a = self.environment.names.get(site.asteroid, -1)
+        if a >= 0 and (a not in self.sites or self.sites[a].tick < site.tick):
+            self.sites[a] = site
+            self.expect_cargo(a, site.waiting, site.tick)
+
+    def expect_cargo(self, asteroid: int, amount: float, tick: int) -> None:
+        if asteroid not in self.waiting or self.waiting[asteroid][1] < tick:
+            self.waiting[asteroid] = (amount, tick)
+
+    def notice(self, kind: str, data: dict) -> None:
+        """Something happened to this ship."""
+        if kind == "arrival":
+            if data["body"] == self.model.station.body_name:
+                self.enter(State.QUEUEING)
+                self.dock_request = None
+            else:
+                self.arrived()
+        elif kind == "docking":
+            self.enter(State.DOCKED)
+        elif kind == "derelict":
+            self.stop()
+            self.enter(State.STRANDED)
+
+    def arrived(self) -> None:
+        """It is at an asteroid."""
+
+    def stop(self) -> None:
+        """Give up what it was doing for others or asking them."""
+
+    # --- decisions ---------------------------------------------------------------------------
+
+    def act(self) -> None:
+        for m, content in self.mail:
+            if not self.handle(m, content):
+                self.not_understood(m)
+        if self.status == ShipStatus.BRAKING:
+            return
+        if self.state in TRAVELLING and self.status == ShipStatus.IN_FLIGHT and self.ship not in self.engine.trips:
+            self.stop()  # the ship it was going to is no longer there
+            self.enter(State.IDLE)
+        if self.state == State.STRANDED:
+            self._ask_for_rescue()
+        elif self.state in AT_STATION:
+            self._use_station()
+        elif self.state == State.LEAVING:
+            self.go_home()
+        else:
+            self.work()
+
+    def work(self) -> None:
+        raise NotImplementedError
+
+    def handle(self, m: Message, content: Content) -> bool:
+        """React to a message of a conversation. False if it makes no sense for this agent."""
+        if m.protocol == Protocol.REQUEST:
+            return self._hear_from_station(m, content)
+        if m.conversation_id == self.rescue.conversation:
+            if self.rescue.handle(m, content):
+                self.recovered()
+            return True
+        return m.performative == Performative.NOT_UNDERSTOOD
+
+    def recovered(self) -> None:
+        self.enter(State.LEAVING)
+
+    def enter(self, state: State) -> None:
+        self.state, self.since = state, self.tick
+
+    def later(self) -> None:
+        self.ready = self.tick + self.rules.retry
+
+    # --- trips ---------------------------------------------------------------------------------
+
+    def affordable(self, estimate: Callable[[float], Trip | None], keep: float, paces: Iterable[float]) -> Trip | None:
+        """The fastest trip that leaves enough energy. If there is no route at one pace there is
+        none at the others, and it takes long to find out."""
+        for pace in paces:
+            trip = estimate(pace)
+            if trip is None:
+                return None
+            if trip.energy * self.rules.margin + keep <= self.energy:
+                return trip
+        return None
+
+    def go_home(self) -> bool:
+        if self.tick < self.ready:
+            return False
+        station = self.model.station.body
+        for pace in self.rules.home_paces:
+            trip = self.engine.estimate_trip(self.ship, station, pace)
+            if trip is None or trip.energy * self.rules.margin <= self.energy:
+                break
+        else:  # even the slowest is too expensive with the usual margin
+            if trip.energy > self.energy:
+                self.stop()
+                self.enter(State.STRANDED)
+                return False
+        if self.engine.start(trip) is None:
+            self.enter(State.LEAVING)
+            self.later()
+            return False
+        self.enter(State.HOMEWARD)
+        return True
+
+    # --- at the station ----------------------------------------------------------------------
+
+    def _use_station(self) -> None:
+        if self.rules.reports and (self.tick + self.ship) % self.rules.report_interval == 0:
+            self._report()
+        if self.state == State.QUEUEING:
+            if self.dock_request is None and self.ship in self.engine.queue(self.body):
+                action = Dock(self.model.station.body_name, self.environment.cargo(self.ship), self.energy)
+                self.dock_request = self.send(
+                    Performative.REQUEST, [self.model.station.name], action, Protocol.REQUEST)
+        elif self.state == State.ASSIGNED:
+            if self.engine.dock(self.ship, self.terminal) is not None:
+                self.enter(State.DOCKING)
+        elif self.state == State.DOCKED and not self.environment.unload(self.ship):
+            self.environment.recharge(self.ship)
+            enough = (self.tick - self.since > self.rules.longest_service
+                      and self.energy > self.rules.enough_charge * self.battery)
+            if (enough or self.energy >= self.battery - 0.01) and self.tick >= self.ready:
+                self.work()
+
+    def _hear_from_station(self, m: Message, content: Content) -> bool:
+        if self.dock_request is None or m.conversation_id != self.dock_request.conversation_id:
+            return True  # about a request that no longer matters
+        if m.performative == Performative.INFORM and isinstance(content, Terminal):
+            if self.state == State.QUEUEING:
+                self.terminal = content.number
+                self.enter(State.ASSIGNED)
+        elif m.performative in (Performative.REFUSE, Performative.FAILURE):
+            self.dock_request = None
+            if self.state == State.ASSIGNED:
+                self.enter(State.QUEUEING)
+        return True
+
+    def _report(self) -> None:
+        """Like the dance of the bees: those who wait tell each other where it is worth going."""
+        latest = sorted(self.sites.values(), key=lambda s: -s.tick)[:self.rules.report_sites]
+        listeners = self.in_range("miner", "hauler")
+        if latest and listeners:
+            self.send(Performative.INFORM, listeners, SiteReport(tuple(latest)))
+
+    # --- without energy ------------------------------------------------------------------------
+
+    def _ask_for_rescue(self) -> None:
+        self.rescue.step()
+        if self.rescue.busy or self.tick - self.last_call < self.rules.rescue_interval:
+            return
+        self.last_call = self.tick
+        if self.status != ShipStatus.DERELICT and self.go_home():
+            return  # the bodies have moved, and now it can make it
+        s, i = self.engine.ships, self.ship
+        self.rescue.call(
+            Rescue(self.name, tuple(s.pos[i].tolist()), tuple(s.vel[i].tolist()),
+                   self.environment.cargo(i), self.energy),
+            self.in_range("hauler"))

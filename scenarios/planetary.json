@@ -326,6 +326,9 @@
       "parent": "MegaStation"
     }
   ],
+  "agents": {
+    "stock": { "metal": 6, "silicate": 10, "energy": 300 }
+  },
   "parameters": {
     "communication_radius": 120.0,
     "transfer_efficiency": 0.6,

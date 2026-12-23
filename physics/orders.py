@@ -14,6 +14,7 @@ from .planning import BERTH_SPACING, Planning
 from .ships import ShipStatus
 from .world import APART, Event, World
 
+EPS = 1e-9  # rounding allowed in the amounts exchanged
 BAY_CLEARANCE = 1.5  # nothing nearer than this to the centre of the bay when a ship appears
 
 
@@ -53,7 +54,7 @@ class Orders:
         w.rest(i, ShipStatus.PARKED, offset, body, nose=nose)
         return i
 
-    def build(self, station: int, hull: str) -> int | None:
+    def build(self, station: int, hull: str, energy: float | None = None) -> int | None:
         """See `Engine.build`."""
         w = self.world
         harbor, place = w.harbors[station], polar(docking.BAY_DISTANCE, docking.BAY_DIRECTION)
@@ -63,6 +64,8 @@ class Orders:
             return None
         i = self.add_ship(hull, c[0] + place, vc[0])
         w.ships.heading[i] = docking.BAY_DIRECTION
+        if energy is not None:
+            w.ships.energy[i] = min(energy, w.ships.energy_capacity[i])
         w.rest(i, ShipStatus.DOCKED, place, station)
         harbor.bay = i
         w.pending.append(Event(w.tick, "built", i, {"body": w.bodies.bodies[station].name}))
@@ -117,9 +120,7 @@ class Orders:
         beside = s.status[ship] == ShipStatus.PARKED and s.partner[ship] == other and ship not in w.trips
         if not beside or not (derelict or w.on_asteroid(other)):
             return False
-        hold = w.scenario.hulls[s.hull[ship]].capacity - w.cargo(ship)
-        eps = 1e-9
-        if not (0 <= energy <= s.energy[ship] + eps and 0 <= cargo <= min(hold, w.cargo(other)) + eps):
+        if not (0 <= energy <= s.energy[ship] + EPS and 0 <= cargo <= min(w.hold(ship), w.cargo(other)) + EPS):
             return False
         s.energy[ship] = max(s.energy[ship] - energy, 0.0)
         received = energy * w.scenario.parameters.transfer_efficiency
@@ -131,6 +132,32 @@ class Orders:
         w.pending.append(Event(w.tick, "exchange" if derelict else "transfer", ship, {
             "other": other, "energy": float(energy), "cargo": float(cargo),
         }))
+        return True
+
+    def dig(self, ship: int, cargo: float, energy: float) -> bool:
+        """See `Engine.dig`."""
+        w, s = self.world, self.world.ships
+        landed = w.on_asteroid(ship) and w.landing_height(ship, int(s.body[ship])) is not None
+        if not landed or not (0 <= cargo <= w.hold(ship) + EPS and 0 <= energy <= s.energy[ship] + EPS):
+            return False
+        s.mass[ship] += cargo
+        s.energy[ship] = max(s.energy[ship] - energy, 0.0)
+        return True
+
+    def unload(self, ship: int, cargo: float) -> bool:
+        """See `Engine.unload`."""
+        w, s = self.world, self.world.ships
+        if s.status[ship] != ShipStatus.DOCKED or not 0 <= cargo <= w.cargo(ship) + EPS:
+            return False
+        s.mass[ship] -= cargo
+        return True
+
+    def recharge(self, ship: int, energy: float) -> bool:
+        """See `Engine.recharge`."""
+        s = self.world.ships
+        if s.status[ship] != ShipStatus.DOCKED or not 0 <= energy <= s.energy_capacity[ship] - s.energy[ship] + EPS:
+            return False
+        s.energy[ship] = min(s.energy[ship] + energy, s.energy_capacity[ship])
         return True
 
     def advance_queues(self) -> None:

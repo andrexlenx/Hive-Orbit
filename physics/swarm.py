@@ -38,6 +38,10 @@ class DysonRing:
     def free(self) -> list[int]:
         return np.flatnonzero(self.slots == FREE).tolist()
 
+    def neighbors(self, holds: NDArray[np.bool_]) -> NDArray[np.int64]:
+        """How many of the two slots beside each one are among the given ones."""
+        return np.roll(holds, 1).astype(np.int64) + np.roll(holds, -1)
+
     def release(self, ship: int) -> None:
         self.slots[self.slots == ship] = FREE
 

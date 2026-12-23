@@ -15,7 +15,23 @@ h1, h2 { margin: 0; font-size: 16px; font-weight: 600; }
   display: grid; gap: 12px; border: 1px solid #9fb3cc33; border-radius: 12px; background: #0b1a33e0;
 }
 .controls { left: 16px; }
-.details { right: 16px; }
+/* details above, messages below: these give way, from the oldest, when there is little room */
+.side {
+  position: absolute; inset: 16px 16px 16px auto; width: 320px; max-width: calc(50vw - 24px); pointer-events: none;
+  display: flex; flex-direction: column; justify-content: space-between; align-items: end; gap: 16px;
+}
+.side .panel { position: static; max-width: 100%; pointer-events: auto; }
+.details { flex: none; width: 272px; }
+.messages { margin-top: auto; min-height: 0; overflow: hidden; width: 100%; gap: 8px; font-size: 12px; line-height: 16px; }
+.messages h2 { font-size: 14px; }
+.messages ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.messages li { display: grid; }
+.messages b { font-weight: 600; }
+.messages :is(.cfp, .request) { color: var(--warning); }
+.messages :is(.propose, .accept-proposal, .agree) { color: var(--accent); }
+.messages :is(.refuse, .reject-proposal, .failure, .cancel) { color: #ff8a5c; }
+@media (max-width: 700px) { .messages { display: none; } }
+.muted { margin: 0; color: var(--ink-muted); }
 label { display: grid; gap: 4px; color: var(--ink-muted); }
 .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .group { display: flex; gap: 2px; }
@@ -28,8 +44,8 @@ button:hover:not(:disabled) { border-color: var(--accent); }
 button:disabled { color: var(--ink-muted); cursor: default; }
 button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--space); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
 dl > div { display: contents; }
-dt { color: var(--ink-muted); }
+dt { color: var(--ink-muted); white-space: nowrap; }
 dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .notice { margin: 0; color: var(--warning); }

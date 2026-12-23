@@ -1,0 +1,115 @@
+"""What the agents act on besides the physics: deposits, beacons, the warehouse of the station
+and what the ore on board is made of. It decides nothing.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import NDArray
+
+from physics import Engine
+from physics.orbits import Vectors
+
+from .ontology import Cargo, Site
+from .rules import MATERIALS, Rules, SpectralClass
+
+
+class Environment:
+    def __init__(self, engine: Engine, rules: Rules, rng: np.random.Generator) -> None:
+        self.engine, self.rules = engine, rules
+        bodies, k = engine.scenario.bodies, engine.scenario.world_scale
+        self.asteroids = np.array([i for i, b in enumerate(bodies) if b.kind == "asteroid"], dtype=np.int64)
+        self.names = {b.name: i for i, b in enumerate(bodies)}
+        # hidden until somebody digs there
+        self._grade = {a: float(rng.uniform(*self.spectral_class(a).grades)) for a in self.asteroids.tolist()}
+        self._initial = {a: rules.ore_per_area * (bodies[a].radius / k) ** 2 for a in self.asteroids.tolist()}
+        self._left = dict(self._initial)
+        self.beacons: dict[int, Site] = {}  # by asteroid: they stay when the miner leaves
+        self.updated: set[int] = set()  # beacons written in this tick
+        self._on_board: dict[int, NDArray[np.float64]] = {}  # materials in the hold, by ship
+        self.stock = np.array([float(rules.stock[m]) for m in MATERIALS])
+        self.energy = float(rules.stock["energy"])
+        self.delivered = np.zeros(len(MATERIALS))
+        self.recharged = 0.0  # energy given to the ships so far
+
+    # --- what everybody can see ---------------------------------------------------------
+
+    def spectral_class(self, asteroid: int) -> SpectralClass:
+        return self.rules.classes[self.engine.scenario.bodies[asteroid].data["spectral_class"]]
+
+    def positions(self) -> Vectors:
+        """Of the asteroids, now, in the order of `asteroids`."""
+        return self.engine.bodies.state(float(self.engine.tick), self.asteroids)[0]
+
+    def cargo(self, ship: int) -> Cargo:
+        return Cargo(*(float(x) for x in self._on_board.get(ship, np.zeros(len(MATERIALS)))))
+
+    # --- on an asteroid -------------------------------------------------------------------
+
+    def survey(self, asteroid: int) -> tuple[float, float]:
+        """Grade and remaining share: only for those who are digging there."""
+        return self._grade[asteroid], self._left[asteroid] / self._initial[asteroid]
+
+    def dig(self, ship: int) -> float:
+        """One tick of work of a miner: how much ore it has put on board."""
+        e, a = self.engine, int(self.engine.ships.body[ship])
+        grade, share = self.survey(a)
+        room = e.scenario.hulls[e.ships.hull[ship]].capacity - e.cargo(ship)
+        ore = max(min(self.rules.dig_rate * grade * share, room, self._left[a],
+                      float(e.ships.energy[ship]) / self.rules.dig_cost), 0.0)
+        if not e.dig(ship, ore, ore * self.rules.dig_cost):
+            return 0.0
+        self._left[a] -= ore
+        metal = self.spectral_class(a).metal
+        self._add(ship, ore * np.array([metal, 1 - metal]))
+        return ore
+
+    def exchange(self, ship: int, other: int, energy: float, cargo: float) -> bool:
+        """The same as `Engine.exchange`, for the materials as well."""
+        amount = self.engine.cargo(other)
+        if not self.engine.exchange(ship, other, energy, cargo):
+            return False
+        moved = self._on_board.get(other, np.zeros(len(MATERIALS))) * (cargo / amount if amount > 0 else 0.0)
+        self._add(other, -moved)
+        self._add(ship, moved)
+        return True
+
+    def write_beacon(self, asteroid: int, site: Site) -> None:
+        self.beacons[asteroid] = site
+        self.updated.add(asteroid)
+
+    # --- at a terminal --------------------------------------------------------------------
+
+    def unload(self, ship: int) -> bool:
+        """One tick of unloading. False when the hold is empty."""
+        amount = self.engine.cargo(ship)
+        part = min(self.rules.unload_rate, amount)
+        if part <= 1e-9 or not self.engine.unload(ship, part):
+            return False
+        moved = self._on_board[ship] * (part / amount)
+        self._add(ship, -moved)
+        self.stock += moved
+        self.delivered += moved
+        return True
+
+    def recharge(self, ship: int) -> None:
+        """One tick of recharge, if the station has energy."""
+        s = self.engine.ships
+        part = min(self.rules.recharge_rate, float(s.energy_capacity[ship] - s.energy[ship]), self.energy)
+        if part > 0 and self.engine.recharge(ship, part):
+            self.energy -= part
+            self.recharged += part
+
+    # ----------------------------------------------------------------------------------------
+
+    def collect(self, energy: float) -> None:
+        """The energy of the ring reaches the station."""
+        self.energy += energy
+
+    def spend(self, materials: NDArray[np.float64], energy: float) -> None:
+        """What a new ship costs to the station."""
+        self.stock -= materials
+        self.energy -= energy
+
+    def _add(self, ship: int, materials: NDArray[np.float64]) -> None:
+        self._on_board[ship] = np.maximum(self._on_board.get(ship, np.zeros(len(MATERIALS))) + materials, 0.0)

@@ -1,6 +1,8 @@
 // Reference locale: every other locale must provide the same keys.
 // Texts with values are functions, so each language can choose its own word order.
 
+import type { Performative, Reason, ShipState } from "../protocol.ts";
+
 export const en = {
   language: "English",
   title: "Hive-Orbit",
@@ -50,6 +52,29 @@ export const en = {
   dockedAt: (body: string) => `Docked at ${body}`,
   parkedAt: (body: string) => `Parked at ${body}`,
   landedOn: (body: string) => `Mining on ${body}`,
+  task: "Task",
+  /** What the agent of a ship is doing. */
+  states: {
+    idle: "Deciding where to go",
+    homeward: "Going back to the station",
+    queueing: "Asking for a terminal",
+    assigned: "Has a terminal",
+    docking: "Docking",
+    docked: "Unloading and recharging",
+    leaving: "Wants to go home",
+    stranded: "Asking for energy",
+    exploring: "Exploring a new site",
+    "to-site": "Going to a known site",
+    digging: "Digging",
+    full: "Hold full, waiting for a Hauler",
+    patrolling: "Going where cargo is likely",
+    listening: "Listening for calls",
+    "to-miner": "Going to collect cargo",
+    loading: "Loading",
+    "to-rescue": "Going to help",
+    "to-ring": "Going to its slot",
+    installed: "Gathering energy",
+  } satisfies Record<ShipState, string> as Record<ShipState, string>,
   destination: "Destination",
   arrivesIn: "Arrives in",
   energy: "Energy",
@@ -64,6 +89,41 @@ export const en = {
   shipName: (hull: string, number: number) => `${hull} ${number}`,
   /** Names of celestial bodies that differ from the ones in the scenario. */
   bodyNames: {} as Record<string, string>,
+  metal: "Metal",
+  silicate: "Silicate",
+  storedEnergy: "Energy stored",
+  nextShip: "Saving for",
+  grade: "Grade",
+  remaining: "Ore left",
+  waitingCargo: "Cargo waiting",
+  beaconAge: "Beacon written",
+  ticksAgo: (x: string) => `${x} ticks ago`,
+  messages: "Messages",
+  messagesOf: (agent: string) => `Messages of ${agent}`,
+  noMessages: "None yet",
+  others: (count: string) => `${count} more`,
+  /** The communicative acts of FIPA-ACL. */
+  performatives: {
+    cfp: "Call", propose: "Offer", refuse: "Refusal", "accept-proposal": "Accepted", "reject-proposal": "Rejected",
+    request: "Request", agree: "Agreed", inform: "News", failure: "Failure", cancel: "Cancelled",
+    "not-understood": "Not understood",
+  } satisfies Record<Performative, string> as Record<Performative, string>,
+  /** An inform that ends a conversation, instead of `performatives.inform`. */
+  done: "Done",
+  contents: {
+    pickUp: (cargo: string, asteroid: string) => `collect ${cargo} from ${asteroid}`,
+    rescue: (ship: string) => `help ${ship}`,
+    dock: (cargo: string) => `a terminal, with ${cargo} on board`,
+    terminal: (number: string) => `terminal ${number}`,
+    offer: (cargo: string, energy: string, tick: string) => `cargo ${cargo}, energy ${energy}, tick ${tick}`,
+    need: (metal: string, silicate: string) => `missing: metal ${metal}, silicate ${silicate}`,
+    siteReport: (count: string) => `sites known: ${count}`,
+  },
+  reasons: {
+    "no-hold": "no room in the hold", "low-energy": "not enough energy", "no-route": "no route now",
+    "not-worth-it": "not worth it", busy: "busy", gone: "the ship has left", late: "too late",
+    outbid: "another offer was better", "not-understood": "not understood",
+  } satisfies Record<Reason, string> as Record<Reason, string>,
   events: {
     impact: (tick: string, ship: string, body: string) => `Tick ${tick}: ${ship} fell onto ${body}`,
     left_world: (tick: string, ship: string) => `Tick ${tick}: ${ship} left the world`,

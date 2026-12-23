@@ -116,7 +116,8 @@ class Parameters:
     ship_value: float  # what a recovered ship is worth, in energy
     energy_per_impulse: float = 1.0  # energy spent for each unit of mass times delta-v
     sites_per_radius: float = 1.5  # drilling sites of an asteroid, for each unit of its radius
-    collector_power: float = 0.002  # energy gathered by an open collector in a tick
+    collector_power: float = 0.004  # energy gathered in a tick by an open collector with two neighbours
+    isolated_yield: float = 0.7  # share of it that a collector gathers without neighbours
     opening_ticks: int = 120  # that a collector needs to open its panels
     gear_ticks: int = 20  # that a miner needs to put out its legs and its drill
 

@@ -1,16 +1,26 @@
 import { bodyPositions, hermite, type Point } from "./orbits.ts";
-import { SHIP_STATUS, type Init, type Route, type ShipInfo, type ShipRow, type Snapshot, type WorldEvent } from "./protocol.ts";
+import {
+  SHIP_STATUS, type Beacon, type Init, type Route, type Sent, type ShipInfo, type ShipRow, type ShipState, type Snapshot,
+  type Station, type WorldEvent,
+} from "./protocol.ts";
 
 export type Selection = { type: "body" | "ship"; id: number } | null;
 export interface DrawnShip extends Point {
   id: number; heading: number; status: number; speed: number;
   energy: number; load: number; parkedAt: number; opening: number; partner: number; route: Route | null;
+  state: ShipState | null;
 }
-export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[]; harvested: number; power: number }
+export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[]; harvested: number; power: number; station: Station }
+/** A message and when it reached the browser, in ms: the map shows it for a moment. */
+export interface Heard extends Sent { at: number }
+
+const MESSAGES_KEPT = 300;
 
 /** Keeps the last two snapshots and rebuilds the world between them. */
 export class World {
   readonly init: Init;
+  readonly messages: Heard[] = []; // the latest ones, oldest first
+  readonly beacons = new Map<number, Beacon>(); // by asteroid
   private readonly routes = new Map<number, Route>();
   private from: Snapshot | null = null;
   private to: Snapshot | null = null;
@@ -34,6 +44,17 @@ export class World {
 
   setRoute(r: Route): void { this.routes.set(r.ship, r); }
 
+  hear(m: Sent, now: number): void {
+    this.messages.push({ ...m, at: now });
+    if (this.messages.length > 2 * MESSAGES_KEPT) this.messages.splice(0, MESSAGES_KEPT);
+  }
+
+  /** The ship of an agent, from a name such as "miner-3", or null for the station. */
+  static shipOf(agent: string): number | null {
+    const number = /-(\d+)$/.exec(agent);
+    return number ? Number(number[1]) - 1 : null;
+  }
+
   /** Whatever happens to a ship on its way, its trip is over. Contacts only delay it,
    * and without its partner it goes on until it has another one. */
   handle(e: WorldEvent): void { if (e.kind !== "contact" && e.kind !== "partner_left") this.routes.delete(e.ship); }
@@ -45,7 +66,7 @@ export class World {
     const dt = to.tick - from.tick, tick = from.tick + u * dt;
     const before = new Map(from.ships.map((r) => [r[0], r]));
     return {
-      tick, harvested: to.harvested, power: to.power,
+      tick, harvested: to.harvested, power: to.power, station: to.station,
       bodies: bodyPositions(this.init.bodies, tick),
       ships: to.ships.map((r) => this.ship(before.get(r[0]) ?? r, r, dt, u)),
     };
@@ -67,6 +88,7 @@ export class World {
       opening: r0[10] + (r1[10] - r0[10]) * u,
       partner: r1[11],
       route: this.routes.get(r1[0]) ?? null,
+      state: r1[12],
     };
   }
 }
