@@ -29,11 +29,11 @@ class Founding:
                 and (bool(env.founders) or s.engine.find_place() is not None))
 
     def stimulus(self) -> float:
-        """A station first becomes as large as it can, then it thinks of others. Where stations have no levels,
-        it thinks of them while its queue is long."""
+        """A station first becomes as large as it can, then it thinks of others, if it has the energy. Where
+        stations have no levels, it thinks of them while its queue is long."""
         s, b, crowd = self.station, self.station.behaviour.station, self.station.terminals.crowd
         if s.settings.stations.upgrading:
-            wish = b.thresholds.founder if s.upgrading.complete else 0.0
+            wish = b.thresholds.founder if s.upgrading.complete and s.production.has_energy("founder") else 0.0
         else:
             wish = crowd if crowd >= b.founding_queue else 0.0
         return wish if wish > 0 and self.possible() else 0.0

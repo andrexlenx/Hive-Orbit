@@ -93,6 +93,8 @@ def test_it_thinks_of_other_stations_at_the_last_level(model):
     raise_to(station, 3)
     station.terminals.crowd = 0.0
     assert station.founding.stimulus() > 0 and station.upgrading.stimulus() == 0
+    station.warehouse.energy = 40.0  # less than 37 and the reserve: it would build nothing while it waits
+    assert station.founding.stimulus() == 0
 
 
 # --- the work --------------------------------------------------------------------------------------

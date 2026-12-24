@@ -54,8 +54,8 @@ class Upgrading:
                 and all(w.what != "upgrade" for w in s.production.works.values()))
 
     def stimulus(self) -> float:
-        """How fast the next level pays for itself. 0 while the station lacks the energy, which it could not
-        gather while it saves, and if the ring is so far ahead that the material would come too late."""
+        """How fast the next level pays for itself. 0 while the station lacks the energy, and if the
+        ring is so far ahead that the material would come too late."""
         if not self.possible():
             return 0.0
         s, b, rules = self.station, self.station.behaviour.station, self.station.settings.stations
@@ -63,7 +63,7 @@ class Upgrading:
         cost = product.metal + product.silicate
         gain = rules.yields[self.level] - rules.yields[self.level - 1]  # material for each unit of ore
         share = len(s.engine.ring.free()) / len(s.model.stations)  # of the slots, that this station will fill
-        if (s.warehouse.energy < product.energy + b.energy_reserve
+        if (not s.production.has_energy("upgrade")
                 or gain * share * (collector.metal + collector.silicate) <= b.upgrade_return * cost):
             return 0.0
         return SPAN * self.inflow * gain / max(cost, 1e-6)

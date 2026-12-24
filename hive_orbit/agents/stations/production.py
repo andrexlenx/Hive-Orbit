@@ -93,6 +93,11 @@ class Production:
         energy = product.energy + charge + (s.founding_energy if goal == "founder" else 0.0)
         return np.array([product.metal, product.silicate]), energy, charge
 
+    def has_energy(self, goal: str) -> bool:
+        """Whether it could pay the energy now. While a station saves for something large it builds no
+        collectors, so it cannot count on more: without this check, it would wait for thousands of ticks."""
+        return self.station.warehouse.energy >= self.cost(goal)[1] + self.behaviour.energy_reserve
+
     def step(self) -> None:
         """One ship at a time in each bay, which is busy from the first tick of work until the ship leaves.
         In the meantime the station can already save for the next one."""
