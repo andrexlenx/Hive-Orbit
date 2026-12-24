@@ -19,7 +19,7 @@ test("everything that moves is in the drawings", () => {
 });
 
 test("what carries a part comes before it", () => {
-  const folding = ["drill", "wing-up", "wing-down"]; // see SHIPS in src/sprites.ts
+  const folding = ["drill", "wing-up", "wing-down", "engines", "bow"]; // see SHIPS in src/sprites.ts
   for (const motions of Object.values(MOTIONS)) {
     motions.forEach((m, k) => {
       if (m.inside) assert.ok(folding.includes(m.inside) || motions.slice(0, k).some((o) => o.parts[0] === m.inside), m.inside);

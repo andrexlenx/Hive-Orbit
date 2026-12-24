@@ -92,6 +92,8 @@ const attitude = (wings?: { port: string; starboard: string }): Moving[] => [
   jet("retro-port", (j) => j.back), jet("retro-starboard", (j) => j.back),
 ];
 const reactor = [spin("reactor-ring", 9000), pulse(["reactor-glow"], 2200, 0.45)];
+/** The same, on a part of the ship that can fold. */
+const on = (inside: string, moving: Moving[]) => moving.map((m) => (m.below ? m : { ...m, inside }));
 const FIVE_ENGINES = engines("main-port", "main-center", "main-starboard", "pod-port", "pod-starboard");
 
 const DRILL_STEPS = 4, FLUTE_PITCH = 30; // the grooves of the drill repeat every 30 units: sliding looks like turning
@@ -125,6 +127,10 @@ const halo = pulse(["glow"], 5000, 0.72, { below: true });
 export const MOTIONS: Record<string, Moving[]> = {
   Hauler: [...FIVE_ENGINES, ...attitude(), ...reactor, spin("sensor-port", 4000), spin("sensor-starboard", 4000), ...lights(["light-*"], 2)],
   Miner: [...FIVE_ENGINES, ...attitude(), ...reactor, ...drill, ...lights(["light-*"], 2)],
+  Founder: [
+    ...on("engines", [...FIVE_ENGINES, ...reactor]), ...attitude(), ...on("bow", lights(["light-nose"], 1)),
+    pulse(["core-glow"], 2600, 0.5), spin("core-ring", 14_000), pulse(["docking-port-glow-*"], 1500, 0.35),
+  ],
   DysonSegment: [
     ...engines("main"), ...attitude({ port: "wing-down", starboard: "wing-up" }), ...reactor, pulse(["radiator-*-glow"], 4200, 0.4), ...chase(["collector-glints"], 3, 2600),
     ...["wing-up", "wing-down"].flatMap((wing) => [
@@ -175,7 +181,7 @@ export function enginePower(s: DrawnShip, init: Init): number {
 /** What the attitude thrusters do: all that the main engines cannot, because they only push forward.
  * `spin` is how fast the ship was turning a moment ago: they start a turn, and then they stop it. */
 export function attitudeJets(s: DrawnShip, spin: number, init: Init): Jets {
-  if (!running(s)) return NO_JETS;
+  if (!running(s) && s.state !== "opening") return NO_JETS;
   const c = Math.cos(s.heading), n = Math.sin(s.heading), scale = init.setup.worldScale;
   const push = (a: number) => level(a, FULL_PUSH * scale, LEAST_PUSH * scale);
   return {

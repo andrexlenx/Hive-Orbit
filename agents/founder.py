@@ -10,6 +10,11 @@ from .ship import ShipAgent, State
 class Founder(ShipAgent):
     site = -1  # a body, -1 until it is told
 
+    @property
+    def opened(self) -> float:
+        """How far it is from being a station, from 0 to 1."""
+        return min((self.tick - self.since) / max(self.rules.unfolding, 1), 1.0) if self.state == State.OPENING else 0.0
+
     def hear(self, content: Content) -> None:
         if isinstance(content, Found):
             self.site = self.environment.names.get(content.place, -1)

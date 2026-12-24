@@ -36,6 +36,7 @@ const SPIN_MS = 350; // how long they work to start or stop a turn
 // Below these sizes in pixels the Orbit drawings are a blur: a simple icon reads better.
 const DETAIL_RADIUS_PX: Record<BodyKind, number> = { star: 0, planet: 5, moon: 5, asteroid: 14, station: 12, site: Infinity };
 const DETAIL_SHIP_LENGTH_PX = 18;
+const OPENING_LENGTH_PX = 5; // of a founder that becomes a station, which is much larger
 
 /** Something on the map: an icon from afar, and while its drawing loads, then the drawing. */
 interface Item { node: Container; icon: Container; picture: Picture | null }
@@ -137,7 +138,7 @@ function drawShip(hull: string): Container {
     g.rect(-0.3, -0.2, 0.5, 0.4).fill(COLOR.hull);
     return g;
   }
-  if (hull === "founder") { // a placeholder, until it has a drawing: a station folded around its core
+  if (hull === "founder") { // a station folded around its core
     g.rect(-0.5, -0.12, 0.3, 0.24).fill(COLOR.hullShade);
     g.poly([0.5, 0, 0.3, -0.26, -0.24, -0.26, -0.24, 0.26, 0.3, 0.26]).fill(COLOR.hull);
     g.circle(0.04, 0, 0.13).fill(COLOR.brightCyan);
@@ -329,7 +330,10 @@ export class Scene {
   }
 
   private radiusPx(s: NonNullable<Selection>): number {
-    return s.type === "ship" ? this.shipLengthPx(s.id) / 2 : this.bodyRadiusPx(this.world!.init.bodies[s.id]!);
+    const { bodies } = this.world!.init;
+    if (s.type === "body") return this.bodyRadiusPx(bodies[s.id]!);
+    const ship = this.lastFrame?.ships.find((n) => n.id === s.id), site = bodies[ship?.parkedAt ?? -1];
+    return ship?.state === "opening" && site ? this.bodyRadiusPx(site) : this.shipLengthPx(s.id) / 2; // as large as it becomes
   }
 
   private render(): void {
@@ -378,7 +382,8 @@ export class Scene {
         this.shipLayer.addChildAt(drawn.node, hull === "miner" ? 0 : this.shipLayer.children.length);
         this.shipNodes.set(s.id, drawn);
       }
-      const { node, icon } = drawn, p = this.toScreen(s), length = this.shipLengthPx(s.id);
+      const { node, icon } = drawn, p = this.toScreen(s);
+      const opens = s.state === "opening", length = opens ? SHIP_LENGTH * this.zoom : this.shipLengthPx(s.id);
       const power = enginePower(s, world.init) * (1 - drawn.jets.back); // the jets that brake work alone
       drawn.power += (power - drawn.power) * part(ENGINE_MS);
       if (!f.paused) {
@@ -386,13 +391,13 @@ export class Scene {
         drawn.jets = { side: side + (wanted.side - side) * k, turn: turn + (wanted.turn - turn) * k, back: back + (wanted.back - back) * k };
         drawn.spin += (s.spin - drawn.spin) * part(SPIN_MS);
       }
-      node.visible = !this.inRingLine(s) && this.onScreen(p, 2 * length);
+      node.visible = !this.inRingLine(s) && this.onScreen(p, (opens ? 8 : 2) * length); // a founder grows as large as a station
       if (!node.visible) continue;
       node.position.set(p.x, p.y);
-      icon.scale.set(length);
+      icon.scale.set(Math.max(length, MIN_SHIP_LENGTH_PX));
       drawn.flame.visible = this.animated && drawn.power > 0.02;
       drawn.flame.scale.set(drawn.power, 0.5 + 0.5 * drawn.power);
-      showItem(drawn, length >= DETAIL_SHIP_LENGTH_PX, {
+      showItem(drawn, length >= (opens ? OPENING_LENGTH_PX : DETAIL_SHIP_LENGTH_PX), {
         unit: length, resolution, deployed: s.opening, load: s.load,
         cue: cue(s.id, drawn.power, drawn.jets, s.state === "digging" && s.opening === 1),
       });

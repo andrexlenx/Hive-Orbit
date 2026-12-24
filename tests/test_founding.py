@@ -13,7 +13,7 @@ from physics import Engine, load_scenario
 from physics.docking import FREE, ZONE_RADIUS
 from physics.scenario import list_scenarios
 from physics.ships import ShipStatus
-from server.session import STATION_HISTORY, Session
+from server.session import SHIP_FIELDS, STATION_HISTORY, Session
 
 from .test_stations import quiet
 
@@ -225,6 +225,9 @@ def test_the_browser_sees_the_new_station_appear():
     json.dumps(messages, allow_nan=False)
     new = [m for m in messages if m["type"] == "body"]
     assert [(m["id"], m["body"]["kind"]) for m in new] == [(len(known), "site"), (len(known), "station")]
+    opening = [x[SHIP_FIELDS.index("opening")] for m in messages if m["type"] == "snapshot"
+               for x in m["ships"] if x[-1] == "opening"]
+    assert 0 <= opening[0] < 0.2 and opening[-1] > 0.8 and opening == sorted(opening)
     assert "founder" in {x["building"] for m in messages if m["type"] == "snapshot" for x in m["stations"]}
     assert any(m["type"] == "event" and m["kind"] == "founded" for m in messages)
     assert s.init()["bodies"][-1] == new[-1]["body"]

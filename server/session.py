@@ -13,6 +13,7 @@ import numpy as np
 
 from agents import HiveOrbit
 from agents.acl import Message
+from agents.founder import Founder
 from agents.rules import load_rules
 from agents.station import Station
 from physics import Event, Trip
@@ -110,11 +111,13 @@ class Session:
             hull = hulls[s.hull[i]]
             energy = s.energy[i] / s.energy_capacity[i]
             load = (s.mass[i] - hull.empty_mass) / hull.capacity if hull.capacity else 0.0
+            agent = self.model.ships.get(i)
+            opening = agent.opened if isinstance(agent, Founder) else float(s.opening[i])
             rows.append([
                 i, *(round(float(x), 5) for x in (*s.pos[i], *s.vel[i], s.heading[i])), int(s.status[i]),
                 round(float(energy), 4), round(float(load), 4), int(s.body[i]),
-                round(float(s.opening[i]), 3), int(s.partner[i]),
-                self.model.ships[i].state.value if i in self.model.ships else None,
+                round(opening, 3), int(s.partner[i]),
+                agent.state.value if agent else None,
             ])
         return {"type": "snapshot", "tick": self.engine.tick, "paused": self.paused,
                 "speed": self.speed, "ships": rows,

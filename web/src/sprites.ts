@@ -3,6 +3,7 @@
 
 import { Container, Graphics, ImageSource, Sprite, Texture } from "pixi.js";
 import { MOTIONS, type Cue, type Moving } from "./motion.ts";
+import { OPENING, along, type Stretch } from "./opening.ts";
 import type { Body } from "./protocol.ts";
 
 const FILES = import.meta.glob<string>("./art/*.svg", { query: "?url", import: "default", eager: true });
@@ -18,6 +19,7 @@ interface Drawing {
   folding?: Folding[]; // parts that come out from under the subject
   cargo?: Part[]; // containers, in the order in which they fill the hold
   backwards?: boolean; // drawn with its nose to the left
+  becomes?: Drawing; // the station that grows around it
 }
 
 /** A part with a texture of its own. */
@@ -26,12 +28,19 @@ interface Part { part: string }
 /** A part that moves between the place it is drawn at and the one in its `data-stowed`. */
 interface Folding extends Part {
   inside?: string; // the folding part that carries it
-  from: number; // stretch of the deployment, from 0 to 1, in which it moves
-  to: number;
+  above?: boolean; // on top of the subject, not under it
+  out?: Stretch; // of the deployment, in which it comes out: without it, it is always out
+  back?: Stretch; // in which it folds again
 }
 
 // the legs reach the rock first, then the drill comes out; the other way round to leave
-const LEGS = { from: 0, to: 0.5 }, DRILL = { from: 0.5, to: 1 }; // LEGS_OUT in physics/motion.py
+const LEGS = { out: [0, 0.5] as Stretch }, DRILL = { out: [0.5, 1] as Stretch }; // LEGS_OUT in physics/motion.py
+
+const STATION: Drawing = { file: "MegaStation", size: 1140 };
+/** Canvas units in one unit of the world. */
+const SHIP_SCALE = 1000, STATION_SCALE = 380;
+/** Half the width of the core, in canvas units: the one of a founder grows into the one of the station. */
+const FOUNDER_CORE = 212, STATION_CORE = 140;
 
 const SHIPS: Record<string, Drawing> = {
   // ten containers of 0.4 units each. The two rows fill together, from the engines to the nose
@@ -44,9 +53,16 @@ const SHIPS: Record<string, Drawing> = {
   ] },
   // its nose is the side of the panels, sized by its length along the ring
   collector: { file: "DysonSegment", size: 760, remove: ["exhaust", "jets", "sun"], backwards: true, folding: [
-    { part: "wing-up", from: 0, to: 1 }, { part: "wing-down", from: 0, to: 1 },
+    { part: "wing-up", out: [0, 1] }, { part: "wing-down", out: [0, 1] },
     // these do not move: they are here to stay under the wings
-    { part: "thruster-bow-port", from: 0, to: 1 }, { part: "thruster-bow-starboard", from: 0, to: 1 },
+    { part: "thruster-bow-port" }, { part: "thruster-bow-starboard" },
+  ] },
+  founder: { file: "Founder", size: 1220, remove: ["exhaust", "jets"], becomes: STATION, folding: [
+    ...["fore-port", "aft-port", "fore-starboard", "aft-starboard"].map((side) => ({ part: `arm-${side}`, above: true, out: OPENING.arms })),
+    // from the nearest to the core, which covers the others
+    ...[1, 2, 3].flatMap((n) => ["fore-port", "aft-port", "fore-starboard", "aft-starboard"]
+      .map((side) => ({ part: `solar-${side}-${n}`, out: OPENING.panels, back: OPENING.stow }))),
+    { part: "bow", back: OPENING.strip }, { part: "engines", back: OPENING.strip },
   ] },
 };
 // long asteroids reach the edge of their contact circle only with the tips
@@ -63,7 +79,7 @@ function drawingOf(b: Body): Drawing | null {
     case "star": return { file: "Sun", size: 400 };
     case "moon": return { file: "Moon", size: 400 };
     case "planet": return PLANETS.has(b.name) ? { file: b.name, size: b.name === "Saturn" ? 250 : 400 } : null;
-    case "station": return { file: "MegaStation", size: 1140 };
+    case "station": return STATION;
     case "asteroid": return ASTEROIDS[b.spectralClass ?? "C"]!;
     case "site": return null;
   }
@@ -74,6 +90,7 @@ function drawingOf(b: Body): Drawing | null {
 interface Portion {
   of: "whole" | "unlit" | "lighting" | Part | Moving;
   bare?: boolean; // without the parts that move: they have textures of their own
+  stage?: number; // of a station that is not finished: only what has been built so far
 }
 
 const pixels = (text = "") => text.split(" ").map(parseFloat);
@@ -110,7 +127,7 @@ class Art {
   width = 1; // of the canvas of the drawing, or of the part alone
   anchor = { x: 0.5, y: 0.5 }; // the centre of the subject, or the pivot of the part
   pivot = { x: 0, y: 0 }; // the same point, in canvas units
-  stowed = { x: 0, angle: 0 }; // how a folding part moves to go under the subject
+  stowed = { x: 0, y: 0, angle: 0 }; // how a folding part moves to go under the subject
   axis = 0; // angle of the horizontal axis of a part: some planets are drawn tilted
   flattening = 1; // height over width of a planet squashed by its spin
   private svg: SVGSVGElement | null = null;
@@ -170,7 +187,7 @@ class Art {
 
   /** Leave only this portion of the drawing. */
   private cut(svg: SVGSVGElement): SVGSVGElement {
-    const { of, bare } = this.portion, { folding = [], cargo = [], remove = [], file } = this.drawing;
+    const { of, bare, stage } = this.portion, { folding = [], cargo = [], remove = [], file } = this.drawing;
     const part = (name: string) => svg.querySelector<SVGElement>(`[data-part="${name}"]`);
     const { width, height } = svg.viewBox.baseVal;
     const main = part("ship") ?? part("station") ?? part("globe") ?? part("asteroid");
@@ -180,6 +197,7 @@ class Art {
     this.anchor = { x: x / width, y: y / height };
     const alone = typeof of === "string" ? [] : "parts" in of ? find(svg, of) : [part(of.part)!];
     const spare = ["background", ...remove, ...[...folding, ...cargo].map((p) => p.part)].map(part);
+    if (stage) spare.push(...[...svg.querySelectorAll<SVGElement>("[data-stage]")].filter((e) => Number(e.dataset.stage) > stage));
     if (bare) spare.push(...(MOTIONS[file] ?? []).flatMap((m) => find(svg, m)));
     for (const e of spare) if (e && !alone.some((a) => e.contains(a))) e.remove();
     if (typeof of !== "string") this.isolate(svg, alone, of);
@@ -215,6 +233,7 @@ class Art {
     if (alone.length === 1 && x && y) this.pivot = { x, y };
     this.stowed = {
       x: Number(/translateX\((.+)px\)/.exec(move)?.[1] ?? 0),
+      y: Number(/translateY\((.+)px\)/.exec(move)?.[1] ?? 0),
       angle: Number(/rotate\((.+)deg\)/.exec(move)?.[1] ?? 0) * Math.PI / 180,
     };
     if ("shifted" in of && of.shifted) {
@@ -270,6 +289,8 @@ export class Gallery {
     for (const f of drawing.folding ?? []) picture.addFolding(f, this.both(drawing, f));
     for (const c of drawing.cargo ?? []) picture.addContainer(this.art(drawing, c));
     if (drawing.backwards) picture.node.rotation = Math.PI;
+    const { becomes } = drawing;
+    if (becomes) picture.addGrowth(new Growth(OPENING.stages.map((_, k) => this.stage(becomes, k + 1))));
     return this.alive(drawing, picture);
   }
 
@@ -282,14 +303,19 @@ export class Gallery {
     return picture;
   }
 
+  /** A station with what has been built up to a stage. The last one is the whole station. */
+  private stage(d: Drawing, n: number): Art {
+    return n < OPENING.stages.length ? this.art(d, "whole", false, `stage ${n}`, n) : this.art(d, "whole");
+  }
+
   private both(d: Drawing, of: Portion["of"]): Pair {
     return { still: this.art(d, of), bare: this.art(d, of, true) };
   }
 
-  private art(d: Drawing, of: Portion["of"], bare = false, name = typeof of === "string" ? of : "part" in of ? of.part : ""): Art {
+  private art(d: Drawing, of: Portion["of"], bare = false, name = typeof of === "string" ? of : "part" in of ? of.part : "", stage?: number): Art {
     const key = `${d.file}:${name}:${bare}`;
     let art = this.arts.get(key);
-    if (!art) this.arts.set(key, art = new Art(this.files, d, { of, bare }));
+    if (!art) this.arts.set(key, art = new Art(this.files, d, { of, bare, stage }));
     return art;
   }
 }
@@ -309,6 +335,44 @@ export interface Look {
   cue?: Cue; // without it, nothing moves
 }
 
+/** A station that grows around the core of a founder. The core comes first, as large as the one of the
+ * ship; then each stage shows more of the station, from the core outwards. */
+class Growth {
+  readonly node = new Container({ scale: SHIP_SCALE / STATION_SCALE });
+  private readonly stages: { art: Art; sprite: Sprite; mask: Graphics }[];
+
+  constructor(arts: Art[]) {
+    this.stages = arts.map((art) => ({
+      art, sprite: this.node.addChild(new Sprite()), mask: this.node.addChild(new Graphics().rect(0, 0, 1, 1).fill(0xffffff)),
+    }));
+  }
+
+  /** `scale` is in pixels per canvas unit of the ship. True once the station covers all of the ship. */
+  update(opening: number, scale: number, ask: (art: Art, scale: number) => boolean): boolean {
+    let done = 0; // stages that are complete
+    this.stages.forEach(({ art, sprite, mask }, k) => {
+      const grown = along(OPENING.stages[k]!, opening), ready = opening > 0 && ask(art, (scale * SHIP_SCALE) / STATION_SCALE);
+      const partial = k > 0 && grown < 1;
+      sprite.visible = ready && grown > 0;
+      mask.visible = sprite.visible && partial;
+      if (!sprite.visible) return;
+      dress(sprite, art);
+      if (grown === 1) done = k + 1;
+      sprite.mask = partial ? mask : null;
+      if (k === 0) {
+        const small = (FOUNDER_CORE / SHIP_SCALE) / (STATION_CORE / STATION_SCALE);
+        sprite.scale.set((art.width / art.texture!.width) * (small + (1 - small) * grown));
+      }
+      const { x, y } = art.pivot, height = (art.width * art.texture!.height) / art.texture!.width;
+      const edge = (far: number) => STATION_CORE + (far - STATION_CORE) * grown;
+      mask.position.set(-edge(x), -edge(y));
+      mask.scale.set(edge(x) + edge(art.width - x), edge(y) + edge(height - y));
+    });
+    this.stages.forEach(({ sprite }, k) => { if (k + 1 < done) sprite.visible = false; });
+    return done > 1; // the docks are longer than the arms of the ship
+  }
+}
+
 /** Smaller than this, in canvas pixels, only the engines are worth moving. */
 const LIVELY_WIDTH = 140;
 
@@ -317,9 +381,12 @@ export class Picture {
   readonly node = new Container();
   private readonly size: number;
   private readonly base: Layer | null = null;
-  private readonly under = this.node.addChild(new Container());
-  private readonly middle = this.node.addChild(new Container());
-  private readonly over = this.node.addChild(new Container());
+  private readonly subject = this.node.addChild(new Container());
+  private readonly lowest = this.subject.addChild(new Container()); // flames and glows
+  private readonly under = this.subject.addChild(new Container());
+  private readonly middle = this.subject.addChild(new Container());
+  private readonly over = this.subject.addChild(new Container());
+  private growth: Growth | null = null;
   private readonly turning: Container | null = null;
   private readonly squashed = new Container();
   private readonly lit: { art: Art; sprite: Sprite } | null = null;
@@ -348,11 +415,12 @@ export class Picture {
     }
   }
 
-  /** Add a part that folds, below the rest. What carries it must come first. */
+  /** Add a part that folds, below what is already there or above it. What carries it must come first. */
   addFolding(spec: Folding, pair: Pair): void {
     const carrier = this.folding.find((f) => f.spec.part === spec.inside);
     const added = { ...layer(pair, carrier), spec };
     if (carrier) carrier.node.addChild(added.node);
+    else if (spec.above) this.over.addChild(added.node);
     else this.under.addChildAt(added.node, 0);
     this.folding.push(added);
   }
@@ -364,11 +432,17 @@ export class Picture {
     this.containers.push(added);
   }
 
+  /** Add the station that this ship will become. */
+  addGrowth(growth: Growth): void {
+    this.growth = growth;
+    this.node.addChild(growth.node);
+  }
+
   /** Add some parts that move by themselves. What carries them must come first. */
   addMoving(spec: Moving, art: Art): void {
     const carrier = this.folding.find((f) => f.spec.part === spec.inside) ?? this.moving.find((m) => m.spec.parts[0] === spec.inside);
     const added = { ...layer({ still: art, bare: art }, carrier), spec };
-    (carrier?.node ?? (spec.below ? this.under : spec.masked ? this.middle : this.over)).addChild(added.node);
+    (carrier?.node ?? (spec.below ? this.lowest : spec.masked ? this.middle : this.over)).addChild(added.node);
     this.moving.push(added);
   }
 
@@ -377,7 +451,7 @@ export class Picture {
     const scale = unit / this.size;
     this.node.scale.set(scale);
     // the width of the canvas is known only after the first texture: until then any size does
-    const ask = (art: Art) => { art.want(art.texture ? art.width * scale * resolution : 1); return art.texture !== null; };
+    const ask = (art: Art, at = scale) => { art.want(art.texture ? art.width * at * resolution : 1); return art.texture !== null; };
     const fixed = this.base ? [this.base, ...this.folding] : [];
     // the still drawing stays in use until all that moves is ready
     const close = !!cue && this.moving.length > 0 && (this.base?.pair.still.width ?? 0) * scale >= LIVELY_WIDTH;
@@ -390,10 +464,10 @@ export class Picture {
 
     const origin = this.base ? use(this.base, lively).pivot : { x: 0, y: 0 };
     for (const f of this.folding) {
-      const { from, to } = f.spec, t = Math.min(Math.max((deployed - from) / (to - from), 0), 1);
-      const folded = 1 - t * t * (3 - 2 * t); // starts and stops gently
+      const { out, back } = f.spec, folded = 1 - (out ? along(out, deployed) : 1) * (back ? 1 - along(back, deployed) : 1);
       const { stowed } = use(f, lively, origin);
       f.node.x += stowed.x * folded;
+      f.node.y += stowed.y * folded;
       f.node.rotation = stowed.angle * folded;
     }
     const full = Math.ceil(load * this.containers.length - 1e-3); // the last one may be half empty
@@ -418,6 +492,7 @@ export class Picture {
       m.node.alpha = alpha;
       if (m.spec.masked) m.node.mask = this.face();
     }
+    if (this.growth) this.subject.visible = !this.growth.update(deployed, scale, ask);
     return true;
   }
 
