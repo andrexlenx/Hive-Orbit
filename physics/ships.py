@@ -15,6 +15,7 @@ class ShipStatus(IntEnum):
     BRAKING = 4  # giving up the trip to stop in a circular orbit
     DERELICT = 5  # drifting without enough energy to go anywhere
     INSTALLED = 6  # a collector in its slot of the Dyson ring, for good
+    FOUNDED = 7  # it has become a station
 
 
 class Ships:

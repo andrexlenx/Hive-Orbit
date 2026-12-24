@@ -65,6 +65,7 @@ function drawingOf(b: Body): Drawing | null {
     case "planet": return PLANETS.has(b.name) ? { file: b.name, size: b.name === "Saturn" ? 250 : 400 } : null;
     case "station": return { file: "MegaStation", size: 1140 };
     case "asteroid": return ASTEROIDS[b.spectralClass ?? "C"]!;
+    case "site": return null;
   }
 }
 

@@ -45,6 +45,8 @@ class Environment:
         self.mined = np.zeros(len(MATERIALS))  # by everybody, so far
         self._on_board: dict[int, NDArray[np.float64]] = {}  # materials in the hold, by ship
         self.stations = list(engine.harbors)
+        self.first_stations = tuple(self.stations)  # everybody knows these: news of the others has to spread
+        self.founders: dict[int, int] = {}  # by site of a station that is not there yet, -1 until it is built
         n = len(self.stations)  # they share the initial stock: more stations do not start richer
         self.warehouses = {
             b: Warehouse(np.array([float(rules.stock[m]) / n for m in MATERIALS]), float(rules.stock["energy"]) / n)
@@ -99,6 +101,14 @@ class Environment:
     def write_beacon(self, asteroid: int, site: Site) -> None:
         self.beacons[asteroid] = site
         self.updated.add(asteroid)
+
+    # --- new stations ----------------------------------------------------------------------
+
+    def add_station(self, body: int, energy: float) -> None:
+        """The founder has opened: its warehouse has only the energy that it brought."""
+        del self.founders[body]
+        self.stations.append(body)
+        self.warehouses[body] = Warehouse(np.zeros(len(MATERIALS)), energy)
 
     # --- at a terminal --------------------------------------------------------------------
 

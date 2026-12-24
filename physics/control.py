@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 from .orbits import Vectors
 from .ships import ShipStatus
 from .traffic import MARGIN, SAMPLES, avoidance
-from .world import Event, World
+from .world import GONE, Event, World
 
 # How firmly a ship returns to its planned path (per tick squared, per tick). Gentle, so
 # that it can move aside for the others; firm on the reserved lanes.
@@ -87,7 +87,7 @@ class Control:
     def _avoidance(self, guided: NDArray[np.bool_]) -> Vectors:
         """Push of each ship away from the ones it would pass too close to."""
         w, s = self.world, self.world.ships
-        here = np.flatnonzero(~np.isin(s.status, (ShipStatus.LOST, ShipStatus.INSTALLED)))
+        here = np.flatnonzero(~np.isin(s.status, (*GONE, ShipStatus.INSTALLED)))
         future = s.pos + s.vel * SAMPLES[:, None, None]
         for i, t in w.trips.items():
             k = w.tick - t.start

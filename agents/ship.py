@@ -47,10 +47,13 @@ class State(StrEnum):
     # collector
     TO_RING = "to-ring"
     INSTALLED = "installed"
+    # founder
+    TO_PLACE = "to-place"
+    OPENING = "opening"
 
 
 TRAVELLING = (State.HOMEWARD, State.EXPLORING, State.TO_SITE, State.PATROLLING, State.TO_MINER, State.TO_RESCUE,
-              State.TO_RING)
+              State.TO_RING, State.TO_PLACE)
 AT_STATION = (State.QUEUEING, State.ASSIGNED, State.DOCKING, State.DOCKED)
 
 
@@ -105,7 +108,7 @@ class ShipAgent(FipaAgent):
         return self.needs.get(name) or Need(name, 1.0, 1.0, 0, -1)
 
     def _name(self, body: int) -> str:
-        return self.engine.scenario.bodies[body].name
+        return self.engine.bodies.bodies[body].name
 
     def in_range(self, *hulls: str) -> list[str]:
         """Names of the ships of those kinds that would hear a message."""
@@ -225,9 +228,10 @@ class ShipAgent(FipaAgent):
         return None
 
     def stations_by_wait(self, ship: int | None = None) -> list[int]:
-        """The stations, from the one where a ship, this one if not given, would be served first:
+        """The stations that it knows, from the one where a ship, this one if not given, would be served first:
         about how long the trip takes, plus the queue there according to the latest news."""
-        stations, r = self.environment.stations, self.rules
+        e, r = self.environment, self.rules
+        stations = [b for b in e.stations if b in e.first_stations or self._name(b) in self.needs]
         if len(stations) == 1:
             return stations
         e, i = self.engine, self.ship if ship is None else ship

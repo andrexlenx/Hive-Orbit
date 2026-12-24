@@ -119,11 +119,15 @@ class _Path:
 class Planner:
     def __init__(self, bodies: BodySystem) -> None:
         self.bodies = bodies
-        self.ephemeris = Ephemeris(bodies)
-        # ships that are only passing by stay out of the waiting area of a station
+        self.refresh()
+
+    def refresh(self) -> None:
+        """To be called when there is a new body."""
+        self.ephemeris = Ephemeris(self.bodies)
+        # ships that are only passing by stay out of the waiting area of a station, also before it is there
         self.zone = np.array([
-            docking.ZONE_RADIUS if b.kind == "station" else r
-            for b, r in zip(bodies.bodies, bodies.keep_out_radius, strict=True)
+            docking.ZONE_RADIUS if b.kind in ("station", "site") else r
+            for b, r in zip(self.bodies.bodies, self.bodies.keep_out_radius, strict=True)
         ])
 
     def berth_distance(self, body: int, ship_radius: float) -> float:
@@ -161,6 +165,8 @@ class Planner:
         needed = self.zone + ship_radius + CLEARANCE
         if target.closer is not None:
             needed[target.closer[0]] = target.closer[1] + ship_radius + CLEARANCE
+        if target.body >= 0 and target.distance == 0:
+            needed[target.body] = 0.0  # an empty place: the ship goes to its centre
         passing = [b for b in occupied if b not in (start_body, target.body)]
         needed[passing] += BERTH_GAP + 2 * ship_radius
         slides = []

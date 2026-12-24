@@ -66,6 +66,7 @@ function OfSimulation({ init, history, range, table }: Shown) {
 
 const QUEUE = 0; // place of the queue in the rows below, before the columns of StationRow
 const STATION_DIGITS = [1, 1, 1, 1, 0, 0, 0];
+const NOTHING = STATION_DIGITS.map(() => 0); // of a station that has just been founded
 
 function OfStations({ init, history, range, table }: Shown) {
   const { t, number, bodyName } = useI18n(), s = t.stats;
@@ -80,7 +81,7 @@ function OfStations({ init, history, range, table }: Shown) {
   const end = measured.at(-1)![0], shown = useMemo(() => (range ? measured.filter(([tick]) => tick >= end - range) : measured), [measured, range, end]);
   const rows = useMemo(() => thin(shown), [shown]), ticks = rows.map(([tick]) => tick);
   const lines = (column: number): Line[] => names.map((name, i) => ({
-    name: column === QUEUE ? name : "", color: STATION_COLOR[i]!, faded: only !== null && only !== i, values: rows.map((r) => r[1][i]![column]!),
+    name: column === QUEUE ? name : "", color: STATION_COLOR[i]!, faded: only !== null && only !== i, values: rows.map((r) => r[1][i]?.[column] ?? 0), // nothing before it was founded
   }));
   const shared = { ticks, at, onPoint: setAt };
   const chart = (title: string, column: number) => <Chart {...shared} title={title} digits={STATION_DIGITS[column]!} width={440} height={200} level={3} lines={lines(column)} />;
@@ -91,8 +92,8 @@ function OfStations({ init, history, range, table }: Shown) {
         ...names.map((name, i) => ({ value: i, label: <><span className="swatch" style={{ background: STATION_COLOR[i] }} />{name}</> }))]} />
       {table ? (
         <Table head={[only === null ? s.stationNow : t.tick, s.queueColumn, s.energy, s.metal, s.silicate, s.minersBuilt, s.haulersBuilt, s.collectorsBuilt]}
-          rows={only === null ? names.map((name, i) => [name, ...cells(measured.at(-1)![1][i]!)])
-            : thin(shown, TABLE_ROWS).reverse().map(([tick, of]) => [number(tick), ...cells(of[only]!)])} />
+          rows={only === null ? names.map((name, i) => [name, ...cells(measured.at(-1)![1][i] ?? NOTHING)])
+            : thin(shown.filter(([, of]) => of[only]), TABLE_ROWS).reverse().map(([tick, of]) => [number(tick), ...cells(of[only]!)])} />
       ) : (
         <>
           <Chart {...shared} title={s.queue} note={s.queueNote} digits={1} width={1360} height={180} lines={lines(QUEUE)} />

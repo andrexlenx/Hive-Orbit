@@ -63,6 +63,8 @@ def _obstacle(x, times, first, centres, needed, coarse, bend):
     last = len(times) - 1
     body, segment, fraction, deepest = -1, 0, 0.0, 0.0
     for b in range(centres.shape[1]):
+        if needed[b] <= 0:
+            continue  # nothing is there
         # a rough pass on few samples leaves out the bodies that are surely far
         near, far = False, (needed[b] + bend) ** 2
         ax, ay = x[0, 0] - first[b, 0], x[0, 1] - first[b, 1]

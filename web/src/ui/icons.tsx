@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-export type Group = "station" | "miner" | "hauler" | "collector";
+export type Group = "station" | "miner" | "hauler" | "collector" | "founder";
 
 const FLEET: Record<Group, ReactNode> = {
   station: (
@@ -29,6 +29,12 @@ const FLEET: Record<Group, ReactNode> = {
       <path d="M2.6 9.6a14 14 0 0 1 18.8 0l-3.7 4.1a8.5 8.5 0 0 0-11.4 0z" />
       <path d="M8.9 6.4 10.1 11.7M15.1 6.4 13.9 11.7M4.6 11.8a11 11 0 0 1 14.8 0" />
       <path d="M9 20.5a3 3 0 0 1 6 0z" />
+    </>
+  ),
+  founder: ( // a station, and the place where it goes
+    <>
+      <path d="M14.8 10.8v2.4L13.2 14.8h-2.4L9.2 13.2v-2.4l1.6-1.6h2.4z" />
+      <circle cx="12" cy="12" r="9" strokeDasharray="4.4 2.67" />
     </>
   ),
 };

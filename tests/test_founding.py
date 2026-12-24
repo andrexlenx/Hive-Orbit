@@ -1,0 +1,233 @@
+"""Ships take time to build, and one of them can become one more MegaStation."""
+import json
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from agents import HiveOrbit
+from agents.ontology import Found, Need, decode
+from agents.rules import load_rules
+from agents.ship import State
+from physics import Engine, load_scenario
+from physics.docking import FREE, ZONE_RADIUS
+from physics.scenario import list_scenarios
+from physics.ships import ShipStatus
+from server.session import STATION_HISTORY, Session
+
+from .test_stations import quiet
+
+FOUNDER = 4000  # ticks, more than a founder needs to be built, travel and open
+
+
+def alone(monkeypatch, stations=1, **rules):
+    """Stations without ships, rich enough to build whatever they want."""
+    monkeypatch.setattr("agents.model.load_scenario", lambda *a: replace(load_scenario(*a), ships=()))
+    model = HiveOrbit(stations=stations, rules=load_rules("base", **rules))
+    model.engine.world.tick = model.rules.first_build
+    for s in model.stations.values():
+        s.warehouse.stock[:], s.warehouse.energy = 50.0, 400.0
+    return model
+
+
+def want(station, hull):
+    station.goal, station.goal_since = hull, station.tick
+
+
+def founder_of(model):
+    return next((a for a in model.ships.values() if a.hull == "founder"), None)
+
+
+def step_until(model, done, limit=FOUNDER):
+    for _ in range(limit):
+        model.step()
+        if done():
+            return
+    raise AssertionError(f"not in {limit} ticks")
+
+
+# --- the bay -------------------------------------------------------------------------------------
+
+
+def test_a_ship_takes_its_time_and_the_next_one_starts_when_it_has_left(monkeypatch):
+    model = alone(monkeypatch, founding=False)
+    station, = model.stations.values()
+    started, built, left = [], [], []
+    bay = FREE
+    work = None
+    for _ in range(400):
+        if station.goal is None or station.goal == "founder":
+            want(station, "hauler")
+        model.step()
+        built += [e.tick for e in model.events if e.kind == "built"]
+        if station.work is not None and station.work is not work:
+            started.append(model.engine.tick - 1)
+        if bay != FREE and station.harbor.bay == FREE:
+            left.append(model.engine.tick - 1)
+        bay, work = station.harbor.bay, station.work
+    assert len(built) >= 3 and model.rules.build_time == 40
+    assert [b - s for s, b in zip(started, built, strict=False)] == [40] * len(built)
+    assert all(0 <= s - gone <= 1 for gone, s in zip(left, started[1:], strict=False))
+
+
+def test_materials_and_energy_are_spent_when_the_work_starts(monkeypatch):
+    model = alone(monkeypatch)
+    station, = model.stations.values()
+    before = station.warehouse.stock.copy()
+    want(station, "miner")
+    step_until(model, lambda: station.work is not None, 3)
+    product = model.rules.products["miner"]
+    assert before - station.warehouse.stock == pytest.approx([product.metal, product.silicate])
+    assert not model.ships and station.progress < 0.1
+
+
+# --- the place -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("seed", [1, 3])  # in "planetary", with 1 a planet is too near to the belt
+@pytest.mark.parametrize("name", list_scenarios())
+def test_nothing_ever_crosses_the_place_of_a_new_station(name, seed):
+    e = Engine(replace(load_scenario(name, np.random.default_rng(seed)), ships=()))
+    site = e.add_site("New", e.find_place())
+    others = [i for i in range(len(e.bodies)) if i != site]
+    for t in np.linspace(0, 200_000, 4001):
+        pos = e.bodies.state(float(t), None)[0]
+        gap = np.linalg.norm(pos[others] - pos[site], axis=1) - e.bodies.keep_out_radius[others]
+        assert gap.min() > ZONE_RADIUS
+
+
+def test_there_is_no_place_in_a_small_world():
+    e = Engine(load_scenario("base", np.random.default_rng(1), world_scale=1.0))
+    assert e.find_place() is None
+
+
+def test_only_a_founder_goes_to_a_site_and_opens_it():
+    e = Engine(replace(load_scenario("base", np.random.default_rng(1)), ships=()))
+    station, = e.harbors
+    site = e.add_site("New", e.find_place())
+    hauler = e.build(station, "hauler")
+    with pytest.raises(ValueError):
+        e.estimate_trip(hauler, site, 0.4)
+    assert e.open_site(hauler) is None and site not in e.harbors
+
+
+# --- the decision and the trip -------------------------------------------------------------------
+
+
+def test_a_station_founds_another_by_itself_and_pays_for_it(monkeypatch):
+    model = alone(monkeypatch)
+    first, = model.stations.values()
+    want(first, "founder")
+    before = first.warehouse.energy
+    step_until(model, lambda: first.work is not None, 3)
+    first.warehouse.energy, energy = 0.0, first.warehouse.energy  # it builds nothing else
+    product = model.rules.products["founder"]
+    assert first.warehouse.stock == pytest.approx([50 - product.metal, 50 - product.silicate])
+    assert before - energy >= product.energy + model.rules.founding_energy
+    site = first.work.site
+    assert model.engine.bodies.bodies[site].kind == "site"
+
+    step_until(model, lambda: founder_of(model) is not None, 60)
+    founder = founder_of(model)
+    step_until(model, lambda: founder.state == State.TO_PLACE, 60)
+    step_until(model, lambda: founder.state == State.OPENING)
+    at = model.engine.bodies.state(float(model.engine.tick), site)[0][0]
+    assert model.engine.ships.pos[founder.ship] == pytest.approx(at, abs=0.5)
+    step_until(model, lambda: len(model.stations) == 2, model.rules.unfolding + 5)
+
+    second = model.stations["MegaStation-2"]
+    assert second.body == site in model.engine.harbors
+    assert second.warehouse.stock.sum() == 0 and second.warehouse.energy > model.rules.founding_energy
+    assert model.engine.ships.status[founder.ship] == ShipStatus.FOUNDED and founder.ship not in model.ships
+    assert second.name in model.network.bridges
+
+
+def test_a_station_thinks_of_it_only_when_its_queue_is_long(monkeypatch):
+    model = alone(monkeypatch)
+    station, = model.stations.values()
+    station.crowd = model.rules.founding_queue - 0.1
+    assert "founder" not in station.responses()
+    station.crowd = model.rules.founding_queue
+    assert station.responses()["founder"] > 0
+    station.rules = replace(model.rules, founding=False)
+    assert "founder" not in station.responses()
+
+
+def test_there_are_never_more_than_four(monkeypatch):
+    model = alone(monkeypatch, stations=4)
+    for s in model.stations.values():
+        s.crowd = 10.0
+        assert not s._can_found()
+
+
+def test_the_others_hear_of_it_and_wait(monkeypatch):
+    model = alone(monkeypatch, stations=2)
+    first, second = model.stations.values()
+    want(first, "founder")
+    step_until(model, lambda: first.work is not None, 3)
+    quiet(model, first)
+    want(second, "founder")
+    heard = []
+    for _ in range(3):
+        model.step()
+        heard += [m for m in model.delivered if m.sender == first.name and isinstance(decode(m.content), Found)]
+    assert [m.receivers for m in heard] == [(second.name,)]
+    assert second.goal is None and not second._can_found()
+
+
+def test_the_place_of_a_lost_founder_is_used_again(monkeypatch):
+    model = alone(monkeypatch)
+    station, = model.stations.values()
+    want(station, "founder")
+    step_until(model, lambda: founder_of(model) is not None, 60)
+    site, founder = next(iter(model.environment.founders.items()))
+    n = len(model.engine.bodies)
+    model.ships.pop(founder).remove()  # as when a ship leaves the world
+    assert not station._can_found()  # too soon
+    station.last_founding = -model.rules.founding_pause
+    assert station._can_found()
+    assert station._keep_place() == site and len(model.engine.bodies) == n
+
+
+def test_ships_go_to_a_new_station_only_after_news_of_it(monkeypatch):
+    model = alone(monkeypatch)
+    first, = model.stations.values()
+    site = model.engine.add_site("MegaStation-2", model.engine.find_place())
+    model.environment.names["MegaStation-2"] = site
+    ship = model.engine.build(first.body, "hauler")
+    model.add_ship(ship)
+    model.environment.founders[site] = ship
+    model.engine.world.open_site(site)
+    model.environment.add_station(site, 10.0)
+    hauler = model.ships[ship]
+    assert hauler.stations_by_wait() == [first.body]
+    hauler.hear(Need("MegaStation-2", 1.0, 1.0, 0, model.engine.tick))
+    assert set(hauler.stations_by_wait()) == {first.body, site}
+
+
+# --- what the browser hears ----------------------------------------------------------------------
+
+
+def test_the_browser_sees_the_new_station_appear():
+    s = Session()
+    known = [b["kind"] for b in s.init()["bodies"]]
+    station, = s.model.stations.values()
+    s.engine.world.tick = s.model.rules.first_build
+    station.warehouse.stock[:], station.warehouse.energy = 50.0, 400.0
+    want(station, "founder")
+    s.command({"command": "speed", "value": 20})
+    messages = []
+    while len(s.model.stations) == 1:
+        messages += s.advance()
+        assert s.engine.tick < FOUNDER
+    for _ in range(5):
+        messages += s.advance()
+    json.dumps(messages, allow_nan=False)
+    new = [m for m in messages if m["type"] == "body"]
+    assert [(m["id"], m["body"]["kind"]) for m in new] == [(len(known), "site"), (len(known), "station")]
+    assert "founder" in {x["building"] for m in messages if m["type"] == "snapshot" for x in m["stations"]}
+    assert any(m["type"] == "event" and m["kind"] == "founded" for m in messages)
+    assert s.init()["bodies"][-1] == new[-1]["body"]
+    rows = s.stats(0)["rows"]
+    assert len(rows[0][-1]) == 1 and len(rows[-1][-1]) == 2
+    assert all(len(x) == len(STATION_HISTORY) for x in rows[-1][-1])

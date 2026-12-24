@@ -235,6 +235,14 @@
       "thrust": 0.01,
       "energy_capacity": 10.0,
       "collector": true
+    },
+    "founder": {
+      "radius": 0.65,
+      "empty_mass": 4.0,
+      "capacity": 0.0,
+      "thrust": 0.02,
+      "energy_capacity": 20.0,
+      "founder": true
     }
   },
   "ships": [

@@ -16,11 +16,11 @@ from .docking import Harbor
 from .ground import Ground
 from .legs import Trip
 from .orbits import Vectors
-from .scenario import Scenario
+from .scenario import Body, Scenario
 from .ships import Ships, ShipStatus
 from .swarm import DysonRing
 
-GONE = (ShipStatus.LOST,)
+GONE = (ShipStatus.LOST, ShipStatus.FOUNDED)
 STILL = (ShipStatus.PARKED, ShipStatus.DOCKED)
 FIXED = (*STILL, ShipStatus.INSTALLED)
 GUIDED_PACE = 0.8
@@ -45,11 +45,24 @@ class World:
         self.trips: dict[int, Trip] = {}  # by ship
         self.harbors = {i: Harbor() for i, b in enumerate(scenario.bodies) if b.kind == "station"}
         self.ring = DysonRing(scenario.ring, self.bodies) if scenario.ring else None
-        self.asteroids = np.array([i for i, b in enumerate(scenario.bodies) if b.mu == 0])  # and stations
+        self.asteroids = self._rocks()
         self.harvested = 0.0  # energy gathered by the collectors so far
         self.pending: list[Event] = []  # raised between two ticks
         # expected motion of the derelicts, by ship: whatever moves one of them must drop it
         self.drifts: dict[int, tuple[int, list[Vectors], list[Vectors]]] = {}
+
+    def _rocks(self) -> NDArray[np.int64]:
+        """Asteroids and stations: what ships can touch without being lost."""
+        return np.array([i for i, b in enumerate(self.bodies.bodies) if b.mu == 0 and b.kind != "site"])
+
+    def add_site(self, body: Body) -> int:
+        """A place kept for a station that is not there yet: nothing to touch, but no route crosses it."""
+        return self.bodies.add(body)
+
+    def open_site(self, site: int) -> None:
+        self.bodies.become(site, "station")
+        self.harbors[site] = Harbor()
+        self.asteroids = self._rocks()
 
     def sites(self, asteroid: int) -> int:
         """See `Engine.sites`."""

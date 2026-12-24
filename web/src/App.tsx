@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Connection } from "./connection.ts";
 import { I18nContext, createI18n, initialLocale } from "./i18n/index.ts";
 import {
-  PROTOCOL_VERSION, type Command, type Message, type RingState, type SetupPage as Page, type Snapshot, type StatRow, type WorldEvent,
+  PROTOCOL_VERSION, type Command, type Init, type Message, type RingState, type SetupPage as Page, type Snapshot, type StatRow, type WorldEvent,
 } from "./protocol.ts";
 import { initialAnimations, saveAnimations } from "./settings.ts";
 import { noticeText, type Notice } from "./text.ts";
@@ -15,7 +15,7 @@ import { TopBar, type View } from "./ui/TopBar.tsx";
 import { World } from "./world.ts";
 
 /** Events worth a notice: the others are routine. */
-const NEWS = new Set<WorldEvent["kind"]>(["impact", "left_world", "derelict", "exchange"]);
+const NEWS = new Set<WorldEvent["kind"]>(["impact", "left_world", "derelict", "exchange", "founded"]);
 const NOTICE_MS = 12_000;
 
 export function App() {
@@ -28,6 +28,7 @@ export function App() {
   const [page, setPage] = useState<Page | null>(null);
   const [starting, setStarting] = useState(false);
   const [world, setWorld] = useState<World | null>(null);
+  const [init, setInit] = useState<Init | null>(null); // of the world: it changes when a station is founded
   const [now, setNow] = useState<Pick<Snapshot, "tick" | "paused" | "speed" | "power">>({ tick: 0, paused: false, speed: 1, power: 0 });
   const [ring, setRing] = useState<RingState | null>(null);
   const [history, setHistory] = useState<readonly StatRow[]>([]);
@@ -39,6 +40,7 @@ export function App() {
     const show = (w: World | null) => {
       current = w;
       setWorld(w);
+      setInit(w?.init ?? null);
       setNotice(null);
       setStarting(false);
     };
@@ -64,6 +66,10 @@ export function App() {
         case "ring": setRing(m); break;
         case "stats": setHistory((h) => [...h.slice(0, m.first), ...m.rows]); break;
         case "ship": current?.addShip(m); break;
+        case "body":
+          current?.setBody(m);
+          setInit(current?.init ?? null);
+          break;
         case "route": current?.setRoute(m); break;
         case "message": current?.hear(m, performance.now()); break;
         case "beacon": current?.beacons.set(m.body, m); break;
@@ -91,13 +97,13 @@ export function App() {
     if (c.command === "start") setStarting(true);
     connection.current?.send(c);
   }, []);
-  const problem = !connected ? i18n.t.waitingForServer : notice && noticeText(notice, world?.init ?? null, i18n);
+  const problem = !connected ? i18n.t.waitingForServer : notice && noticeText(notice, init, i18n);
 
   return (
     <I18nContext value={i18n}>
-      {world ? (
+      {world && init ? (
         <div className="simulator">
-          <TopBar name={i18n.setupName(world.init.setup)} view={view} {...now} speeds={world.init.speeds} onView={setView} send={send} onLanguage={setLocale}
+          <TopBar name={i18n.setupName(init.setup)} view={view} {...now} speeds={init.speeds} onView={setView} send={send} onLanguage={setLocale}
             animations={animations} onAnimations={(on) => { saveAnimations(on); setAnimations(on); }} />
           {problem && (
             <div className="card toast" role="status">
@@ -106,8 +112,8 @@ export function App() {
             </div>
           )}
           <MapView world={world} ring={ring} visible={view === "map"} animations={animations} />
-          {view === "statistics" && <Statistics init={world.init} history={history} />}
-          {view === "ring" && ring && <RingPage init={world.init} ring={ring} power={now.power} />}
+          {view === "statistics" && <Statistics init={init} history={history} />}
+          {view === "ring" && ring && <RingPage init={init} ring={ring} power={now.power} />}
         </div>
       ) : page ? <SetupPage page={page} starting={starting} notice={problem} send={send} onLanguage={setLocale} />
         : <p className="waiting">{problem ?? i18n.t.waitingForServer}</p>}

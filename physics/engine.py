@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import motion
+from . import founding, motion
 from .arrivals import arrivals
 from .contacts import Contacts, losses
 from .control import Control
@@ -18,7 +18,7 @@ from .legs import Trip
 from .orbits import mean_motion, relative_state
 from .orders import Orders
 from .planning import Planning
-from .scenario import Scenario
+from .scenario import Orbit, Scenario
 from .ships import ShipStatus
 from .world import FIXED, GONE, Event, World
 
@@ -69,14 +69,28 @@ class Engine:
         `energy`. None if the bay is not empty."""
         return self._orders.build(station, hull, energy)
 
+    # --- adding stations --------------------------------------------------------------
+
+    def find_place(self) -> Orbit | None:
+        """An orbit where one more station would be in nobody's way. None if there is none."""
+        return founding.find_place(self.world)
+
+    def add_site(self, name: str, orbit: Orbit) -> int:
+        """Keep a place for a station that is not there yet. Routes avoid it from now on."""
+        return self._orders.add_site(name, orbit)
+
+    def open_site(self, ship: int) -> int | None:
+        """A founder at rest in its site becomes a station. None, and nothing happens, if it is not there."""
+        return self._orders.open_site(ship)
+
     # --- what agents can read ---------------------------------------------------------
 
     def neighbors(self, ship: int, radius: float) -> list[int]:
         """Other ships within `radius`, nearest first."""
         d = np.linalg.norm(self.ships.pos - self.ships.pos[ship], axis=1)
         order = np.argsort(d, kind="stable")
-        lost = self.ships.status == ShipStatus.LOST
-        return [int(i) for i in order if i != ship and d[i] <= radius and not lost[i]]
+        gone = np.isin(self.ships.status, GONE)
+        return [int(i) for i in order if i != ship and d[i] <= radius and not gone[i]]
 
     def sites(self, asteroid: int) -> int:
         """How many ships can land on an asteroid at the same time. The others do not count."""

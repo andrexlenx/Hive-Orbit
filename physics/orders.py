@@ -5,12 +5,15 @@ A place goes to the first ship that asks and is held from the moment it leaves.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
-from . import docking
+from . import docking, founding
 from .geometry import apart, polar
 from .legs import Leg, Trip, line
 from .planning import BERTH_SPACING, Planning
+from .scenario import Orbit
 from .ships import ShipStatus
 from .world import APART, Event, World
 
@@ -70,6 +73,26 @@ class Orders:
         harbor.bay = i
         w.pending.append(Event(w.tick, "built", i, {"body": w.bodies.bodies[station].name}))
         return i
+
+    def add_site(self, name: str, orbit: Orbit) -> int:
+        """See `Engine.add_site`."""
+        w = self.world
+        like = next(b for b in w.bodies.bodies if b.kind == "station")
+        star = w.bodies.bodies[founding.star(w)].name
+        site = w.add_site(replace(like, name=name, kind="site", parent=star, orbit=orbit))
+        self.planning.planner.refresh()
+        return site
+
+    def open_site(self, ship: int) -> int | None:
+        """See `Engine.open_site`."""
+        w, site = self.world, int(self.world.ships.body[ship])
+        if site < 0 or w.bodies.bodies[site].kind != "site" or ship in w.trips:
+            return None
+        w.abandon(ship)
+        w.ships.status[ship] = ShipStatus.FOUNDED
+        w.open_site(site)
+        w.pending.append(Event(w.tick, "founded", ship, {"body": w.bodies.bodies[site].name}))
+        return site
 
     def start(self, trip: Trip | None) -> Trip | None:
         """See `Engine.start`."""

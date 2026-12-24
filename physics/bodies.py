@@ -8,6 +8,7 @@ Bodies attract ships but do not disturb each other.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -22,6 +23,18 @@ BLOCKS = 40  # how many of these are kept: more than the longest trip needs
 
 class BodySystem:
     def __init__(self, bodies: Sequence[Body]) -> None:
+        self._describe(bodies)
+
+    def add(self, body: Body) -> int:
+        """One more body, from now on. The others keep their indices and their motion."""
+        self._describe((*self.bodies, body))
+        return len(self) - 1
+
+    def become(self, i: int, kind: str) -> None:
+        """Change the kind of a body that stays where it is."""
+        self.bodies = (*self.bodies[:i], replace(self.bodies[i], kind=kind), *self.bodies[i + 1:])
+
+    def _describe(self, bodies: Sequence[Body]) -> None:
         self.bodies = tuple(bodies)
         self.index = {b.name: i for i, b in enumerate(self.bodies)}
         if len(self.index) != len(self.bodies):

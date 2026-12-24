@@ -17,11 +17,11 @@ export function thin<T>(rows: readonly T[], most = POINTS): T[] {
   return rows.filter((_, k) => (rows.length - 1 - k) % step === 0);
 }
 
-/** Mean length of the queue of each station, for each row. */
+/** Mean length of the queue of each station, for each row. A new station has no earlier rows: 0. */
 export function queues(rows: readonly StatRow[]): number[][] {
   return rows.map((row, k) => {
     const before = rows[Math.max(0, k - QUEUE_ROWS)]!, ticks = row[0] - before[0];
-    return row[10].map((s, i) => (ticks > 0 ? (s[0] - before[10][i]![0]) / ticks : 0));
+    return row[10].map((s, i) => (ticks > 0 ? (s[0] - (before[10][i]?.[0] ?? 0)) / ticks : 0));
   });
 }
 

@@ -69,6 +69,16 @@ class Site(Content):
 
 
 @dataclass(frozen=True)
+class Found(Content):
+    """A station pays for a founder, which goes to open another one."""
+
+    KIND: ClassVar[str] = "action"
+    NAME: ClassVar[str] = "found"
+    station: str  # who pays
+    place: str  # name of the new one
+
+
+@dataclass(frozen=True)
 class Need(Content):
     """Of the materials at a station, from 0, the warehouse is full, to 1, it is empty."""
 
@@ -159,7 +169,7 @@ class Because(Content):
 
 
 CONTENTS = {(c.KIND, c.NAME): c for c in (
-    Cargo, Site, Need, SiteReport, PickUp, Rescue, Dock, Terminal, FillArc, Offer, Because)}
+    Cargo, Site, Found, Need, SiteReport, PickUp, Rescue, Dock, Terminal, FillArc, Offer, Because)}
 
 
 def decode(d: Any) -> Content:

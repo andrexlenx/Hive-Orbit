@@ -53,6 +53,7 @@ REPORTERS = {
     "silicate": _stored(lambda w: float(w.stock[1])),
     "energy": _stored(lambda w: w.energy),
     "recharged": _stored(lambda w: w.recharged),
+    "stations": lambda m: len(m.stations),
     "miners": _hull("miner"),
     "haulers": _hull("hauler"),
     "exploring": _in_state(State.EXPLORING),

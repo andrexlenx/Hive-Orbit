@@ -24,8 +24,8 @@ import numpy as np
 
 SCENARIO_DIR = Path(__file__).resolve().parent.parent / "scenarios"
 
-BODY_KINDS = ("star", "planet", "moon", "asteroid", "station")
-FIXED_SIZE_KINDS = ("station",)  # built objects: their radius ignores world_scale
+BODY_KINDS = ("star", "planet", "moon", "asteroid", "station", "site")  # site: where a station is about to be
+FIXED_SIZE_KINDS = ("station", "site")  # built objects: their radius ignores world_scale
 SLOT_PITCH = 2 * np.pi * 16 / 120  # distance between two collectors side by side in the Dyson ring
 LEAST_SLOTS = 12
 SHIPS_PER_STATION = 40  # that can start there: its waiting area has 48 places, and some stay free
@@ -103,6 +103,7 @@ class Hull:
     thrust: float
     energy_capacity: float
     collector: bool = False  # goes to a slot of the Dyson ring and stays there
+    founder: bool = False  # goes to an empty place and becomes a station
     landing_height: float | None = None  # of its centre above the ground; None if it cannot land
 
     def scaled(self, k: float) -> Hull:

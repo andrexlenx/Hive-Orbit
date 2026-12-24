@@ -4,7 +4,7 @@ between two stations, whose bridges reach the whole system."""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Iterable
 
 import numpy as np
 
@@ -15,10 +15,10 @@ from .acl import Message
 
 class Network:
     def __init__(
-        self, radius: float, position: Callable[[str], Vectors | None], bridges: Collection[str] = ()
+        self, radius: float, position: Callable[[str], Vectors | None], bridges: Iterable[str] = ()
     ) -> None:
         self.radius = radius
-        self.bridges = bridges  # agents that hear each other from any distance
+        self.bridges = set(bridges)  # agents that hear each other from any distance
         self.position = position  # of an agent, None if it no longer exists
         self.outbox: list[Message] = []
         self.inboxes: dict[str, list[Message]] = defaultdict(list)
