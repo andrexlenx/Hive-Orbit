@@ -20,7 +20,7 @@ from hive_orbit.simulation import HiveOrbit
 
 from .setup import Setup, default_setup
 
-PROTOCOL_VERSION = 12
+PROTOCOL_VERSION = 13
 SPEEDS = (0.5, 1, 5, 20, 50)  # ticks per snapshot: below 1, some snapshots are skipped
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner",
                "state")
@@ -50,7 +50,7 @@ class Session:
         self.engine = self.model.engine
         self._installed: dict[int, int] = {}  # tick at which each collector has reached its slot
         self._ring = self.ring()  # the last one sent
-        self._bodies = [b.kind for b in self.engine.bodies.bodies]  # that the clients know
+        self._bodies = self._shapes()  # that the clients know
         self._sent = self._measures()  # rows of the statistics that the clients have
 
     def hello(self) -> list[dict[str, Any]]:
@@ -79,7 +79,7 @@ class Session:
         o = b.orbit
         tilt, mirror = e.world.ground.turn(i) if b.kind == "asteroid" else (0.0, 1)
         return {
-            "name": b.name, "kind": b.kind, "radius": b.radius,
+            "name": b.name, "kind": b.kind, "radius": b.radius, "level": self._level(i),
             "keepOutRadius": float(e.bodies.keep_out_radius[i]),
             "parent": int(e.bodies.parent[i]),
             "color": b.data.get("color"),
@@ -92,11 +92,18 @@ class Session:
         }
 
     def new_bodies(self) -> list[dict[str, Any]]:
-        """Bodies that the clients do not know yet, or that have changed kind."""
-        kinds = [b.kind for b in self.engine.bodies.bodies]
-        changed = [i for i, kind in enumerate(kinds) if i >= len(self._bodies) or kind != self._bodies[i]]
-        self._bodies = kinds
+        """Bodies that the clients do not know yet, or that have changed kind or level."""
+        shapes = self._shapes()
+        changed = [i for i, shape in enumerate(shapes) if i >= len(self._bodies) or shape != self._bodies[i]]
+        self._bodies = shapes
         return [{"type": "body", "id": i, "body": self.body(i)} for i in changed]
+
+    def _shapes(self) -> list[tuple[str, int | None]]:
+        return [(b.kind, self._level(i)) for i, b in enumerate(self.engine.bodies.bodies)]
+
+    def _level(self, i: int) -> int | None:
+        """Of a station, from 1."""
+        return self.engine.harbors[i].level if i in self.engine.harbors else None
 
     def ship(self, i: int) -> dict[str, Any]:
         """What does not change about a ship. Ships built later come in a `ship` message."""
@@ -127,8 +134,8 @@ class Session:
         (metal, silicate), production = s.warehouse.stock, s.production
         return {"body": s.body, "metal": round(float(metal), 3), "silicate": round(float(silicate), 3),
                 "energy": round(s.warehouse.energy, 3), "goal": production.goal,
-                "building": production.work and production.work.hull,
-                "progress": round(production.progress, 3)}
+                "works": [[w.what, round(production.progress(w), 3)] for w in production.works.values()],
+                "refit": round(s.upgrading.progress, 3) if s.upgrading.closed else None}
 
     def ring(self) -> dict[str, Any]:
         """Who holds each slot, as [collector, station that built it, tick of arrival or -1], and

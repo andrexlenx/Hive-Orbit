@@ -34,7 +34,7 @@ class Trips(Group):
     home_margin: float = number(1.15, 1, 10)  # a ship goes home when its energy falls to this multiple of the trip...
     home_spare: float = number(0.2, 0, 100, "energy")  # ...plus this
     retry: int = number(20, 1, TICKS, "ticks")  # before asking again for something that is not possible now
-    turn: float = number(95.0, 0, TICKS, "ticks")  # that each ship in the queue is expected to add to the wait
+    turn: float = number(95.0, 0, TICKS, "ticks")  # that each ship in the queue is expected to add to the wait, with two terminals
 
 
 @dataclass(frozen=True)
@@ -95,6 +95,7 @@ class Thresholds(Group):
     collector: float = number(0.3, 0.001, 1000)
     miner: float = number(0.6, 0.001, 1000)
     hauler: float = number(0.6, 0.001, 1000)
+    upgrade: float = number(0.25, 0.001, 1000)  # share of its cost that an upgrade gives back in 1000 ticks
     founder: float = number(4.0, 0.001, 1000)
 
 
@@ -119,8 +120,13 @@ class Station(Group):
     least_collector_stimulus: float = number(0.35, 0.001, 1)
     crowd: float = number(1.5, 0.01, 1000)  # ships in the queue that halve the wish for another one
     energy_short: float = number(0.3, 0, 1)  # how much the ships weigh while more energy leaves than arrives
+    # the next level of the station
+    upgrade_return: float = number(1.5, 0, 1000)  # an upgrade must give back this multiple of its cost before the ring is full
+    upgrade_pause: int = number(1500, 0, TICKS, "ticks")  # after one before the next
+    upgrade_life: int = number(4000, 1, TICKS, "ticks")  # as `goal_life`: it costs more than the ships
     # new stations: each one decides by itself, because it pays by itself
-    founding_queue: float = number(2.5, 0, 1000)  # ships in its queue, smoothed, from which it thinks of another station
+    founding_queue: float = number(2.5, 0, 1000)  # ships in its queue, smoothed, from which it thinks of another station...
+    # ...unless stations can upgrade: then it does so when it has reached the last level
     founding_slots: int = number(20, 0, 10_000)  # with fewer free slots in the ring, a new station would come too late
     founding_pause: int = number(3000, 0, TICKS, "ticks")  # after a founding before the next one, to see what changes
     founding_life: int = number(4000, 1, TICKS, "ticks")  # as `goal_life`: a founder costs more than the others

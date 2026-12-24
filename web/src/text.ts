@@ -15,6 +15,7 @@ export function noticeText(n: Notice, init: Init | null, { t, number, bodyName, 
     case "impact": return t.events.impact(tick, ship, bodyName(n.data.body));
     case "exchange": return t.events.exchange(tick, ship, shipName(init?.ships[n.data.other]?.hull ?? "", n.data.other));
     case "founded": return t.events.founded(tick, bodyName(n.data.body));
+    case "upgraded": return t.events.upgraded(tick, bodyName(n.data.body), number(n.data.level));
     case "left_world": case "derelict": return t.events[n.kind](tick, ship);
     default: return "";
   }
@@ -59,7 +60,7 @@ export function contentText(c: Content, init: Init, { t, number, percent, bodyNa
     }
   }
   if ("predicate" in c) {
-    return c.predicate === "need" ? t.contents.need(bodyName(c.station), percent(c.metal), percent(c.silicate), number(c.queue))
+    return c.predicate === "need" ? t.contents.need(bodyName(c.station), percent(c.metal), percent(c.silicate), number(c.queue), number(c.terminals))
       : t.contents.siteReport(number(c.sites.length));
   }
   switch (c.concept) {

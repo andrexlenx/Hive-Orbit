@@ -69,10 +69,13 @@ def test_crowded_space_without_contacts_between_ships(world_scale):
     assert len(contacts) <= 3 and all(x.data["speed"] < 1.0 for x in contacts)
 
 
-@pytest.mark.parametrize(("name", "seed"), [("base", 1), ("planetary", 2)])
-def test_forty_ships_are_served_without_blocks(name, seed):
+@pytest.mark.parametrize(("name", "seed", "level"), [("base", 1, 1), ("planetary", 2, 1), ("base", 1, 2), ("planetary", 2, 3)])
+def test_forty_ships_are_served_without_blocks(name, seed, level):
     e, rng = engine(name), np.random.default_rng(seed)
     station = e.bodies.index["MegaStation"]
+    assert all(e.upgrade(station) for _ in range(level - 1))
+    terminals = range(len(e.harbors[station].terminals))
+    assert len(terminals) == 2 * level
     ids, served, waiting = [], {}, []
     for rock in rng.permutation(asteroids(e))[:40].tolist():
         i = e.add_parked_ship("hauler", rock, rng.uniform(0, 6))
@@ -89,15 +92,15 @@ def test_forty_ships_are_served_without_blocks(name, seed):
             elif i not in served and e.ships.body[i] != station:
                 e.go_to(i, station, 0.8)
         for i in [i for i in waiting if i in e.queue(station)]:
-            if e.dock(i, 0) or e.dock(i, 1):
+            if any(e.dock(i, k) for k in terminals):
                 waiting.remove(i)
         for x in e.step():
-            assert x.kind in ("arrival", "docking", "contact")
+            assert x.kind in ("arrival", "docking", "contact", "upgraded")
             if x.kind == "arrival" and e.ships.body[x.ship] == station:
                 waiting.append(x.ship)
             if x.kind == "docking":
                 served[x.ship] = e.tick
-        assert (e.ships.status == ShipStatus.DOCKED).sum() <= 2
+        assert (e.ships.status == ShipStatus.DOCKED).sum() <= len(terminals)
         assert closest_pair(e) > 1.29
 
 

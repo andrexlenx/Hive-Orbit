@@ -54,7 +54,7 @@ class Terminals:
         return urgent + r.action.cargo.amount / hull.capacity + (s.tick - r.tick) / b.waiting_scale
 
     def step(self) -> None:
-        """Assign the free terminals."""
+        """Assign the free terminals, unless the station is closed."""
         s = self.station
         for terminal, holder in enumerate(s.harbor.terminals.tolist()):
             if holder >= 0:
@@ -67,7 +67,7 @@ class Terminals:
                 s.reply(current.request.message, Performative.FAILURE, Because(Reason.LATE))
                 del self.assigned[terminal]
             self.queue = [r for r in self.queue if s.harbor.slot_of(r.ship) is not None]
-            if self.queue:
+            if self.queue and not s.upgrading.closed:
                 chosen = max(self.queue, key=self.priority)
                 self.queue.remove(chosen)
                 self.assigned[terminal] = Assignment(chosen, s.tick + s.behaviour.station.assignment_life)

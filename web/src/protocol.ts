@@ -1,6 +1,6 @@
 // Messages exchanged with hive_orbit/server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 12;
+export const PROTOCOL_VERSION = 13;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -11,6 +11,7 @@ export interface Body {
   name: string;
   kind: BodyKind;
   radius: number;
+  level: number | null; // of a station, from 1 to 3
   keepOutRadius: number;
   parent: number; // -1 = none
   color: string | null;
@@ -100,10 +101,11 @@ export type StatRow = [
 ];
 export interface Stats { type: "stats"; first: number; rows: StatRow[] } // first: how many rows come before these
 
-/** What a MegaStation owns, the hull it wants to build next, and the one under construction with how far it is (0-1). */
+/** What a MegaStation owns, what it wants to build next, and what is in its bays with how far it is (0-1). Those are
+ * hulls, or "upgrade" for its next level. `refit` is how far it is with changing shape, if it is closed to do so. */
 export interface Station {
   body: number; metal: number; silicate: number; energy: number; goal: string | null;
-  building: string | null; progress: number;
+  works: [what: string, progress: number][]; refit: number | null;
 }
 
 export interface Snapshot {
@@ -130,7 +132,7 @@ export type Content =
   | { action: "dock"; station: string; cargo: Cargo; energy: number }
   | { action: "found"; station: string; place: string }
   | { action: "fill-arc"; station: string; first: number; slots: number; built: number }
-  | { predicate: "need"; station: string; metal: number; silicate: number; queue: number; tick: number }
+  | { predicate: "need"; station: string; metal: number; silicate: number; queue: number; terminals: number; tick: number }
   | { predicate: "site-report"; sites: unknown[] }
   | { concept: "terminal"; number: number }
   | { concept: "offer"; arrival: number; cargo: number; energy: number }
@@ -143,6 +145,7 @@ export interface Beacon { type: "beacon"; body: number; grade: number; remaining
 export type WorldEvent = { type: "event"; tick: number; ship: number } & (
   | { kind: "impact"; data: { body: string } }
   | { kind: "arrival" | "docking" | "built" | "founded"; data: { body: string } }
+  | { kind: "upgraded"; data: { body: string; level: number } } // no ship: -1
   | { kind: "installed"; data: { slot: number } }
   | { kind: "opened"; data: Record<string, never> }
   | { kind: "meeting" | "partner_left"; data: { other: number } }

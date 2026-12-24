@@ -32,7 +32,7 @@ from hive_orbit.simulation import HiveOrbit
 
 CARGO = Cargo(0.5, 1.0)
 CONTENTS = [
-    CARGO, Need("MegaStation", 0.2, 0.9, 3, 50), SiteReport((Site("AST-001", 0.7, 0.9, 1.5, 40), Site("AST-002", 0.1, 1.0, 0.0, 7))),
+    CARGO, Need("MegaStation", 0.2, 0.9, 3, 2, 50), SiteReport((Site("AST-001", 0.7, 0.9, 1.5, 40), Site("AST-002", 0.1, 1.0, 0.0, 7))),
     PickUp("AST-001", CARGO, 0.004, 2.5), Rescue("hauler-3", (1.0, 2.0), (0.1, -0.2), CARGO, 0.1),
     Dock("MegaStation", CARGO, 3.0), Terminal(1), FillArc("MegaStation", 118, 6, 2), Offer(340, 1.5, 2.0), Because(Reason.BUSY),
 ]

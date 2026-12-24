@@ -96,10 +96,13 @@ function aboutBody(id: number, world: World, frame: Frame, ring: RingState | nul
   const rows: About["rows"] = [], title = bodyName(b.name), station = frame.stations.find((s) => s.body === id);
   if (station) {
     const count = (status: number) => number(frame.ships.filter((s) => s.parkedAt === id && s.status === status).length);
-    rows.push([t.metal, number(station.metal, 1)], [t.silicate, number(station.silicate, 1)], [t.storedEnergy, number(station.energy, 1)],
+    const level = b.level ?? 1, next = t.levelShort(number(level + 1));
+    const what = (x: string) => (x === "upgrade" ? next : t.hulls[x] ?? x);
+    rows.push([t.level, number(level)], [t.metal, number(station.metal, 1)], [t.silicate, number(station.silicate, 1)], [t.storedEnergy, number(station.energy, 1)],
       [t.waitingShips, count(SHIP_STATUS.parked)], [t.dockedShips, count(SHIP_STATUS.docked)]);
-    if (station.building) rows.push([t.building, `${t.hulls[station.building] ?? station.building}, ${percent(station.progress)}`]);
-    if (station.goal) rows.push([t.nextShip, t.hulls[station.goal] ?? station.goal]);
+    if (station.works.length) rows.push([t.building, station.works.map(([x, done], k) => <div key={k}>{what(x)}, {percent(done)}</div>)]);
+    if (station.refit !== null) rows.push([t.refit, `${next}, ${percent(station.refit)}`]);
+    else if (station.goal) rows.push([t.nextShip, what(station.goal)]);
     if (ring) rows.push([t.collectorsBuilt, number(ring.slots.filter((s) => s?.[1] === id).length)]);
     return { title, icon: "station", rows, bars: [] };
   }

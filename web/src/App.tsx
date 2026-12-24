@@ -15,7 +15,7 @@ import { TopBar, type View } from "./ui/TopBar.tsx";
 import { World } from "./world.ts";
 
 /** Events worth a notice: the others are routine. */
-const NEWS = new Set<WorldEvent["kind"]>(["impact", "left_world", "derelict", "exchange", "founded"]);
+const NEWS = new Set<WorldEvent["kind"]>(["impact", "left_world", "derelict", "exchange", "founded", "upgraded"]);
 const NOTICE_MS = 12_000;
 
 export function App() {

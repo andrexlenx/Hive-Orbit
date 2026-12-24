@@ -55,6 +55,7 @@ REPORTERS = {
     "energy": _stored(lambda w: w.energy),
     "recharged": _stored(lambda w: w.recharged),
     "stations": lambda m: len(m.stations),
+    "upgrades": lambda m: sum(s.upgrading.level - 1 for s in m.stations.values()),
     "miners": _hull("miner"),
     "haulers": _hull("hauler"),
     "exploring": _in_state(State.EXPLORING),
@@ -77,12 +78,12 @@ REPORTERS = {
 
 # One row for each station, every time that the others are measured. `waited` adds up the length
 # of the queue at every tick: the difference between two rows gives the mean in between.
-STATION_COLUMNS = ("tick", "station", "waited", "energy", "metal", "silicate", "miners", "haulers", "collectors")
+STATION_COLUMNS = ("tick", "station", "level", "waited", "energy", "metal", "silicate", "miners", "haulers", "collectors")
 
 
 def measure_station(s: Station) -> dict[str, float | str]:
     (metal, silicate), built = s.warehouse.stock.tolist(), s.production.built
-    return {"tick": s.tick, "station": s.name, "waited": s.terminals.waited, "energy": s.warehouse.energy, "metal": metal,
+    return {"tick": s.tick, "station": s.name, "level": s.upgrading.level, "waited": s.terminals.waited, "energy": s.warehouse.energy, "metal": metal,
             "silicate": silicate, "miners": built["miner"], "haulers": built["hauler"],
             "collectors": built["collector"]}
 

@@ -66,7 +66,7 @@ Inside `agents/`:
 | `agent` | what all agents have in common |
 | `messages/` | `acl`, `ontology`: FIPA-ACL messages, and what they can be about. `network`: short-range radio, and the bridges between the stations. `contract_net`: who calls for proposals and chooses one |
 | `ships/` | `ship`: what all ships have in common. `miner`, `hauler`, `collector`, `founder` |
-| `stations/` | `station`: the MegaStation. `terminals`: who docks next. `production`: what it builds. `founding`: new stations. `arcs`: how the stations share the Dyson ring |
+| `stations/` | `station`: the MegaStation. `terminals`: who docks next. `production`: what it builds. `upgrading`: its levels. `founding`: new stations. `arcs`: how the stations share the Dyson ring |
 
 Inside `simulation/`, `model` is the Mesa model, `environment` holds deposits, beacons and warehouses, `energy` is how the stations divide what the ring gathers, and `metrics` is what is measured.
 
@@ -96,7 +96,7 @@ At each tick the messages of the last one are delivered, all agents perceive the
 | --- | --- |
 | Miner | explores or goes back to a site it knows, with a probability that grows with the richest one it knows. It digs, calls a Hauler before its hold is full, and leaves when the site is poor in comparison with the others it knows |
 | Hauler | waits where it has heard of cargo, answers the calls with an offer or a reason to refuse, and helps the ships without energy when it is worth it: it takes their cargo or, if its own hold is full, hands over part of it and goes on collecting |
-| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship. A long queue holds back new ships, and the energy for a collector comes before the recharges. A ship takes `stations.build_time` ticks, 40, and the next one can start as soon as it has left the bay. With the other stations it agrees on the arc of the ring for its next collector |
+| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship. A long queue holds back new ships, and the energy for a collector comes before the recharges. A ship takes `stations.build_time` ticks, 40, and the next one can start as soon as it has left the bay. It can also save for its next level. With the other stations it agrees on the arc of the ring for its next collector |
 | Collector | chooses a slot, better if beside other collectors, and stays there. With more than one station, it chooses in the arc that they have agreed on |
 | Founder | goes to the place that its station has told it, and opens into a new station |
 
@@ -107,7 +107,7 @@ What they say follows four FIPA standards: ACL messages ([SC00061G](http://www.f
 | transport of cargo, rescue | `cfp`, then `propose` or `refuse`, then `accept-proposal` or `reject-proposal`, then `inform` or `failure`; `cancel` if it is no longer needed |
 | a terminal at the station | `request`, `agree`, then `inform` with the terminal, or `failure` |
 | an arc of the ring, between stations | `propose`, then `accept-proposal` or `reject-proposal`, then `inform` when the collector has left; `cancel` if the station gives up |
-| news | `inform`: what the station needs and how long its queue is, the sites known by the ships that wait there, and which station is founding another |
+| news | `inform`: what the station needs, how long its queue is and how many terminals it has, the sites known by the ships that wait there, and which station is founding another |
 
 Agents also talk without messages, as ants do: a Miner writes how rich its site is on a beacon, which stays there for whoever passes by. A message only reaches those within `ships.communication_radius`, one tick later, and the sender does not know who has heard it. Only the stations have bridges that reach each other from any distance.
 
@@ -115,11 +115,28 @@ Rich deposits are rare (`asteroids.rarity`), so it pays to share the news about 
 
 On the map a line joins those who are talking. The panel of the messages shows the latest ones, or those of the ship or station you select, and its menu filters them by type.
 
+## Levels of a station
+
+A MegaStation starts at level 1 and can reach level 3. It decides by itself, and pays with what it owns.
+
+| Level | Terminals | Bays | Material from a unit of ore | Cost: metal, silicate, energy |
+| --- | --- | --- | --- | --- |
+| 1 | 2 | 1 | 1 | |
+| 2 | 4 | 2 | 1.25 | 8, 8, 15 |
+| 3 | 6 | 4 | 1.5 | 12, 12, 25 |
+
+- **Why**: an upgrade is an investment. The station knows how much ore has arrived lately, so it knows how much more material the better furnaces would make, and in how long they would pay for themselves. The shorter that time, the more often the upgrade wins over the ships that it could build: at 4,000 ticks its response is one half, as `behaviour.station.thresholds.upgrade` says.
+- **When not**: if the station lacks the energy, because while it saves for an upgrade it builds no collectors; if the ring has too few free slots for the material to be worth it; soon after another upgrade.
+- **How**: the parts take `stations.upgrade_time` ticks in a bay, while the rest of the station works. Then it closes: it calls no ship to its terminals and builds nothing, the last ships leave, and in `stations.refit_time` ticks it has its new shape.
+- **Then**: a ship can be built in each bay, and the news of the station say how many terminals it has, so the ships can tell how long its queue will take. At level 3 it starts to think of other stations.
+
+`--set stations.upgrading=false` keeps every station at level 1.
+
 ## More than one station
 
 The setup page, or `--stations`, sets how many MegaStations there are: up to four, in the places that the scenario lists under `more_stations`. They share the initial ships and stock, so more stations do not start richer.
 
-- **Ships** belong to no station. Each one goes where it expects to be served first: the time of the trip, plus the queue in the latest news it has.
+- **Ships** belong to no station. Each one goes where it expects to be served first: the time of the trip, plus the queue in the latest news it has, shared between the terminals.
 - **Energy** of the ring goes to all the stations in equal parts. Each one has its own warehouse for the rest.
 - **Slots**: before it builds a collector, a station proposes an arc of `behaviour.arcs.slots` slots to the others, who refuse if it overlaps with their own. If two propose the same slots in the same tick, the one that has built fewer collectors comes first, then the name decides. An arc is for one collector, because the ring turns faster than the stations and no part of it stays near any of them.
 - With one station there is nobody to agree with, and the collector chooses in the whole ring.
@@ -128,7 +145,7 @@ The setup page, or `--stations`, sets how many MegaStations there are: up to fou
 
 A station can found another during the simulation, up to `stations.most_stations`, four with the first ones. It decides by itself, because it pays by itself.
 
-- **When**: once its queue stays above `behaviour.station.founding_queue` ships, a founder competes with the other hulls it could build, and wins more often as the queue grows. It costs 12 of metal, 12 of silicate and 37 of energy in `base`, 20 of which are for the new station.
+- **When**: first it becomes as large as it can. Once it is at level 3, a founder competes with the ships it could build. Without upgrades, it does so when its queue stays above `behaviour.station.founding_queue` ships, and wins more often as the queue grows. It costs 12 of metal, 12 of silicate and 37 of energy in `base`, 20 of which are for the new station.
 - **Where**: on the inner edge of the asteroid belt, as far as possible from the other stations. Asteroids cross every orbit inside the belt. If a planet is too near to that edge, the place is on the other side of the planet. If nothing is free, as in a small world, no station is founded. The place is reserved as soon as the work starts, and the routes of the ships avoid it.
 - **How**: the founder goes there, opens in `stations.unfolding` ticks and becomes a station: on the map, the station grows around its core. Its warehouse is empty but for the energy it has brought, and from then on it is like the others.
 - **Who knows**: the other stations hear of it at once and wait `behaviour.station.founding_pause` ticks before they think of another one. Ships only learn of it from the news of its needs, which they pass on.
@@ -158,7 +175,7 @@ dig_rate: float = number(0.01, 0.0001, 1, "cargo/tick")
 | `asteroids` | how many they are, how large, what they are made of; how fast Miners dig and what it costs |
 | `ships` | mass, hold, thrust and battery of each hull; radio, transfer of energy, faults |
 | `ring` | the energy of the collectors |
-| `stations` | speed of the terminals, costs, building time, new stations |
+| `stations` | speed of the terminals, costs, building time, levels, new stations |
 | `behaviour` | how the agents decide: thresholds, margins, patience, contracts |
 | `fields` | how a parameter is declared and checked |
 | `worlds` | the files of `scenarios/` |
@@ -170,7 +187,7 @@ dig_rate: float = number(0.01, 0.0001, 1, "cargo/tick")
 
 ## Proportions
 
-Lengths are in units of 1,000 Orbit ship units: a Hauler is 1.22 long and the MegaStation about 5.5.
+Lengths are in units of 1,000 Orbit ship units: a Hauler is 1.22 long and the MegaStation about 5.5, or 7.1 at level 3.
 
 `world_scale` in a scenario enlarges everything except ships and stations: bodies, orbits, boundary and Dyson ring. With the default of 8, Earth has a radius of 32. Periods stay the same: masses, thrust and communication radius are scaled to match, so travel times and energy budgets do not change.
 
@@ -219,7 +236,7 @@ engine.exchange(hauler, miner, energy=0, cargo=1.5)  # raises a `transfer` event
 
 ## Docking
 
-A ship sent to a station stops in its waiting area, which has 48 places in three rings. From there it asks for one of the two terminals:
+A ship sent to a station stops in its waiting area, which has 48 places in three rings. From there it asks for one of the terminals:
 
 ```python
 engine.queue(station)           # waiting ships that can be called now
@@ -228,6 +245,8 @@ engine.go_to(ship, asteroid, pace=0.4)  # a docked ship leaves through its own l
 ```
 
 The engine does not decide who goes first: it only grants a free place to the first ship that asks. Lanes are reserved, and the station powers the ships on them, so a ship out of energy never blocks the others.
+
+The places of each level are in `docking.LEVELS`, in the same scale as the drawings. `engine.upgrade(station)` goes to the next one, when nobody is at a terminal or in a bay (event `upgraded`). A ship that is not in front of one of the four free lanes reaches the nearest one along the inner circle.
 
 One more station can open during the simulation. Its place is kept from the moment it is added, and only a founder goes there:
 

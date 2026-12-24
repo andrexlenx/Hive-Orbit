@@ -187,10 +187,12 @@ class Planning:
             if slot is not None and np.any(harbor.slots[slot[0], slot[1] + 1:] != docking.FREE):
                 return None  # another ship waits behind this one
             outside = self.planner.berth_distance(here, s.radius[ship])
-            out = docking.way_out(s.offset[ship], outside, GUIDED_PACE * max_acc)
+            place = harbor.place_of(ship)
+            out = docking.way_out(s.offset[ship], place, outside, GUIDED_PACE * max_acc)
             legs.append(self.planner.absolute(out, here, tick))
-            if harbor.bay == ship and not self.lane_clear(ship, here, legs[0].pos):
-                return None  # the lane of the bay crosses the inner circle
+            shared = ship in harbor.bays or (place is not None and harbor.level > 1)
+            if shared and not self.lane_clear(ship, here, legs[0].pos):
+                return None  # others may be on the inner circle, or on the same lane
         if legs:
             p, v, tick = legs[0].pos[-1], legs[0].vel[-1], tick + legs[0].duration
         beside = np.array(list(w.berths(here, w.company(ship)).values())).reshape(-1, 2) if resting else None

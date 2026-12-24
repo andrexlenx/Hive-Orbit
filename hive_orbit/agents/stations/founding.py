@@ -28,6 +28,16 @@ class Founding:
                 and not any(ship < 0 or ship in s.model.ships for ship in env.founders.values())
                 and (bool(env.founders) or s.engine.find_place() is not None))
 
+    def stimulus(self) -> float:
+        """A station first becomes as large as it can, then it thinks of others. Where stations have no levels,
+        it thinks of them while its queue is long."""
+        s, b, crowd = self.station, self.station.behaviour.station, self.station.terminals.crowd
+        if s.settings.stations.upgrading:
+            wish = b.thresholds.founder if s.upgrading.complete else 0.0
+        else:
+            wish = crowd if crowd >= b.founding_queue else 0.0
+        return wish if wish > 0 and self.possible() else 0.0
+
     def keep_place(self) -> int:
         """Choose where the new station will be, and tell the others. If a founder was lost on its
         way, its place is still free."""

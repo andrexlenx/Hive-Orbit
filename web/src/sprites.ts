@@ -36,7 +36,8 @@ interface Folding extends Part {
 // the legs reach the rock first, then the drill comes out; the other way round to leave
 const LEGS = { out: [0, 0.5] as Stretch }, DRILL = { out: [0.5, 1] as Stretch }; // LEGS_OUT in hive_orbit/physics/flight/motion.py
 
-const STATION: Drawing = { file: "MegaStation", size: 1140 };
+/** By level. They have the same scale, so the higher ones reach further than the radius of the body. */
+const STATIONS: Drawing[] = ["MegaStation", "MegaStation2", "MegaStation3"].map((file) => ({ file, size: 1140 }));
 /** Canvas units in one unit of the world. */
 const SHIP_SCALE = 1000, STATION_SCALE = 380;
 /** Half the width of the core, in canvas units: the one of a founder grows into the one of the station. */
@@ -57,7 +58,7 @@ const SHIPS: Record<string, Drawing> = {
     // these do not move: they are here to stay under the wings
     { part: "thruster-bow-port" }, { part: "thruster-bow-starboard" },
   ] },
-  founder: { file: "Founder", size: 1220, remove: ["exhaust", "jets"], becomes: STATION, folding: [
+  founder: { file: "Founder", size: 1220, remove: ["exhaust", "jets"], becomes: STATIONS[0]!, folding: [
     ...["fore-port", "aft-port", "fore-starboard", "aft-starboard"].map((side) => ({ part: `arm-${side}`, above: true, out: OPENING.arms })),
     // from the nearest to the core, which covers the others
     ...[1, 2, 3].flatMap((n) => ["fore-port", "aft-port", "fore-starboard", "aft-starboard"]
@@ -79,7 +80,7 @@ function drawingOf(b: Body): Drawing | null {
     case "star": return { file: "Sun", size: 400 };
     case "moon": return { file: "Moon", size: 400 };
     case "planet": return PLANETS.has(b.name) ? { file: b.name, size: b.name === "Saturn" ? 250 : 400 } : null;
-    case "station": return STATION;
+    case "station": return STATIONS[(b.level ?? 1) - 1] ?? null;
     case "asteroid": return ASTEROIDS[b.spectralClass ?? "C"]!;
     case "site": return null;
   }

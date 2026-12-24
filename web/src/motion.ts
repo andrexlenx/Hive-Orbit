@@ -111,15 +111,30 @@ const drill: Moving[] = [
 ];
 
 /** Robots 1 and 3 hang from the upper wall of the yard, the others stand on the lower one. */
-const robot = (n: number): Moving[] => {
-  const side = n % 2 ? -1 : 1, late = 900 * n, arm = `robot-${n}-arm`, forearm = `robot-${n}-forearm`;
+const robot = (n: number, at: string): Moving[] => {
+  const side = n % 2 ? -1 : 1, late = 900 * n, arm = `robot-${n}-arm${at}`, forearm = `robot-${n}-forearm${at}`;
   return [
     { parts: [arm], pose: ({ time }) => ({ turn: side * 0.24 * swing(time + late, 5200) }) },
     { parts: [forearm], inside: arm, pose: ({ time }) => ({ turn: -side * 0.42 * swing(time + late, 3700) }) },
-    { parts: [`robot-${n}-torch`], inside: forearm, pose: ({ time }) => ({ alpha: flicker(time + late, 420) }) },
+    { parts: [`robot-${n}-torch${at}`], inside: forearm, pose: ({ time }) => ({ alpha: flicker(time + late, 420) }) },
   ];
 };
 const crane = (part: string, k: number): Moving => ({ parts: [part], pose: ({ time }) => ({ x: 55 * swing(time + 2600 * k, 9000) }) });
+
+/** A construction bay and a foundry. `at` is where they are, at the end of the names of their parts. */
+const yard = (at: string): Moving[] => [
+  ...["up-1", "up-2", "down-1", "down-2"].map((n, k) => crane(`crane-${n}${at}`, k)),
+  ...chase([`departure-lane${at}`], 3, 1600), ...[1, 2, 3, 4].flatMap((n) => robot(n, at)),
+];
+const foundry = (at: string): Moving[] => [
+  ...[1, 2, 3].flatMap((n) => [pulse([`crucible-${n}-glow${at}`], 2400, 0.6), spin(`crucible-${n}-ring${at}`, 20_000)]),
+  pulse([`furnace-glow${at}`], 2400, 0.6), spin(`furnace-ring${at}`, 20_000),
+];
+const station = (dish: string, yards: string[], foundries: string[], more: Moving[] = []): Moving[] => [
+  pulse(["radiator-*"], 4200, 0.4), spin(dish, 12_000), ...more, ...yards.flatMap(yard), ...foundries.flatMap(foundry),
+  pulse(["docking-port-glow-*"], 1500, 0.35), ...chase(["docking-lights-*"], 3, 1500),
+  pulse(["core-glow"], 2600, 0.5), spin("core-ring", 14_000), ...lights(["light-*"], 2),
+];
 
 const halo = pulse(["glow"], 5000, 0.72, { below: true });
 
@@ -137,15 +152,9 @@ export const MOTIONS: Record<string, Moving[]> = {
       ...chase([`${wing}-glints`], 3, 2600, { inside: wing }), ...lights([`light-${wing}`], 1, { inside: wing }),
     ]),
   ],
-  MegaStation: [
-    pulse(["radiator-*-glow"], 4200, 0.4), spin("comms-dish", 12_000),
-    ...["crane-up-1", "crane-up-2", "crane-down-1", "crane-down-2"].map(crane),
-    ...chase(["departure-lane"], 3, 1600), ...[1, 2, 3, 4].flatMap(robot),
-    ...[1, 2, 3].flatMap((n) => [pulse([`crucible-${n}-glow`], 2400, 0.6), spin(`crucible-${n}-ring`, 20_000)]),
-    pulse(["ingot-*"], 3600, 0.4), pulse(["furnace-glow"], 2400, 0.6), spin("furnace-ring", 20_000),
-    pulse(["docking-port-glow-*"], 1500, 0.35), ...chase(["docking-lights-*"], 3, 1500),
-    pulse(["core-glow"], 2600, 0.5), spin("core-ring", 14_000), ...lights(["light-*"], 2),
-  ],
+  MegaStation: station("comms-dish", [""], [""], [pulse(["ingot-*"], 3600, 0.4)]),
+  MegaStation2: station("comms-dish-left", ["-left", "-right"], [""]),
+  MegaStation3: station("comms-dish", ["-up-left", "-down-left", "-up-right", "-down-right"], ["-left", "-right"], [spin("habitat-ring", 60_000)]),
   Sun: [
     halo, spin("corona", 90_000, { below: true }),
     { parts: ["prominence"], below: true, pose: ({ time }) => ({ size: 1.06 - 0.06 * Math.cos((TURN * time) / 6000), alpha: wave(time, 6000, 0.75) }) },

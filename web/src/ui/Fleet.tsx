@@ -19,7 +19,7 @@ export function Fleet({ world, frame, ring, selection, open, onOpen, onSelect, o
   const [expanded, setExpanded] = useState<Record<Group, boolean>>({ station: true, founder: false, miner: false, hauler: false, collector: false });
   const { init } = world, stations = stationBodies(init);
   const items: Record<Group, Item[]> = { station: [], founder: [], miner: [], hauler: [], collector: [] };
-  stations.forEach((id, k) => items.station.push({ key: `body ${id}`, type: "body", id, name: bodyName(init.bodies[id]!.name), note: "", color: STATION_COLOR[k] }));
+  stations.forEach((id, k) => items.station.push({ key: `body ${id}`, type: "body", id, name: bodyName(init.bodies[id]!.name), note: t.levelShort(number(init.bodies[id]!.level ?? 1)), color: STATION_COLOR[k] }));
   const slots = new Map(ring?.slots.flatMap((s, k) => (s ? [[s[0], { slot: k, builder: s[1] }]] : [])));
   for (const s of frame.ships) {
     const hull = init.ships[s.id]?.hull;

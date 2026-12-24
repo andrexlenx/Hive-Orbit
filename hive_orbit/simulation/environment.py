@@ -24,7 +24,7 @@ class Warehouse:
     def __init__(self, stock: NDArray[np.float64], energy: float) -> None:
         self.stock, self.energy = stock, energy
         self.saved = 0.0  # part of the energy that the station keeps for what it builds
-        self.delivered = np.zeros(len(MATERIALS))
+        self.delivered = np.zeros(len(MATERIALS))  # ore, before the furnaces
         self.received = 0.0  # energy from the ring so far
         self.recharged = 0.0  # energy given to the ships so far
 
@@ -128,8 +128,9 @@ class Environment:
             return False
         moved = self._on_board[ship] * (part / amount)
         self._add(ship, -moved)
-        warehouse = self.warehouses[int(self.engine.ships.body[ship])]
-        warehouse.stock += moved
+        station = int(self.engine.ships.body[ship])
+        warehouse = self.warehouses[station]
+        warehouse.stock += moved * self.settings.stations.yields[self.engine.harbors[station].level - 1]
         warehouse.delivered += moved
         return True
 
