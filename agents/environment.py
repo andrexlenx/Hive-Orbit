@@ -42,6 +42,7 @@ class Environment:
         self._left = dict(self._initial)
         self.beacons: dict[int, Site] = {}  # by asteroid: they stay when the miner leaves
         self.updated: set[int] = set()  # beacons written in this tick
+        self.mined = np.zeros(len(MATERIALS))  # by everybody, so far
         self._on_board: dict[int, NDArray[np.float64]] = {}  # materials in the hold, by ship
         self.stations = list(engine.harbors)
         n = len(self.stations)  # they share the initial stock: more stations do not start richer
@@ -79,7 +80,9 @@ class Environment:
             return 0.0
         self._left[a] -= ore
         metal = self.spectral_class(a).metal
-        self._add(ship, ore * np.array([metal, 1 - metal]))
+        materials = ore * np.array([metal, 1 - metal])
+        self.mined += materials
+        self._add(ship, materials)
         return ore
 
     def exchange(self, ship: int, other: int, energy: float, cargo: float) -> bool:

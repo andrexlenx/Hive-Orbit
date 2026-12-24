@@ -15,6 +15,7 @@ from .ship import State
 
 if TYPE_CHECKING:
     from .model import HiveOrbit
+    from .station import Station
 
 
 def _in_state(*states: State):
@@ -44,6 +45,10 @@ REPORTERS = {
     "power": lambda m: m.engine.power(),
     "collectors": _status(ShipStatus.INSTALLED),
     "delivered": _stored(lambda w: float(w.delivered.sum())),
+    "delivered_metal": _stored(lambda w: float(w.delivered[0])),
+    "delivered_silicate": _stored(lambda w: float(w.delivered[1])),
+    "mined_metal": lambda m: float(m.environment.mined[0]),
+    "mined_silicate": lambda m: float(m.environment.mined[1]),
     "metal": _stored(lambda w: float(w.stock[0])),
     "silicate": _stored(lambda w: float(w.stock[1])),
     "energy": _stored(lambda w: w.energy),
@@ -68,5 +73,17 @@ REPORTERS = {
 }
 
 
+# One row for each station, every time that the others are measured. `waited` adds up the length
+# of the queue at every tick: the difference between two rows gives the mean in between.
+STATION_COLUMNS = ("tick", "station", "waited", "energy", "metal", "silicate", "miners", "haulers", "collectors")
+
+
+def measure_station(s: Station) -> dict[str, float | str]:
+    metal, silicate = s.warehouse.stock.tolist()
+    return {"tick": s.tick, "station": s.name, "waited": s.waited, "energy": s.warehouse.energy, "metal": metal,
+            "silicate": silicate, "miners": s.built["miner"], "haulers": s.built["hauler"],
+            "collectors": s.built["collector"]}
+
+
 def collector_of_metrics() -> DataCollector:
-    return DataCollector(model_reporters=REPORTERS)
+    return DataCollector(model_reporters=REPORTERS, tables={"stations": STATION_COLUMNS})

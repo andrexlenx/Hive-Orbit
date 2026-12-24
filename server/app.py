@@ -13,16 +13,18 @@ from typing import Any
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
-from .session import InvalidCommand, Session
+from .lobby import Lobby
+from .session import InvalidCommand
 
 SNAPSHOT_INTERVAL = 0.1  # seconds between two snapshots
 WEB_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
 log = logging.getLogger("uvicorn.error")
 
 
-def create_app(session: Session | None = None) -> FastAPI:
-    session = session or Session()
+def create_app(lobby: Lobby | None = None) -> FastAPI:
+    lobby = lobby or Lobby()
     clients: set[WebSocket] = set()
+    turn = asyncio.Lock()  # what a new client receives must not miss, or mix with, what goes to all
 
     async def broadcast(messages: list[dict[str, Any]]) -> None:
         for m in messages:
@@ -36,8 +38,9 @@ def create_app(session: Session | None = None) -> FastAPI:
     async def loop() -> None:
         due = time.monotonic()
         while True:
-            if clients:  # the world stands still while nobody is connected
-                await broadcast(session.advance())
+            async with turn:
+                if clients:  # the world stands still while nobody is connected
+                    await broadcast(lobby.advance())
             due = max(due + SNAPSHOT_INTERVAL, time.monotonic())
             await asyncio.sleep(due - time.monotonic())
 
@@ -57,13 +60,16 @@ def create_app(session: Session | None = None) -> FastAPI:
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:
         await websocket.accept()
-        for message in session.hello():
-            await websocket.send_json(message)
-        clients.add(websocket)
         try:
+            async with turn:
+                for message in lobby.hello():
+                    await websocket.send_json(message)
+                clients.add(websocket)
             while True:
                 try:
-                    await broadcast(session.command(json.loads(await websocket.receive_text())))
+                    command = json.loads(await websocket.receive_text())
+                    async with turn:
+                        await broadcast(lobby.command(command))
                 except json.JSONDecodeError:
                     await websocket.send_json({"type": "error", "code": "invalid_command"})
                 except InvalidCommand as error:

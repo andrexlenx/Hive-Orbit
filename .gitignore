@@ -1,3 +1,6 @@
+# Scenarios saved from the setup page
+/saves/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

@@ -14,7 +14,7 @@ export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[]; harv
 /** A message and when it reached the browser, in ms: the map shows it for a moment. */
 export interface Heard extends Sent { at: number }
 
-const MESSAGES_KEPT = 300;
+const MESSAGES_KEPT = 2000;
 
 /** Keeps the last two snapshots and rebuilds the world between them. */
 export class World {

@@ -1,6 +1,6 @@
 // Messages exchanged with server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -25,10 +25,32 @@ export interface Ring { parent: number; radius: number; slotCount: number; n: nu
 
 export interface ShipInfo { id: number; hull: string; radius: number }
 
+/** The initial parameters of a simulation. A saved scenario, and a file, hold nothing else. */
+export interface Setup {
+  name: string; // empty = the one of the world
+  world: string; seed: number; worldScale: number;
+  stations: number; ships: { miner: number; hauler: number }; // shared by all the stations, like the stock
+  stock: { metal: number; silicate: number; energy: number };
+  slots: number; // of the Dyson ring
+}
+
+/** A scenario file of the server, and the values that it allows. Lengths are at world scale 1. */
+export interface WorldInfo {
+  defaults: Setup;
+  minWorldScale: number; maxStations: number; shipsPerStation: number;
+  ringRadius: number; slotPitch: number; minSlots: number; // pitch: between two slots side by side, at any scale
+  bodies: { name: string; kind: BodyKind; radius: number; parent: string | null; color: string | null; orbit: Omit<Orbit, "n"> | null }[];
+  belts: { a: [number, number]; radius: [number, number]; count: number; classes: Record<SpectralClass, number> }[];
+}
+
+export interface Save { id: string; setup: Setup }
+
+/** The setup page: no simulation is under way. */
+export interface SetupPage { type: "setup"; protocol: number; setup: Setup; worlds: WorldInfo[]; saves: Save[] }
+export interface Saves { type: "saves"; saves: Save[] }
+
 export interface Init {
-  type: "init"; protocol: number; scenario: string; scenarios: string[];
-  speeds: number[]; seed: number; worldScale: number; minWorldScale: number; boundary: number;
-  stations: number; maxStations: number; // how many there are, and how many the scenario has room for
+  type: "init"; protocol: number; setup: Setup; speeds: number[]; boundary: number;
   bodies: Body[]; ring: Ring | null;
   ships: ShipInfo[];
   shipFields: string[];
@@ -54,6 +76,25 @@ export interface Route {
   type: "route"; ship: number; target: number; partner: number; ringSlot: number;
   arrival: number; points: [number, number, number][];
 }
+
+/** Who holds each slot of the ring: the collector, the body of the station that built it (-1 = unknown)
+ * and the tick of its arrival (-1 = on its way). Then the arcs that the stations have reserved for
+ * their next collector: station, first slot, how many slots. */
+export interface RingState {
+  type: "ring"; slots: ([ship: number, builder: number, installed: number] | null)[];
+  arcs: [station: number, first: number, slots: number][];
+}
+
+/** Of a station: `waited` adds up the length of its queue at every tick, the last three are the ships built so far. */
+export type StationRow = [
+  waited: number, energy: number, metal: number, silicate: number, miners: number, haulers: number, collectors: number,
+];
+/** Statistics at a tick. Stations come in the order of the bodies. */
+export type StatRow = [
+  tick: number, power: number, harvested: number, miners: number, haulers: number, collectors: number,
+  minedMetal: number, minedSilicate: number, deliveredMetal: number, deliveredSilicate: number, stations: StationRow[],
+];
+export interface Stats { type: "stats"; first: number; rows: StatRow[] } // first: how many rows come before these
 
 /** What a MegaStation owns, and the hull it wants to build next. */
 export interface Station { body: number; metal: number; silicate: number; energy: number; goal: string | null }
@@ -101,13 +142,18 @@ export type WorldEvent = { type: "event"; tick: number; ship: number } & (
   | { kind: "contact"; data: { speed: number; body?: string; other?: number } }
   | { kind: "left_world" | "braking" | "derelict"; data: Record<string, never> }
 );
-export type ErrorCode = "invalid_command" | "unknown_scenario" | "invalid_seed" | "invalid_world_scale" | "invalid_stations";
+export type ErrorCode =
+  | "invalid_command" | "unknown_scenario" | "invalid_name" | "invalid_seed" | "invalid_world_scale" | "invalid_stations"
+  | "invalid_ships" | "invalid_stock" | "invalid_slots";
 export interface ServerError { type: "error"; code: ErrorCode }
 /** A ship built after `init`. */
 export type NewShip = { type: "ship" } & ShipInfo;
-export type Message = Init | NewShip | Snapshot | Route | WorldEvent | Sent | Beacon | ServerError;
+export type Message =
+  | SetupPage | Saves | Init | RingState | Stats | NewShip | Snapshot | Route | WorldEvent | Sent | Beacon | ServerError;
 
 export type Command =
   | { command: "pause"; value: boolean }
   | { command: "speed"; value: number }
-  | { command: "restart"; scenario?: string; seed?: number; worldScale?: number; stations?: number };
+  | { command: "start" | "save"; setup: Setup }
+  | { command: "delete"; id: string }
+  | { command: "exit" };

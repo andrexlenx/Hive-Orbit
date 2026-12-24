@@ -1,6 +1,7 @@
 // To add a language: create <code>.ts exporting a `Messages` object and list it here.
 // The language menu appears by itself once there are two.
 
+import { createContext, useContext } from "react";
 import { en, type Messages } from "./en.ts";
 
 export const locales: Record<string, Messages> = { en };
@@ -12,6 +13,8 @@ export interface I18n {
   t: Messages;
   number: (x: number, digits?: number) => string;
   percent: (x: number) => string;
+  /** Of a simulation or a scenario: without a name of its own, it has the one of its world. */
+  setupName: (setup: { name: string; world: string }) => string;
   bodyName: (name: string) => string;
   shipName: (hull: string, id: number) => string;
   /** Of an agent, from the name it uses in the messages: "miner-3", or the name of a station. */
@@ -30,6 +33,7 @@ export function createI18n(locale: string): I18n {
       minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: "always",
     }),
     percent: (x) => x.toLocaleString(code, { style: "percent" }),
+    setupName: ({ name, world }) => name || (t.worlds[world]?.name ?? world),
     bodyName,
     shipName,
     agentName: (agent) => {
@@ -38,6 +42,9 @@ export function createI18n(locale: string): I18n {
     },
   };
 }
+
+export const I18nContext = createContext<I18n>(createI18n(FALLBACK));
+export const useI18n = (): I18n => useContext(I18nContext);
 
 /** The saved language, or the first one of the browser that is available. */
 export function initialLocale(): string {

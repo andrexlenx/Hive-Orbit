@@ -14,15 +14,19 @@ from agents import HiveOrbit
 from agents.acl import Message
 from agents.rules import load_rules
 from agents.station import Station
-from physics import Trip
-from physics.scenario import InvalidStations, WorldScaleTooSmall, list_scenarios
+from physics import Event, Trip
 
-PROTOCOL_VERSION = 9
+from .setup import Setup, default_setup
+
+PROTOCOL_VERSION = 10
 SPEEDS = (0.5, 1, 5, 20, 50)  # ticks per snapshot: below 1, some snapshots are skipped
-WORLD_SCALE_RANGE = (0.5, 100.0)
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner",
                "state")
 ROUTE_POINTS = 48
+# Of the statistics, one row at a time: these, then the columns of each station
+HISTORY = ("tick", "power", "harvested", "miners", "haulers", "collectors", "mined_metal", "mined_silicate",
+           "delivered_metal", "delivered_silicate")
+STATION_HISTORY = ("waited", "energy", "metal", "silicate", "miners", "haulers", "collectors")
 
 
 class InvalidCommand(ValueError):
@@ -34,23 +38,22 @@ class InvalidCommand(ValueError):
 
 
 class Session:
-    def __init__(self, scenario: str = "base", seed: int = 1, world_scale: float | None = None,
-                 fault_rate: float = 0.0, stations: int = 1) -> None:
-        self.fault_rate = fault_rate
+    def __init__(self, setup: Setup | None = None, fault_rate: float = 0.0) -> None:
+        self.setup = s = setup or default_setup()
         self.paused = False
         self.speed: float = 1
         self._due = 0.0  # part of a tick already waited for
-        self._start(scenario, seed, world_scale, stations)
-
-    def _start(self, scenario: str, seed: int, world_scale: float | None, stations: int) -> None:
-        rules = load_rules(scenario, fault_rate=self.fault_rate)
-        self.model = HiveOrbit(scenario, seed, world_scale, rules, stations)
+        rules = load_rules(s.world, fault_rate=fault_rate, stock=s.stock)
+        self.model = HiveOrbit(s.world, s.seed, s.world_scale, rules, s.stations, s.ships, s.slots)
         self.engine = self.model.engine
-        self.seed = seed
+        self._builders: dict[int, int] = {}  # the station that built each collector
+        self._installed: dict[int, int] = {}  # tick at which each collector has reached its slot
+        self._ring = self.ring()  # the last one sent
+        self._sent = self._measures()  # rows of the statistics that the clients have
 
     def hello(self) -> list[dict[str, Any]]:
         """What a client needs to draw the world from scratch."""
-        return [self.init(), self.snapshot(), *(self.route(t) for t in self.engine.trips.values()),
+        return [self.init(), self.snapshot(), self.ring(), self.stats(0), *(self.route(t) for t in self.engine.trips.values()),
                 *(self.beacon(a) for a in self.model.environment.beacons)]
 
     def init(self) -> dict[str, Any]:
@@ -77,10 +80,7 @@ class Session:
             ring = {"parent": e.ring.parent, "radius": s.ring.radius, "slotCount": s.ring.slot_count,
                     "n": e.ring.rate}
         return {
-            "type": "init", "protocol": PROTOCOL_VERSION, "scenario": s.id,
-            "scenarios": list_scenarios(), "speeds": SPEEDS, "seed": self.seed,
-            "worldScale": s.world_scale, "minWorldScale": s.min_world_scale,
-            "stations": len(e.harbors), "maxStations": s.max_stations,
+            "type": "init", "protocol": PROTOCOL_VERSION, "setup": self.setup.to_dict(), "speeds": SPEEDS,
             "boundary": s.boundary, "bodies": bodies, "ring": ring,
             "ships": [self.ship(i) for i in range(len(e.ships))],
             "shipFields": SHIP_FIELDS,
@@ -114,6 +114,27 @@ class Session:
         return {"body": s.body, "metal": round(float(metal), 3), "silicate": round(float(silicate), 3),
                 "energy": round(s.warehouse.energy, 3), "goal": s.goal}
 
+    def ring(self) -> dict[str, Any]:
+        """Who holds each slot, as [collector, station that built it, tick of arrival or -1], and
+        the arcs that the stations have agreed on, as [station, first slot, slots]."""
+        slots = [None if ship < 0 else [ship, self._builders.get(ship, -1), self._installed.get(ship, -1)]
+                 for ship in self.engine.ring.slots.tolist()] if self.engine.ring else []
+        arcs = [[s.body, s.arcs.arc.first, s.arcs.arc.slots] for s in self.model.stations.values() if s.arcs.agreed]
+        return {"type": "ring", "slots": slots, "arcs": arcs}
+
+    def stats(self, first: int) -> dict[str, Any]:
+        """The statistics from a row on: HISTORY, then STATION_HISTORY for each station."""
+        whole, of_station, n = self.model.metrics.model_vars, self.model.metrics.tables["stations"], len(self.model.stations)
+        rows = [
+            [*(round(whole[k][i], 4) for k in HISTORY),
+             [[round(of_station[k][j], 3) for k in STATION_HISTORY] for j in range(i * n, (i + 1) * n)]]
+            for i in range(first, self._measures())
+        ]
+        return {"type": "stats", "first": first, "rows": rows}
+
+    def _measures(self) -> int:
+        return len(self.model.metrics.model_vars["tick"])
+
     def message(self, m: Message, tick: int) -> dict[str, Any]:
         """A message between two agents, with the names of the FIPA standard."""
         return {"type": "message", "tick": tick, "message": m.to_dict()}
@@ -145,6 +166,7 @@ class Session:
             tick = self.engine.tick
             self.model.step()
             events = self.model.events
+            self._follow_collectors(events)
             messages += [{"type": "ship", **self.ship(e.ship)} for e in events if e.kind == "built"]
             messages += [
                 {"type": "event", "tick": e.tick, "kind": e.kind, "ship": e.ship, "data": e.data}
@@ -154,7 +176,21 @@ class Session:
             messages += [self.route(t) for t in self.engine.trips.values() if t.start == tick]
             messages += [self.beacon(a) for a in sorted(self.model.environment.updated)]
             messages += [self.message(m, tick) for m in self.model.delivered]
+        ring = self.ring()
+        if ring != self._ring:
+            self._ring = ring
+            messages.append(ring)
+        if self._measures() > self._sent:
+            messages.append(self.stats(self._sent))
+            self._sent = self._measures()
         return [*messages, self.snapshot()]
+
+    def _follow_collectors(self, events: list[Event]) -> None:
+        for e in events:
+            if e.kind == "built" and self.engine.ships.hull[e.ship] == "collector":
+                self._builders[e.ship] = self.engine.bodies.index[e.data["body"]]
+            elif e.kind == "installed":
+                self._installed[e.ship] = e.tick
 
     def command(self, d: Any) -> list[dict[str, Any]]:
         """Run a command from the browser and return the messages for all clients."""
@@ -165,32 +201,6 @@ class Session:
                 self.paused = d["value"]
             case "speed" if d.get("value") in SPEEDS:
                 self.speed, self._due = SPEEDS[SPEEDS.index(d["value"])], 0.0
-            case "restart":
-                self._restart(d)
-                return self.hello()
             case _:
                 raise InvalidCommand("invalid_command")
         return [self.snapshot()]
-
-    def _restart(self, d: dict[str, Any]) -> None:
-        """Omitted options keep their value; a new scenario starts at its own world scale and
-        with one station."""
-        current = self.engine.scenario
-        scenario, seed = d.get("scenario", current.id), d.get("seed", self.seed)
-        scale = d.get("worldScale", current.world_scale if scenario == current.id else None)
-        stations = d.get("stations", len(self.engine.harbors) if scenario == current.id else 1)
-        if scenario not in list_scenarios():
-            raise InvalidCommand("unknown_scenario")
-        if type(seed) is not int or not 0 <= seed < 2**32:
-            raise InvalidCommand("invalid_seed")
-        low, high = WORLD_SCALE_RANGE
-        if scale is not None and (type(scale) not in (int, float) or not low <= scale <= high):
-            raise InvalidCommand("invalid_world_scale")
-        if type(stations) is not int:
-            raise InvalidCommand("invalid_stations")
-        try:
-            self._start(scenario, seed, scale, stations)
-        except WorldScaleTooSmall as error:
-            raise InvalidCommand("invalid_world_scale") from error
-        except InvalidStations as error:
-            raise InvalidCommand("invalid_stations") from error

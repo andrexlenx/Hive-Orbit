@@ -21,7 +21,7 @@ python -m server
 
 The first run takes a few seconds more: Numba compiles the heaviest loops of the engine and keeps the result.
 
-Then open http://localhost:8000. Use `--scenario planetary` to start with planets and moons, `--stations 3` to have three MegaStations instead of one, and `--fault-rate 0.0003` to break a battery now and then, so that there are derelicts to recover.
+Then open http://localhost:8000, set up a simulation and start it. `--scenario`, `--stations`, `--world-scale` and `--seed` change what the setup page shows first. `--fault-rate 0.0003` breaks a battery now and then, so that there are derelicts to recover.
 
 To work on the interface, keep `python -m server` running and start `npm --prefix web run dev`.
 
@@ -32,8 +32,9 @@ To work on the interface, keep `python -m server` running and start `npm --prefi
 | `physics/` | the engine: celestial bodies, orbits, gravity, ships, guidance, docking, traffic, Dyson ring. Depends only on numpy and Numba |
 | `agents/` | the agents, in Mesa, their messages and the experiments |
 | `scenarios/` | the worlds, in JSON |
-| `server/` | FastAPI and WebSocket |
-| `web/` | map in PixiJS, panels in React |
+| `server/` | FastAPI and WebSocket: the setup page, the saved scenarios, the simulation under way |
+| `saves/` | the scenarios saved from the browser, not in the repository |
+| `web/` | map in PixiJS, pages and panels in React |
 | `web/src/i18n/` | texts of the interface |
 | `web/src/art/` | drawings of ships, stations and celestial bodies, in SVG |
 | `art/` | scripts that make the drawings, and [how to animate them](art/README.md) |
@@ -69,6 +70,22 @@ Inside `agents/`:
 
 `python -m tests.trace_engine` prints a fingerprint of some whole simulations: a refactoring must not change it.
 
+## In the browser
+
+The setup page comes first. It chooses the world, the initial fleet and resources, the world scale, the seed and how many slots the Dyson ring has.
+
+- **Scenarios**: "Save scenario" keeps the parameters on the server, in `saves/`. "Export file" and "Load from file" move them to another computer. They hold the initial parameters, not a simulation under way.
+- **Ships**: each station has room for 40 at the start.
+- **Slots**: from 12 to as many as stand side by side, which depends on the world scale: 120 at 1× in `base`, 960 at 8×.
+
+Then the simulation has three views. The server runs one simulation at a time: all the browsers see the same one, and "Exit", under the gear, ends it.
+
+| View | What it shows |
+| --- | --- |
+| Map | the world, with the fleet by kind and the messages between the agents. Both panels close. A click on a ship, a station or an asteroid opens a window about it, and the pin keeps that window open |
+| Statistics | charts and tables over the ticks. Of the simulation: energy, ships, ore mined, collectors. Of each station: queue, stock, ships built |
+| Dyson ring | the ring, still. Each slot has the colour of the station that built its collector: lit if the collector is there, dark if it is on its way or the slot is reserved |
+
 ## Agents
 
 At each tick the messages of the last one are delivered, all agents perceive the same instant, then they act in random order, and at last the engine moves the ships. Nobody gives orders, and nobody sees the whole.
@@ -93,11 +110,11 @@ Agents also talk without messages, as ants do: a Miner writes how rich its site 
 
 Rich deposits are rare (`rarity`), so it pays to share the news about them.
 
-On the map a line joins those who are talking. The panel of the messages shows the latest ones, or those of the ship or station you select.
+On the map a line joins those who are talking. The panel of the messages shows the latest ones, or those of the ship or station you select, and its menu filters them by type.
 
 ## More than one station
 
-`--stations`, or the menu in the browser, sets how many MegaStations there are: up to four, in the places that the scenario lists under `more_stations`. They share the initial ships and stock, so more stations do not start richer.
+The setup page, or `--stations`, sets how many MegaStations there are: up to four, in the places that the scenario lists under `more_stations`. They share the initial ships and stock, so more stations do not start richer.
 
 - **Ships** belong to no station. Each one goes where it expects to be served first: the time of the trip, plus the queue in the latest news it has.
 - **Energy** of the ring goes to all the stations in equal parts. Each one has its own warehouse for the rest.
@@ -122,7 +139,7 @@ Lengths are in units of 1,000 Orbit ship units: a Hauler is 1.22 long and the Me
 
 Ships need room to queue at the station, so a scenario can set `min_world_scale`: 6 for `planetary`, where the station orbits Earth.
 
-To try other values, use the "World scale" menu in the browser or `python -m server --world-scale 16`.
+To try other values, use the setup page or `python -m server --world-scale 16`.
 
 ## Sending a ship somewhere
 
@@ -233,7 +250,7 @@ Bodies follow analytic orbits and do not disturb each other. Ships feel the grav
 
 ## Adding a language
 
-The server sends codes, never sentences: every text lives in `web/src/i18n/`. Copy `en.ts` to a new file, translate it, and add it to `locales` in `index.ts`. TypeScript reports missing keys, and the language menu appears once there are two languages.
+The server sends codes, never sentences: every text lives in `web/src/i18n/`. Copy `en.ts` to a new file, translate it, and add it to `locales` in `index.ts`. TypeScript reports missing keys, and the language menu appears once there are two languages, on the setup page and under the gear.
 
 ## Tests
 
