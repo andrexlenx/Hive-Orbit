@@ -15,6 +15,8 @@ from hive_orbit.physics.space.orbits import Vectors
 from hive_orbit.settings import Settings
 from hive_orbit.settings.asteroids import MATERIALS, SpectralClass
 
+from .energy import equal_parts
+
 
 class Warehouse:
     """What a station owns."""
@@ -52,6 +54,7 @@ class Environment:
         self.stations = list(engine.harbors)
         self.first_stations = tuple(self.stations)  # everybody knows these: news of the others has to spread
         self.founders: dict[int, int] = {}  # by site of a station that is not there yet, -1 until it is built
+        self.builders: dict[int, int] = {}  # the station that built each collector
         n = len(self.stations)  # they share the initial stock: more stations do not start richer
         self.warehouses = {
             b: Warehouse(np.array([float(stock[m]) / n for m in MATERIALS]), float(stock["energy"]) / n)
@@ -143,10 +146,10 @@ class Environment:
     # ----------------------------------------------------------------------------------------
 
     def collect(self, energy: float) -> None:
-        """The energy of the ring reaches the stations, in equal parts."""
-        for warehouse in self.warehouses.values():
-            warehouse.energy += energy / len(self.warehouses)
-            warehouse.received += energy / len(self.warehouses)
+        """The energy that the ring has gathered in a tick reaches the stations."""
+        for station, part in equal_parts(self, energy).items():
+            self.warehouses[station].energy += part
+            self.warehouses[station].received += part
 
     def _add(self, ship: int, materials: NDArray[np.float64]) -> None:
         self._on_board[ship] = np.maximum(self._on_board.get(ship, np.zeros(len(MATERIALS))) + materials, 0.0)

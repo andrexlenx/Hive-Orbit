@@ -66,9 +66,9 @@ Inside `agents/`:
 | `agent` | what all agents have in common |
 | `messages/` | `acl`, `ontology`: FIPA-ACL messages, and what they can be about. `network`: short-range radio, and the bridges between the stations. `contract_net`: who calls for proposals and chooses one |
 | `ships/` | `ship`: what all ships have in common. `miner`, `hauler`, `collector`, `founder` |
-| `stations/` | `station`: the MegaStation. `arcs`: how the stations share the Dyson ring |
+| `stations/` | `station`: the MegaStation. `terminals`: who docks next. `production`: what it builds. `founding`: new stations. `arcs`: how the stations share the Dyson ring |
 
-Inside `simulation/`, `model` is the Mesa model, `environment` holds deposits, beacons and warehouses, and `metrics` is what is measured.
+Inside `simulation/`, `model` is the Mesa model, `environment` holds deposits, beacons and warehouses, `energy` is how the stations divide what the ring gathers, and `metrics` is what is measured.
 
 `python -m tests.trace_engine` prints a fingerprint of some whole simulations: a refactoring must not change it.
 
