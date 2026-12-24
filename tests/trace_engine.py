@@ -64,7 +64,7 @@ def follow(model: HiveOrbit, ticks: int) -> Trace:
         trace.step()
         trace.add([m.to_dict() for m in model.delivered])
         for s in model.stations.values():
-            trace.add(s.warehouse.stock.tolist(), s.warehouse.energy, s.goal, len(s.queue))
+            trace.add(s.warehouse.stock.tolist(), s.warehouse.energy, s.production.goal, len(s.terminals.queue))
     return trace
 
 
@@ -77,7 +77,7 @@ def stations(name: str, seed: int) -> Trace:
     """Two rich stations that share the ring. The first one starts by founding a third."""
     stock = {"metal": 60.0, "silicate": 120.0, "energy": 400.0}
     model = HiveOrbit(name, seed, stations=2, stock=stock)
-    next(iter(model.stations.values())).goal = "founder"
+    next(iter(model.stations.values())).production.goal = "founder"
     return follow(model, 3500)
 
 

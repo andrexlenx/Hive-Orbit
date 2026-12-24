@@ -30,7 +30,7 @@ def alone(monkeypatch, stations=1, changes=None):
 
 
 def want(station, hull):
-    station.goal, station.goal_since = hull, station.tick
+    station.production.goal, station.production.goal_since = hull, station.tick
 
 
 def founder_of(model):
@@ -55,15 +55,15 @@ def test_a_ship_takes_its_time_and_the_next_one_starts_when_it_has_left(monkeypa
     bay = FREE
     work = None
     for _ in range(400):
-        if station.goal is None or station.goal == "founder":
+        if station.production.goal is None or station.production.goal == "founder":
             want(station, "hauler")
         model.step()
         built += [e.tick for e in model.events if e.kind == "built"]
-        if station.work is not None and station.work is not work:
+        if station.production.work is not None and station.production.work is not work:
             started.append(model.engine.tick - 1)
         if bay != FREE and station.harbor.bay == FREE:
             left.append(model.engine.tick - 1)
-        bay, work = station.harbor.bay, station.work
+        bay, work = station.harbor.bay, station.production.work
     assert len(built) >= 3 and model.settings.stations.build_time == 40
     assert [b - s for s, b in zip(started, built, strict=False)] == [40] * len(built)
     assert all(0 <= s - gone <= 1 for gone, s in zip(left, started[1:], strict=False))
@@ -74,10 +74,10 @@ def test_materials_and_energy_are_spent_when_the_work_starts(monkeypatch):
     station, = model.stations.values()
     before = station.warehouse.stock.copy()
     want(station, "miner")
-    step_until(model, lambda: station.work is not None, 3)
+    step_until(model, lambda: station.production.work is not None, 3)
     product = model.settings.stations.costs["miner"]
     assert before - station.warehouse.stock == pytest.approx([product.metal, product.silicate])
-    assert not model.ships and station.progress < 0.1
+    assert not model.ships and station.production.progress < 0.1
 
 
 # --- the place -----------------------------------------------------------------------------------
@@ -118,12 +118,12 @@ def test_a_station_founds_another_by_itself_and_pays_for_it(monkeypatch):
     first, = model.stations.values()
     want(first, "founder")
     before = first.warehouse.energy
-    step_until(model, lambda: first.work is not None, 3)
+    step_until(model, lambda: first.production.work is not None, 3)
     first.warehouse.energy, energy = 0.0, first.warehouse.energy  # it builds nothing else
     product = model.settings.stations.costs["founder"]
     assert first.warehouse.stock == pytest.approx([50 - product.metal, 50 - product.silicate])
     assert before - energy >= product.energy + model.settings.stations.founding_energy
-    site = first.work.site
+    site = first.production.work.site
     assert model.engine.bodies.bodies[site].kind == "site"
 
     step_until(model, lambda: founder_of(model) is not None, 60)
@@ -144,26 +144,26 @@ def test_a_station_founds_another_by_itself_and_pays_for_it(monkeypatch):
 def test_a_station_thinks_of_it_only_when_its_queue_is_long(monkeypatch):
     model = alone(monkeypatch)
     station, = model.stations.values()
-    station.crowd = model.settings.behaviour.station.founding_queue - 0.1
-    assert "founder" not in station.responses()
-    station.crowd = model.settings.behaviour.station.founding_queue
-    assert station.responses()["founder"] > 0
+    station.terminals.crowd = model.settings.behaviour.station.founding_queue - 0.1
+    assert "founder" not in station.production.responses()
+    station.terminals.crowd = model.settings.behaviour.station.founding_queue
+    assert station.production.responses()["founder"] > 0
     station.settings = load_settings("base", {"stations.founding": False})
-    assert "founder" not in station.responses()
+    assert "founder" not in station.production.responses()
 
 
 def test_there_are_never_more_than_four(monkeypatch):
     model = alone(monkeypatch, stations=4)
     for s in model.stations.values():
-        s.crowd = 10.0
-        assert not s._can_found()
+        s.terminals.crowd = 10.0
+        assert not s.founding.possible()
 
 
 def test_the_others_hear_of_it_and_wait(monkeypatch):
     model = alone(monkeypatch, stations=2)
     first, second = model.stations.values()
     want(first, "founder")
-    step_until(model, lambda: first.work is not None, 3)
+    step_until(model, lambda: first.production.work is not None, 3)
     quiet(model, first)
     want(second, "founder")
     heard = []
@@ -171,7 +171,7 @@ def test_the_others_hear_of_it_and_wait(monkeypatch):
         model.step()
         heard += [m for m in model.delivered if m.sender == first.name and isinstance(decode(m.content), Found)]
     assert [m.receivers for m in heard] == [(second.name,)]
-    assert second.goal is None and not second._can_found()
+    assert second.production.goal is None and not second.founding.possible()
 
 
 def test_the_place_of_a_lost_founder_is_used_again(monkeypatch):
@@ -182,10 +182,10 @@ def test_the_place_of_a_lost_founder_is_used_again(monkeypatch):
     site, founder = next(iter(model.environment.founders.items()))
     n = len(model.engine.bodies)
     model.ships.pop(founder).remove()  # as when a ship leaves the world
-    assert not station._can_found()  # too soon
-    station.last_founding = -model.settings.behaviour.station.founding_pause
-    assert station._can_found()
-    assert station._keep_place() == site and len(model.engine.bodies) == n
+    assert not station.founding.possible()  # too soon
+    station.founding.last = -model.settings.behaviour.station.founding_pause
+    assert station.founding.possible()
+    assert station.founding.keep_place() == site and len(model.engine.bodies) == n
 
 
 def test_ships_go_to_a_new_station_only_after_news_of_it(monkeypatch):

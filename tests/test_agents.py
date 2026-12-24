@@ -25,7 +25,7 @@ from hive_orbit.agents.messages.ontology import (
     decode,
 )
 from hive_orbit.agents.ships.ship import State
-from hive_orbit.agents.stations.station import Request
+from hive_orbit.agents.stations.terminals import Request
 from hive_orbit.physics import load_scenario
 from hive_orbit.settings import load_settings
 from hive_orbit.simulation import HiveOrbit
@@ -252,29 +252,29 @@ def test_calls_for_help_that_nobody_accepts_grow_apart(model):
 
 def test_a_long_queue_holds_back_new_ships(model):
     station = the_station(model)
-    before = station.responses()
-    station.crowd = 10.0
-    after = station.responses()
+    before = station.production.responses()
+    station.terminals.crowd = 10.0
+    after = station.production.responses()
     assert after["collector"] == before["collector"] > 0
     assert after["miner"] < before["miner"] / 10 and after["hauler"] < before["hauler"] / 10
 
 
 def test_nothing_is_built_once_the_ring_is_complete(model):
     model.engine.ring.slots[:] = 0
-    assert not any(the_station(model).responses().values())
+    assert not any(the_station(model).production.responses().values())
 
 
 def test_the_energy_for_a_collector_comes_before_the_recharges(model):
     env, station = model.environment, the_station(model)
     warehouse = station.warehouse
     docked = model.engine.build(station.body, "hauler", energy=1.0)
-    warehouse.energy, station.goal = 1.0, "collector"
+    warehouse.energy, station.production.goal = 1.0, "collector"
     model.engine.world.tick = model.settings.behaviour.station.first_build
-    station._build()
+    station.production.step()
     env.recharge(docked)
     assert model.engine.ships.energy[docked] == 1.0 and warehouse.energy == 1.0
     warehouse.stock[:] = 0.0  # without the materials there is nothing to save for
-    station._build()
+    station.production.step()
     env.recharge(docked)
     assert model.engine.ships.energy[docked] > 1.0
 
@@ -313,7 +313,7 @@ def test_the_station_serves_the_urgent_first():
     hull = station.engine.scenario.hulls[station.engine.ships.hull[5]]
     urgent, full, empty = request(0.1, 0.0, 0), request(3.0, hull.capacity, 0), request(3.0, 0.0, 0)
     patient = request(3.0, 0.0, 600)
-    assert sorted((empty, patient, full, urgent), key=station.priority) == [empty, full, patient, urgent]
+    assert sorted((empty, patient, full, urgent), key=station.terminals.priority) == [empty, full, patient, urgent]
 
 
 # --- the whole ------------------------------------------------------------------------------

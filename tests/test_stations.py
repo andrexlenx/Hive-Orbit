@@ -8,6 +8,7 @@ from hive_orbit.agents.messages.acl import Performative, Protocol
 from hive_orbit.agents.messages.ontology import FillArc, Need, decode
 from hive_orbit.agents.ships.ship import State
 from hive_orbit.agents.stations.arcs import Arcs
+from hive_orbit.agents.stations.production import Work
 from hive_orbit.physics import Engine, load_scenario
 from hive_orbit.physics.scenario import InvalidStations
 from hive_orbit.settings import list_scenarios
@@ -25,9 +26,9 @@ def ready_for_a_collector(model, *stations):
     """The next thing that they build is a collector, and they have all it takes."""
     model.engine.world.tick = max(model.engine.tick, model.settings.behaviour.station.first_build)
     for s in model.stations.values():
-        s.goal = None
+        s.production.goal = None
     for s in stations:
-        s.goal, s.goal_since = "collector", model.engine.tick
+        s.production.goal, s.production.goal_since = "collector", model.engine.tick
         s.warehouse.stock[:], s.warehouse.energy = 20.0, 100.0
 
 
@@ -35,7 +36,7 @@ def quiet(model, *but):
     """The others do not start to build by themselves."""
     for s in model.stations.values():
         if s not in but:
-            s._build = lambda: None
+            s.production.step = lambda: None
 
 
 def fill_ring(model, *free):
@@ -93,6 +94,15 @@ def test_the_energy_of_the_ring_is_shared_equally(model):
     before = [w.energy for w in model.environment.warehouses.values()]
     model.environment.collect(6.0)
     assert [w.energy - b for w, b in zip(model.environment.warehouses.values(), before)] == pytest.approx([2.0] * 3)
+
+
+def test_the_simulation_knows_who_built_each_collector(model):
+    first, second, _ = model.stations.values()
+    for s in (first, second):
+        s.production.work = Work("collector", 1.0, model.engine.tick)
+        s.production.step()
+    assert model.environment.builders == {0: first.body, 1: second.body}
+    assert [model.ships[i].hull for i in (0, 1)] == ["collector", "collector"]
 
 
 def test_a_ship_uses_the_warehouse_where_it_is_docked(model):

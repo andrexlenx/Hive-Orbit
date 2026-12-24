@@ -48,7 +48,6 @@ class Session:
         settings = load_settings(s.world, {"ships.fault_rate": fault_rate, **s.settings})
         self.model = HiveOrbit(s.world, s.seed, s.world_scale, settings, s.stations, s.ships, s.slots, s.stock)
         self.engine = self.model.engine
-        self._builders: dict[int, int] = {}  # the station that built each collector
         self._installed: dict[int, int] = {}  # tick at which each collector has reached its slot
         self._ring = self.ring()  # the last one sent
         self._bodies = [b.kind for b in self.engine.bodies.bodies]  # that the clients know
@@ -125,15 +124,17 @@ class Session:
                 "stations": [self.station(s) for s in self.model.stations.values()]}
 
     def station(self, s: Station) -> dict[str, Any]:
-        metal, silicate = s.warehouse.stock
+        (metal, silicate), production = s.warehouse.stock, s.production
         return {"body": s.body, "metal": round(float(metal), 3), "silicate": round(float(silicate), 3),
-                "energy": round(s.warehouse.energy, 3), "goal": s.goal,
-                "building": s.work and s.work.hull, "progress": round(s.progress, 3)}
+                "energy": round(s.warehouse.energy, 3), "goal": production.goal,
+                "building": production.work and production.work.hull,
+                "progress": round(production.progress, 3)}
 
     def ring(self) -> dict[str, Any]:
         """Who holds each slot, as [collector, station that built it, tick of arrival or -1], and
         the arcs that the stations have agreed on, as [station, first slot, slots]."""
-        slots = [None if ship < 0 else [ship, self._builders.get(ship, -1), self._installed.get(ship, -1)]
+        builders = self.model.environment.builders
+        slots = [None if ship < 0 else [ship, builders.get(ship, -1), self._installed.get(ship, -1)]
                  for ship in self.engine.ring.slots.tolist()] if self.engine.ring else []
         arcs = [[s.body, s.arcs.arc.first, s.arcs.arc.slots] for s in self.model.stations.values() if s.arcs.agreed]
         return {"type": "ring", "slots": slots, "arcs": arcs}
@@ -209,9 +210,7 @@ class Session:
 
     def _follow_collectors(self, events: list[Event]) -> None:
         for e in events:
-            if e.kind == "built" and self.engine.ships.hull[e.ship] == "collector":
-                self._builders[e.ship] = self.engine.bodies.index[e.data["body"]]
-            elif e.kind == "installed":
+            if e.kind == "installed":
                 self._installed[e.ship] = e.tick
 
     def command(self, d: Any) -> list[dict[str, Any]]:

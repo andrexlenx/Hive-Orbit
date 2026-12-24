@@ -81,10 +81,10 @@ STATION_COLUMNS = ("tick", "station", "waited", "energy", "metal", "silicate", "
 
 
 def measure_station(s: Station) -> dict[str, float | str]:
-    metal, silicate = s.warehouse.stock.tolist()
-    return {"tick": s.tick, "station": s.name, "waited": s.waited, "energy": s.warehouse.energy, "metal": metal,
-            "silicate": silicate, "miners": s.built["miner"], "haulers": s.built["hauler"],
-            "collectors": s.built["collector"]}
+    (metal, silicate), built = s.warehouse.stock.tolist(), s.production.built
+    return {"tick": s.tick, "station": s.name, "waited": s.terminals.waited, "energy": s.warehouse.energy, "metal": metal,
+            "silicate": silicate, "miners": built["miner"], "haulers": built["hauler"],
+            "collectors": built["collector"]}
 
 
 def collector_of_metrics() -> DataCollector:
