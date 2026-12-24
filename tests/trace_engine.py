@@ -16,7 +16,7 @@ import numpy as np
 
 from hive_orbit.physics import Engine, Event, load_scenario
 from hive_orbit.physics.ships import ShipStatus
-from hive_orbit.settings.rules import load_rules
+from hive_orbit.settings import load_settings
 from hive_orbit.simulation import HiveOrbit
 
 SHIP_ARRAYS = ("pos", "vel", "heading", "mass", "radius", "thrust", "status", "energy",
@@ -70,13 +70,13 @@ def follow(model: HiveOrbit, ticks: int) -> Trace:
 
 def agents(name: str, seed: int) -> Trace:
     """The world as the server runs it, with some faults, so that there are ships to recover."""
-    return follow(HiveOrbit(name, seed, rules=load_rules(name, fault_rate=0.001)), 3000)
+    return follow(HiveOrbit(name, seed, settings=load_settings(name, {"ships.fault_rate": 0.001})), 3000)
 
 
 def stations(name: str, seed: int) -> Trace:
     """Two rich stations that share the ring. The first one starts by founding a third."""
     stock = {"metal": 60.0, "silicate": 120.0, "energy": 400.0}
-    model = HiveOrbit(name, seed, rules=load_rules(name, stock=stock), stations=2)
+    model = HiveOrbit(name, seed, stations=2, stock=stock)
     next(iter(model.stations.values())).goal = "founder"
     return follow(model, 3500)
 

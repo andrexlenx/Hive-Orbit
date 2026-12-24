@@ -5,7 +5,7 @@ import { fileName, fit, limits, mostSlots, readSetup, sameSetup, writeSetup } fr
 
 const setup: Setup = {
   name: "Base", world: "base", seed: 1, worldScale: 8, stations: 2, ships: { miner: 10, hauler: 14 },
-  stock: { metal: 6, silicate: 10, energy: 150 }, slots: 120,
+  stock: { metal: 6, silicate: 10, energy: 150 }, slots: 120, settings: {},
 };
 const world: WorldInfo = {
   defaults: setup, minWorldScale: 1, maxStations: 4, shipsPerStation: 40, ringRadius: 16, slotPitch: (2 * Math.PI * 16) / 120, minSlots: 12,
@@ -31,6 +31,15 @@ test("a file gives back the setup that was written", () => {
   assert.deepEqual(readSetup(writeSetup(setup), [world]), setup);
   assert.ok(sameSetup(setup, readSetup(writeSetup(setup), [world])!));
   assert.ok(!sameSetup(setup, { ...setup, ships: { miner: 11, hauler: 14 } }));
+});
+
+test("the other parameters stay with the scenario, even if the page does not show them", () => {
+  const changed = { ...setup, settings: { "asteroids.count": 200, "behaviour.trips.paces": [0.5, 0.4, 0.3, 0.2] } };
+  assert.deepEqual(readSetup(writeSetup(changed), [world]), changed);
+  assert.deepEqual(fit(world, changed).settings, changed.settings);
+  assert.ok(sameSetup(changed, structuredClone(changed)) && !sameSetup(changed, setup) && !sameSetup(setup, changed));
+  const { settings: _, ...old } = setup;
+  assert.deepEqual(readSetup(JSON.stringify(old), [world]), setup);
 });
 
 test("other files are refused, and values out of range are brought back", () => {

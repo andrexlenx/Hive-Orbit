@@ -42,18 +42,19 @@ class Collector(ShipAgent):
             self.later()
 
     def _choose_slot(self) -> bool:
-        e, r = self.engine, self.rules
+        e, b = self.engine, self.behaviour
         free = e.ring.free()
         if self.arc is not None:
             free = [slot for slot in self.arc.covers(len(e.ring.slots)) if slot in free] or free
         if not free:
             return False
         neighbors = e.ring.neighbors(e.ring.slots >= 0)
-        weight = 1 + r.compactness * neighbors[free]
-        drawn = self.model.rng.choice(free, min(r.slots_compared, len(free)), replace=False, p=weight / weight.sum())
+        weight = 1 + b.collector.compactness * neighbors[free]
+        drawn = self.model.rng.choice(free, min(b.collector.slots_compared, len(free)), replace=False,
+                                      p=weight / weight.sum())
         trips = [(t, slot) for slot in drawn.tolist()
-                 if (t := e.estimate_slot(self.ship, slot, r.collector_pace)) is not None
-                 and t.energy * r.margin <= self.energy]
+                 if (t := e.estimate_slot(self.ship, slot, b.collector.pace)) is not None
+                 and t.energy * b.trips.margin <= self.energy]
         if not trips:
             return False
         trip, _ = max(trips, key=lambda x: (1 + neighbors[x[1]]) / x[0].energy)

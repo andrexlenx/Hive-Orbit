@@ -7,7 +7,7 @@ import argparse
 
 import uvicorn
 
-from hive_orbit.physics.scenario import list_scenarios
+from hive_orbit.settings import list_scenarios
 
 from .app import create_app
 from .lobby import Lobby

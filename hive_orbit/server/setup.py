@@ -5,18 +5,11 @@ Like all that goes to the browser, errors are codes: the keys of `errors` in web
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from hive_orbit.physics.scenario import (
-    LEAST_SLOTS,
-    SHIPS_PER_STATION,
-    SLOT_PITCH,
-    list_scenarios,
-    most_slots,
-    read_scenario,
-)
-from hive_orbit.settings.rules import load_rules
+from hive_orbit.physics.scenario import LEAST_SLOTS, SHIPS_PER_STATION, SLOT_PITCH, most_slots
+from hive_orbit.settings import InvalidSetting, differences, list_scenarios, load_settings, read_scenario
 
 WORLD_SCALE_RANGE = (0.5, 100.0)
 HULLS = ("miner", "hauler")
@@ -41,20 +34,21 @@ class Setup:
     ships: dict[str, int]  # by hull, shared by all the stations like the stock
     stock: dict[str, float]
     slots: int  # of the Dyson ring
+    settings: dict[str, Any] = field(default_factory=dict)  # what it changes in those of the world, by path
 
     def to_dict(self) -> dict[str, Any]:
         return {"name": self.name, "world": self.world, "seed": self.seed, "worldScale": self.world_scale,
-                "stations": self.stations, "ships": self.ships, "stock": self.stock, "slots": self.slots}
+                "stations": self.stations, "ships": self.ships, "stock": self.stock, "slots": self.slots,
+                "settings": self.settings}
 
 
 def default_setup(world: str = "base", **changes: Any) -> Setup:
     """The one written in the scenario file. Changes that are None are ignored."""
     d = read_scenario(world)
-    stock = load_rules(world).stock
     setup = Setup(
         name="", world=world, seed=1, world_scale=float(d["world_scale"]), stations=1,
         ships={h: sum(s["hull"] == h for s in d["ships"]) for h in HULLS},
-        stock={k: float(stock[k]) for k in STOCK}, slots=d["ring"]["slot_count"],
+        stock={k: float(d["stock"][k]) for k in STOCK}, slots=d["ring"]["slot_count"],
     )
     return replace(setup, **{k: v for k, v in changes.items() if v is not None})
 
@@ -84,13 +78,24 @@ def read_setup(d: Any) -> Setup:
         raise InvalidSetup("invalid_stock")
     if type(slots) is not int or not LEAST_SLOTS <= slots <= most_slots(file["ring"]["radius"] * scale):
         raise InvalidSetup("invalid_slots")
+    try:
+        settings = differences(load_settings(world, _settings(d)), load_settings(world))
+    except InvalidSetting as error:
+        raise InvalidSetup("invalid_settings") from error
     return Setup(name.strip(), world, seed, scale, stations, {h: ships[h] for h in HULLS},
-                 {k: stock[k] for k in STOCK}, slots)
+                 {k: stock[k] for k in STOCK}, slots, settings)
+
+
+def _settings(d: dict[str, Any]) -> dict[str, Any]:
+    settings = d.get("settings", {})  # scenarios saved before version 12 of the protocol have none
+    if not isinstance(settings, dict):
+        raise InvalidSetting("not an object")
+    return settings
 
 
 def describe_world(world: str) -> dict[str, Any]:
     """What the setup page needs to know of a scenario file. Lengths are at world scale 1."""
-    d = read_scenario(world)
+    d, asteroids = read_scenario(world), load_settings(world).asteroids
     return {
         "defaults": default_setup(world).to_dict(),
         "minWorldScale": max(d.get("min_world_scale", 0.0), WORLD_SCALE_RANGE[0]),
@@ -101,7 +106,10 @@ def describe_world(world: str) -> dict[str, Any]:
              "color": b.get("data", {}).get("color"), "orbit": {"e": 0, "omega": 0, "m0": 0, **b["orbit"]} if b.get("orbit") else None}
             for b in [*d["bodies"], *d.get("more_stations", [])]
         ],
-        "belts": [{"a": b["a"], "count": b["count"], "radius": b["radius"], "classes": b["classes"]} for b in d.get("belts", [])],
+        "belts": [
+            {"a": b["a"], "count": asteroids.count // len(d["belts"]),
+             "radius": [asteroids.smallest, asteroids.largest], "classes": {k: c.share for k, c in asteroids.classes.items()}} for b in d["belts"]
+        ],
     }
 
 

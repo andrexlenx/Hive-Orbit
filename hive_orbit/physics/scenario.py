@@ -1,6 +1,6 @@
-"""Scenario: everything that describes a world, read from a JSON file.
+"""Scenario: a world ready for the engine, from the places in its JSON file and the settings.
 
-The engine contains no radii, masses or body names. Adding a planet or a moon
+The engine contains no radii, masses or names of celestial bodies. Adding a planet or a moon
 means adding an entry to "bodies" with its "parent".
 
 World scale
@@ -9,20 +9,19 @@ Ships and stations have fixed sizes, taken from their artwork. "world_scale"
 enlarges everything else by a factor k, so k alone sets how small ships look.
 Lengths grow by k, mu by k^3 and accelerations by k. With these exponents every
 orbital period and every travel time in ticks stays the same, so changing k does
-not require retuning the scenario. Values in the file are written for k = 1.
+not require retuning the scenario. The file and the settings are written for k = 1.
 """
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field, replace
 from itertools import cycle
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-SCENARIO_DIR = Path(__file__).resolve().parents[2] / "scenarios"
+from hive_orbit.settings import Settings, load_settings, read_scenario
+from hive_orbit.settings.asteroids import Asteroids
 
 BODY_KINDS = ("star", "planet", "moon", "asteroid", "station", "site")  # site: where a station is about to be
 FIXED_SIZE_KINDS = ("station", "site")  # built objects: their radius ignores world_scale
@@ -99,15 +98,24 @@ class Body:
 class Hull:
     radius: float
     empty_mass: float
-    capacity: float
     thrust: float
     energy_capacity: float
+    capacity: float = 0.0
     collector: bool = False  # goes to a slot of the Dyson ring and stays there
     founder: bool = False  # goes to an empty place and becomes a station
     landing_height: float | None = None  # of its centre above the ground; None if it cannot land
 
     def scaled(self, k: float) -> Hull:
         return replace(self, thrust=self.thrust * k)
+
+
+# What the drawings decide, and settings cannot change
+SHAPES: dict[str, dict[str, Any]] = {
+    "miner": {"radius": 0.65, "landing_height": 0.55},
+    "hauler": {"radius": 0.65},
+    "collector": {"radius": 0.3, "collector": True},
+    "founder": {"radius": 0.65, "founder": True},
+}
 
 
 @dataclass(frozen=True)
@@ -128,15 +136,16 @@ class Ring:
 
 @dataclass(frozen=True)
 class Parameters:
+    """The settings that the engine uses while it runs. See hive_orbit/settings for each of them."""
+
     communication_radius: float
-    transfer_efficiency: float  # share of the energy given to a derelict that arrives
-    ship_value: float  # what a recovered ship is worth, in energy
-    energy_per_impulse: float = 1.0  # energy spent for each unit of mass times delta-v
-    sites_per_radius: float = 1.5  # drilling sites of an asteroid, for each unit of its radius
-    collector_power: float = 0.004  # energy gathered in a tick by an open collector with two neighbours
-    isolated_yield: float = 0.7  # share of it that a collector gathers without neighbours
-    opening_ticks: int = 120  # that a collector needs to open its panels
-    gear_ticks: int = 20  # that a miner needs to put out its legs and its drill
+    transfer_efficiency: float
+    energy_per_impulse: float
+    sites_per_radius: float
+    collector_power: float
+    isolated_yield: float
+    opening_ticks: int
+    gear_ticks: int
 
     def scaled(self, k: float) -> Parameters:
         # delta-v grows by k: dividing the unit cost keeps every energy budget unchanged
@@ -162,19 +171,17 @@ class Scenario:
     max_stations: int = 1  # places that it has for them
 
 
-def _belt(d: dict[str, Any], rng: np.random.Generator) -> list[Body]:
+def _belt(d: dict[str, Any], count: int, asteroids: Asteroids, rng: np.random.Generator) -> list[Body]:
     """Generate the asteroids of a belt. Radii follow a power law."""
-    count = int(d["count"])
     a0, a1 = d["a"]
-    r0, r1 = d["radius"]
+    r0, r1 = asteroids.smallest, asteroids.largest
     a = np.sqrt(rng.uniform(a0**2, a1**2, count))  # uniform density over the area
     e = rng.uniform(0, d.get("e_max", 0.0), count)
     omega, m0 = rng.uniform(0, 2 * np.pi, (2, count))
     u = rng.uniform(0, 1, count)
     radii = 1 / np.sqrt(1 / r0**2 + u * (1 / r1**2 - 1 / r0**2))
-    names = list(d["classes"])
-    weights = np.array([d["classes"][k] for k in names], float)
-    classes = rng.choice(names, count, p=weights / weights.sum())
+    weights = np.array([c.share for c in asteroids.classes.values()])
+    classes = rng.choice(list(asteroids.classes), count, p=weights / weights.sum())
     return [
         Body(
             name=f"{d['prefix']}-{i + 1:03d}",
@@ -217,8 +224,9 @@ def most_slots(radius: float) -> int:
 
 def build_scenario(
     id: str, d: dict[str, Any], rng: np.random.Generator, world_scale: float | None = None, stations: int = 1,
-    fleet: dict[str, int] | None = None, slots: int | None = None,
+    fleet: dict[str, int] | None = None, slots: int | None = None, settings: Settings | None = None,
 ) -> Scenario:
+    s = settings or Settings()
     k = float(d.get("world_scale", 1.0) if world_scale is None else world_scale)
     if not (np.isfinite(k) and k > 0):
         raise ValueError(f"world_scale must be positive: {k}")
@@ -237,8 +245,9 @@ def build_scenario(
         ships = _fleet(ships, names[0], fleet)
     if stations > 1:
         ships = _deal(ships, names)
-    for belt in d.get("belts", []):
-        bodies.extend(_belt(belt, rng))
+    belts = d["belts"]  # the same number of asteroids in each
+    for i, belt in enumerate(belts):
+        bodies.extend(_belt(belt, (s.asteroids.count + i) // len(belts), s.asteroids, rng))
     ring = Ring(**d["ring"]) if d.get("ring") else None
     if ring:
         ring = replace(ring, radius=ring.radius * k, slot_count=ring.slot_count if slots is None else slots)
@@ -250,38 +259,32 @@ def build_scenario(
         min_world_scale=smallest,
         boundary=float(d["boundary"]) * k,
         bodies=tuple(b.scaled(k) for b in bodies),
-        hulls={name: Hull(**h).scaled(k) for name, h in d["hulls"].items()},
-        parameters=Parameters(**d["parameters"]).scaled(k),
+        hulls={name: Hull(**shape, **vars(s.ships[name])).scaled(k) for name, shape in SHAPES.items()},
+        parameters=Parameters(
+            s.ships.communication_radius, s.ships.transfer_efficiency, s.ships.energy_per_impulse,
+            s.asteroids.sites_per_radius, s.ring.collector_power, s.ring.isolated_yield, s.ring.opening_ticks,
+            s.ships.gear_ticks,
+        ).scaled(k),
         ships=tuple(
             InitialShip(
-                s["hull"], s["parent"], Orbit(**s["orbit"]).scaled(k) if s.get("orbit") else None
+                ship["hull"], ship["parent"], Orbit(**ship["orbit"]).scaled(k) if ship.get("orbit") else None
             )
-            for s in ships
+            for ship in ships
         ),
         ring=ring,
         max_stations=1 + len(more),
     )
 
 
-def list_scenarios() -> list[str]:
-    return sorted(p.stem for p in SCENARIO_DIR.glob("*.json"))
-
-
-def read_scenario(id: str) -> dict[str, Any]:
-    """The content of scenarios/<id>.json. Only listed ids are accepted."""
-    if id not in list_scenarios():
-        raise ValueError(f"unknown scenario: {id!r}")
-    return json.loads((SCENARIO_DIR / f"{id}.json").read_text(encoding="utf-8"))
-
-
 def load_scenario(
     id: str, rng: np.random.Generator, world_scale: float | None = None, stations: int = 1,
-    fleet: dict[str, int] | None = None, slots: int | None = None,
+    fleet: dict[str, int] | None = None, slots: int | None = None, settings: Settings | None = None,
 ) -> Scenario:
-    """The world of scenarios/<id>.json.
+    """The world of scenarios/<id>.json, with its settings if no others are given.
 
     `world_scale` overrides the value in the file, and so do `fleet`, the number of ships of each
     kind, and `slots`, of the Dyson ring. `stations` is how many there are: after the first one
     they take the places listed in "more_stations".
     """
-    return build_scenario(id, read_scenario(id), rng, world_scale, stations, fleet, slots)
+    return build_scenario(
+        id, read_scenario(id), rng, world_scale, stations, fleet, slots, settings or load_settings(id))

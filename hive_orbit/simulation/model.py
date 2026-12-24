@@ -18,7 +18,7 @@ from hive_orbit.agents.stations.station import Station
 from hive_orbit.physics import Engine, Event, load_scenario
 from hive_orbit.physics.ships import ShipStatus
 from hive_orbit.physics.space.orbits import Vectors
-from hive_orbit.settings.rules import Rules, load_rules
+from hive_orbit.settings import Settings, load_settings, read_scenario
 
 from .environment import Environment
 from .metrics import collector_of_metrics, measure_station
@@ -29,18 +29,21 @@ METRICS_INTERVAL = 50
 class HiveOrbit(mesa.Model):
     """`seed` decides everything: the same one always gives the same simulation.
 
-    The other parameters override the scenario: see `load_scenario`."""
+    `settings` are the parameters, those of the scenario if not given. The others say how the simulation
+    starts, and override the scenario too: see `load_scenario`. All the stations share `stock`."""
 
     def __init__(
-        self, scenario: str = "base", seed: int = 1, world_scale: float | None = None, rules: Rules | None = None,
-        stations: int = 1, fleet: dict[str, int] | None = None, slots: int | None = None,
+        self, scenario: str = "base", seed: int = 1, world_scale: float | None = None,
+        settings: Settings | None = None, stations: int = 1, fleet: dict[str, int] | None = None,
+        slots: int | None = None, stock: dict[str, float] | None = None,
     ) -> None:
         super().__init__(rng=seed)
-        self.rules = rules or load_rules(scenario)
+        self.settings = settings or load_settings(scenario)
         self.engine = Engine(
-            load_scenario(scenario, np.random.default_rng(seed), world_scale, stations, fleet, slots)
+            load_scenario(scenario, np.random.default_rng(seed), world_scale, stations, fleet, slots, self.settings)
         )
-        self.environment = Environment(self.engine, self.rules, self.rng)
+        self.environment = Environment(
+            self.engine, self.settings, stock or read_scenario(scenario)["stock"], self.rng)
         self.calls: Counter[str] = Counter()  # outcomes of the calls for proposals, for the metrics
         self.ships: dict[int, ShipAgent] = {}
         stations = {self.engine.bodies.bodies[b].name: b for b in self.environment.stations}
@@ -59,7 +62,7 @@ class HiveOrbit(mesa.Model):
 
     def open_station(self, founder: Founder) -> None:
         """A founder becomes a station, with the energy that it has on board."""
-        energy = founder.energy + self.rules.founding_energy
+        energy = founder.energy + self.settings.stations.founding_energy
         body = self.engine.open_site(founder.ship)
         if body is None:
             return
@@ -113,7 +116,7 @@ class HiveOrbit(mesa.Model):
 
     def _break_batteries(self) -> None:
         """Faults of the ships on a trip, for the experiments on recovery."""
-        if self.rules.fault_rate > 0:
+        if self.settings.ships.fault_rate > 0:
             for ship in self.engine.trips:
-                if self.engine.ships.hull[ship] != "collector" and self.rng.random() < self.rules.fault_rate:
+                if self.engine.ships.hull[ship] != "collector" and self.rng.random() < self.settings.ships.fault_rate:
                     self.engine.ships.energy[ship] *= 0.3

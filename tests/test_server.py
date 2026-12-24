@@ -4,12 +4,12 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from hive_orbit.physics.scenario import list_scenarios
 from hive_orbit.server.app import create_app
 from hive_orbit.server.lobby import Lobby
 from hive_orbit.server.saves import Saves
 from hive_orbit.server.session import HISTORY, SHIP_FIELDS, STATION_HISTORY, InvalidCommand, Session
 from hive_orbit.server.setup import default_setup, read_setup
+from hive_orbit.settings import list_scenarios
 from hive_orbit.simulation import HiveOrbit
 
 from .generate_web_orbits import TARGET, cases
@@ -162,6 +162,27 @@ def test_a_simulation_starts_with_what_the_setup_asks():
     assert [(x["metal"], x["silicate"], x["energy"]) for x in s.snapshot()["stations"]] == [(20, 25, 30)] * 2
 
 
+def test_a_scenario_can_change_the_other_parameters(lobby):
+    changes = {"asteroids.count": 30, "stations.founding": False, "mining.dig_cost": 0.4}
+    sent = {**default_setup(name="Few").to_dict(), "settings": changes}
+    lobby.command({"command": "save", "setup": sent})
+    lobby.command({"command": "start", "setup": sent})
+    settings = lobby.session.model.settings
+    assert len(lobby.session.model.environment.asteroids) == 30 == settings.asteroids.count
+    assert not settings.stations.founding
+    kept = {"asteroids.count": 30, "stations.founding": False}  # the other one is the same as in the world
+    assert lobby.session.init()["setup"]["settings"] == kept
+    assert next(iter(lobby.saves.all().values())).settings == kept
+
+
+def test_a_scenario_saved_without_settings_still_opens(lobby):
+    old = default_setup(name="Old").to_dict()
+    del old["settings"]
+    lobby.saves.folder.mkdir(exist_ok=True)
+    (lobby.saves.folder / "old.json").write_text(json.dumps(old))
+    assert lobby.saves.all()["old"] == default_setup(name="Old")
+
+
 @pytest.mark.parametrize("name", list_scenarios())
 def test_the_default_setup_is_the_scenario_as_written(name):
     """The parameters of the page, left alone, change nothing."""
@@ -234,6 +255,9 @@ def test_only_saved_scenarios_can_be_deleted(lobby, id):
     ({"ships": {"miner": 20, "hauler": 21}}, "invalid_ships"),
     ({"stock": {"metal": 1, "silicate": 1, "energy": float("inf")}}, "invalid_stock"),
     ({"stock": None}, "invalid_stock"),
+    ({"settings": []}, "invalid_settings"),
+    ({"settings": {"asteroids.number": 5}}, "invalid_settings"),
+    ({"settings": {"asteroids.count": 0}}, "invalid_settings"),
     ({"slots": 11}, "invalid_slots"),
     ({"slots": 961}, "invalid_slots"),
     ({"worldScale": 1, "slots": 121}, "invalid_slots"),

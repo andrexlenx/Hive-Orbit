@@ -14,7 +14,8 @@ class Founder(ShipAgent):
     @property
     def opened(self) -> float:
         """How far it is from being a station, from 0 to 1."""
-        return min((self.tick - self.since) / max(self.rules.unfolding, 1), 1.0) if self.state == State.OPENING else 0.0
+        time = max(self.settings.stations.unfolding, 1)
+        return min((self.tick - self.since) / time, 1.0) if self.state == State.OPENING else 0.0
 
     def hear(self, content: Content) -> None:
         if isinstance(content, Found):
@@ -29,10 +30,10 @@ class Founder(ShipAgent):
     def work(self) -> None:
         if self.state == State.IDLE and self.site >= 0 and self.tick >= self.ready:
             trip = self.affordable(lambda pace: self.engine.estimate_trip(self.ship, self.site, pace), 0.0,
-                                   self.rules.founder_paces)
+                                   self.behaviour.founder.paces)
             if self.engine.start(trip) is not None:
                 self.enter(State.TO_PLACE)
             else:
                 self.later()
-        elif self.state == State.OPENING and self.tick - self.since >= self.rules.unfolding:
+        elif self.state == State.OPENING and self.tick - self.since >= self.settings.stations.unfolding:
             self.model.open_station(self)

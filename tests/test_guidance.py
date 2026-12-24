@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from hive_orbit.physics import Engine, load_scenario
-from hive_orbit.physics.scenario import list_scenarios
 from hive_orbit.physics.ships import ShipStatus
+from hive_orbit.settings import list_scenarios
 
 PLENTY = 1e9
 
