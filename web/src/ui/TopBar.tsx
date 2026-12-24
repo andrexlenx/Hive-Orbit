@@ -10,9 +10,9 @@ import { GearIcon } from "./icons.tsx";
 export type View = "map" | "statistics" | "ring";
 const VIEWS: View[] = ["map", "statistics", "ring"];
 
-export function TopBar({ name, view, tick, paused, speed, speeds, onView, send, onLanguage }: {
+export function TopBar({ name, view, tick, paused, speed, speeds, animations, onView, onAnimations, send, onLanguage }: {
   name: string; view: View; tick: number; paused: boolean; speed: number; speeds: number[];
-  onView: (v: View) => void; send: (c: Command) => void; onLanguage: (locale: string) => void;
+  animations: boolean; onAnimations: (on: boolean) => void; onView: (v: View) => void; send: (c: Command) => void; onLanguage: (locale: string) => void;
 }) {
   const { t, number } = useI18n();
   const [menu, setMenu] = useState(false), gear = useRef<HTMLDivElement>(null);
@@ -33,6 +33,10 @@ export function TopBar({ name, view, tick, paused, speed, speeds, onView, send, 
           {menu && (
             <div className="popup">
               <LanguageMenu onChange={onLanguage} />
+              <label className="switch">
+                {t.animations}
+                <input type="checkbox" role="switch" checked={animations} onChange={(e) => onAnimations(e.target.checked)} />
+              </label>
               <button className="quiet" onClick={() => send({ command: "exit" })}>{t.exit}</button>
             </div>
           )}

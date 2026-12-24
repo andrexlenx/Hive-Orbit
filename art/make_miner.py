@@ -1,7 +1,7 @@
 """Orbit style: mining ship landed on a huge asteroid, drilling it; top view, heading right."""
 import numpy as np
 
-from orbit_parts import END, SIDE, begin, save, wrap
+from orbit_parts import END, SIDE, begin, jets_group, save, thruster, wrap
 
 W, H = 1600, 900
 rng = np.random.default_rng(42)
@@ -238,6 +238,14 @@ for i, c in enumerate(nac_cy):
     plume(AFT_X - 48, c, 34, 175, 10 + i, f"pod-{SIDE[2 * i - 1]}")
 
 BH = 140
+# --- attitude thrusters, under the hull and the pods ---
+jets = []
+for sg in (-1, 1):
+    for place, at in (("bow", (900 + OX, CY + sg * BH)), ("stern", (AFT_X + 80 + OX, CY + sg * 222))):
+        block, jet = thruster(f"{place}-{SIDE[sg]}", at, (0, sg), (1, 0), f"retro-{SIDE[sg]}" if place == "bow" else None)
+        ship.append(block)
+        jets.append(jet)
+
 # --- side engine pods on angled arms (same as the hauler) ---
 for c in nac_cy:
     sgn = -1 if c < CY else 1
@@ -467,6 +475,7 @@ svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{
   <defs>{"".join(defs)}</defs>
   {"".join(bg)}
   <g data-part="exhaust">{"".join(plumes)}</g>
+  {jets_group(jets)}
   {wrap("ship", "".join(ship), (782, CY))}
   <g data-part="effects">{"".join(fx)}</g>
 </svg>
