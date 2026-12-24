@@ -34,6 +34,8 @@ With the SVG inline in the page, CSS is enough. The pivot is already set:
 
 On the map, `web/src/sprites.ts` gives each moving part its own texture. A miner puts out its legs to land on an asteroid, then its drill, and takes them back when it leaves. A collector opens its wings once it is in its slot. The containers of a hauler appear as its hold fills.
 
+These follow the engine. The rest is only for the eyes and runs in the browser: `web/src/motion.ts` lists, for each drawing, the parts that move and how. A new animation is a line there. It starts when the drawing is large enough to see it; the flames of the engines are always there, longer as the ship moves faster along its axis. "Animations", under the gear, turns all of it off.
+
 ## Parts
 
 | Drawing | Parts to animate |

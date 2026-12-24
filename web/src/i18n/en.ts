@@ -62,6 +62,7 @@ export const en = {
   statistics: "Statistics",
   ring: "Dyson ring",
   menu: "Menu",
+  animations: "Animations",
   exit: "Exit",
   languageLabel: "Language",
   pause: "Pause",

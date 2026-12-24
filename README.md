@@ -78,7 +78,7 @@ The setup page comes first. It chooses the world, the initial fleet and resource
 - **Ships**: each station has room for 40 at the start.
 - **Slots**: from 12 to as many as stand side by side, which depends on the world scale: 120 at 1× in `base`, 960 at 8×.
 
-Then the simulation has three views. The server runs one simulation at a time: all the browsers see the same one, and "Exit", under the gear, ends it.
+Then the simulation has three views. The server runs one simulation at a time: all the browsers see the same one, and "Exit", under the gear, ends it. "Animations", there too, turns the animations of the drawings on and off: the choice stays in the browser and does not touch the simulation.
 
 | View | What it shows |
 | --- | --- |
