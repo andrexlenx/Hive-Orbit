@@ -7,9 +7,14 @@ import type { DrawnShip } from "./world.ts";
 /** What an animation depends on. */
 export interface Cue {
   time: number; // ms, not the same for all, so that they do not blink together
-  power: number; // of the engines, from 0 to 1
+  power: number; // of the main engines, from 0 to 1
+  jets: Jets;
   digging: boolean;
 }
+
+/** What the attitude thrusters do, from -1 to 1: they push to port, turn to port, push backwards (from 0). */
+export interface Jets { side: number; turn: number; back: number }
+export const NO_JETS: Jets = { side: 0, turn: 0, back: 0 };
 
 /** How to show a part. The resting drawing is { turn: 0, x: 0, stretch: 1, size: 1, alpha: 1 }. */
 export interface Pose {
@@ -71,6 +76,21 @@ const engines = (...names: string[]): Moving[] => [
   ...names.map((n, k) => flame(`exhaust-${n}`, k)),
   { parts: ["nozzle-glow-*"], pose: ({ time, power }) => ({ alpha: power * (0.75 + 0.25 * flicker(time, 520)) }) },
 ];
+/** The jets of a ship: each one pushes away from the side where it is. */
+const jet = (name: string, level: (j: Jets) => number, more: Partial<Moving> = {}): Moving => ({
+  parts: [`jet-${name}`], below: true, engine: true, ...more, pose: ({ time, jets }) => {
+    const p = Math.min(level(jets), 1);
+    return { size: (0.7 + 0.35 * p) * (0.94 + 0.12 * flicker(time, 170)), alpha: Math.max(p, 0) };
+  },
+});
+const up = (x: number) => Math.max(x, 0);
+/** `wings`: what carries the thrusters of the stern, if it moves. */
+const attitude = (wings?: { port: string; starboard: string }): Moving[] => [
+  jet("bow-port", (j) => up(-j.side) + up(-j.turn)), jet("bow-starboard", (j) => up(j.side) + up(j.turn)),
+  jet("stern-port", (j) => up(-j.side) + up(j.turn), wings && { inside: wings.port }),
+  jet("stern-starboard", (j) => up(j.side) + up(-j.turn), wings && { inside: wings.starboard }),
+  jet("retro-port", (j) => j.back), jet("retro-starboard", (j) => j.back),
+];
 const reactor = [spin("reactor-ring", 9000), pulse(["reactor-glow"], 2200, 0.45)];
 const FIVE_ENGINES = engines("main-port", "main-center", "main-starboard", "pod-port", "pod-starboard");
 
@@ -103,10 +123,10 @@ const halo = pulse(["glow"], 5000, 0.72, { below: true });
 
 /** By the name of the drawing. The order counts: the first ones stay under the others. */
 export const MOTIONS: Record<string, Moving[]> = {
-  Hauler: [...FIVE_ENGINES, ...reactor, spin("sensor-port", 4000), spin("sensor-starboard", 4000), ...lights(["light-*"], 2)],
-  Miner: [...FIVE_ENGINES, ...reactor, ...drill, ...lights(["light-*"], 2)],
+  Hauler: [...FIVE_ENGINES, ...attitude(), ...reactor, spin("sensor-port", 4000), spin("sensor-starboard", 4000), ...lights(["light-*"], 2)],
+  Miner: [...FIVE_ENGINES, ...attitude(), ...reactor, ...drill, ...lights(["light-*"], 2)],
   DysonSegment: [
-    ...engines("main"), ...reactor, pulse(["radiator-*-glow"], 4200, 0.4), ...chase(["collector-glints"], 3, 2600),
+    ...engines("main"), ...attitude({ port: "wing-down", starboard: "wing-up" }), ...reactor, pulse(["radiator-*-glow"], 4200, 0.4), ...chase(["collector-glints"], 3, 2600),
     ...["wing-up", "wing-down"].flatMap((wing) => [
       ...chase([`${wing}-glints`], 3, 2600, { inside: wing }), ...lights([`light-${wing}`], 1, { inside: wing }),
     ]),
@@ -133,16 +153,36 @@ export const MOTIONS: Record<string, Moving[]> = {
 };
 
 const FULL_SPEED = 0.3; // units per tick at world scale 1: at this speed the engines look at 63%
+const FULL_PUSH = 0.004; // units per tick, each tick, at world scale 1: the same for the attitude thrusters
+const LEAST_PUSH = 0.001; // less than this is not worth a jet
+const FULL_SPIN = 0.05; // radians per tick
 
-/** How strong the engines of a ship look, from 0 to 1. It follows the speed along the axis of the
- * ship: forward while it gains speed, backwards while it brakes, with its tail ahead. What all
+const running = (s: DrawnShip) => s.status === SHIP_STATUS.braking || (s.status === SHIP_STATUS.inFlight && s.route !== null);
+/** From 0 to 1, or to -1. */
+const level = (x: number, full: number, least = 0) => Math.sign(x) * (1 - Math.exp(-Math.max(Math.abs(x) - least, 0) / full));
+
+/** How strong the main engines of a ship look, from 0 to 1. It follows the speed along the axis of
+ * the ship: forward while it gains speed, backwards while it brakes, with its tail ahead. What all
  * orbits have in common does not count, so a ship that arrives has a small flame. */
 export function enginePower(s: DrawnShip, init: Init): number {
-  if (!(s.status === SHIP_STATUS.braking || (s.status === SHIP_STATUS.inFlight && s.route))) return 0;
+  if (!running(s)) return 0;
   const r = Math.hypot(s.x, s.y) || 1, orbital = Math.sqrt(starPull(init.bodies) / r); // on a circle at that distance
   const vx = s.vx + (orbital * s.y) / r, vy = s.vy - (orbital * s.x) / r;
   const along = Math.abs(vx * Math.cos(s.heading) + vy * Math.sin(s.heading));
-  return 1 - Math.exp(-along / (FULL_SPEED * init.setup.worldScale));
+  return level(along, FULL_SPEED * init.setup.worldScale);
+}
+
+/** What the attitude thrusters do: all that the main engines cannot, because they only push forward.
+ * `spin` is how fast the ship was turning a moment ago: they start a turn, and then they stop it. */
+export function attitudeJets(s: DrawnShip, spin: number, init: Init): Jets {
+  if (!running(s)) return NO_JETS;
+  const c = Math.cos(s.heading), n = Math.sin(s.heading), scale = init.setup.worldScale;
+  const push = (a: number) => level(a, FULL_PUSH * scale, LEAST_PUSH * scale);
+  return {
+    side: push(s.ay * c - s.ax * n),
+    turn: level(s.spin - spin, FULL_SPIN, 0.01),
+    back: Math.max(push(-s.ax * c - s.ay * n), 0),
+  };
 }
 
 /** Gravity of the star, times the mass, from anything that orbits it. */

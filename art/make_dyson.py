@@ -1,7 +1,7 @@
 """Orbit style: Dyson sphere segment, edge-on from above. Builds both DysonSegment.svg (deployed, sun to the left) and DysonSegmentStowed.svg (wings folded back for leaving the construction bay)."""
 import numpy as np
 
-from orbit_parts import END, VERTICAL, begin, save, wrap
+from orbit_parts import END, SIDE, VERTICAL, begin, jets_group, save, thruster, wrap
 
 W, H = 1600, 900
 rng = np.random.default_rng(42)
@@ -183,6 +183,9 @@ def band(r0, r1, y0, y1, n=12):
 PIVOT = {-1: pol(R_SPINE, -HINGE), 1: pol(R_SPINE, HINGE)}   # the two fold hinges, on the spine
 
 
+STERN = {-1: (920, 170), 1: (920, 730)}      # outer edge of the end caps, with the wings stowed
+
+
 def fold(w):
     """Turn of a wing until its spine, hinge to tip, runs straight back (+x): ~90 degrees."""
     cx, cy = np.subtract(pol(R_SPINE, w * SPAN), PIVOT[w])
@@ -274,7 +277,7 @@ def build(stowed, frac=1.0, name=None):
     v = View(stowed, frac)
     defs[:] = BASE_DEFS
     bg = list(BASE_BG)
-    plumes, ship = [], []
+    plumes, ship, jets = [], [], []
     if not stowed:
         defs.append(SUN_DEFS)
         bg += sun_layers()
@@ -290,7 +293,16 @@ def build(stowed, frac=1.0, name=None):
         name = f"wing-{VERTICAL[w]}" if w else "collector"
         move = f"rotate({np.degrees(fold(w)):.1f}deg)" if w and not stowed else None
         ship.append(begin(name, PIVOT[w] if w else (R + SX, CY), move))
-        if w != 0:                                                          # the coupling block at the tip, under everything
+        if w != 0:
+            # attitude thruster on the end cap: it points outwards when the wing is stowed, as in flight
+            th = 0 if stowed else -fold(w)
+            c, s_ = np.cos(th), np.sin(th)
+            dx, dy = np.subtract(STERN[w], PIVOT[w])
+            block, jet = thruster(f"stern-{SIDE[-w]}", (PIVOT[w][0] + dx * c - dy * s_, PIVOT[w][1] + dx * s_ + dy * c),
+                                  (-w * s_, w * c), (-c, -s_))
+            ship.append(block)
+            jets.append(jet)
+            # the coupling block at the tip, under everything
             yt = w * SPAN
             cpl = band(R + 10, R_BACK - 10, min(yt, yt + w * 18), max(yt, yt + w * 18), 3)
             ship.append(part(v.tf(cpl, w), "url(#hullDeep)"))
@@ -362,6 +374,12 @@ def build(stowed, frac=1.0, name=None):
                 ship.append(f'<path d="{P([(lx + 4, yy - 4), (lx + 24, yy - 4), (lx + 24, yy + 4), (lx + 4, yy + 4)])}" fill="url(#yellow)"/>')
             ship.append(part(bar((924, CY + sg * 56), (894, CY + sg * (abs(PIVOT[sg][1] - CY) + 2)), 14), "url(#hullDark)"))
         ship.append(END)
+
+    # ---- attitude thrusters at the ends of the centre section. The nose is the glass: port is down ----
+    for sg in (-1, 1):
+        block, jet = thruster(f"bow-{SIDE[-sg]}", (604, CY + sg * 153), (0, sg), (-1, 0), f"retro-{SIDE[-sg]}")
+        ship.append(block)
+        jets.append(jet)
 
     # ---- the collector: wings first, then the centre section (it carries the hinge brackets) ----
     for w in (-1, 1, 0):
@@ -457,6 +475,7 @@ def build(stowed, frac=1.0, name=None):
   <defs>{"".join(defs)}</defs>
   {"".join(bg)}
   <g data-part="exhaust">{"".join(plumes)}</g>
+  {jets_group(jets)}
   {wrap("ship", "".join(ship), (775, CY))}
 </svg>
 '''

@@ -1,5 +1,5 @@
 import { Application, Container, FillGradient, Graphics, Text } from "pixi.js";
-import { enginePower, type Cue } from "./motion.ts";
+import { NO_JETS, attitudeJets, enginePower, type Cue, type Jets } from "./motion.ts";
 import { anomalyTowards, orbitPoint, type Point } from "./orbits.ts";
 import { SHIP_STATUS, type Body, type BodyKind, type Init, type Performative, type Ring, type Route } from "./protocol.ts";
 import { Gallery, type Look, type Picture } from "./sprites.ts";
@@ -30,6 +30,8 @@ const DRAWING_RADIUS = 200; // bodies are drawn at this radius: PixiJS picks cir
 const MAX_ZOOM = 220; // pixels per unit
 const MESSAGE_MS = 1500; // how long a message stays on the map
 const ENGINE_MS = 150; // how long the engines take to change
+const JET_MS = 80; // the same for the attitude thrusters
+const SPIN_MS = 350; // how long they work to start or stop a turn
 
 // Below these sizes in pixels the Orbit drawings are a blur: a simple icon reads better.
 const DETAIL_RADIUS_PX: Record<BodyKind, number> = { star: 0, planet: 5, moon: 5, asteroid: 14, station: 12 };
@@ -38,7 +40,8 @@ const DETAIL_SHIP_LENGTH_PX = 18;
 /** Something on the map: an icon from afar, and while its drawing loads, then the drawing. */
 interface Item { node: Container; icon: Container; picture: Picture | null }
 interface BodyNode extends Item { label: Text | null }
-interface ShipNode extends Item { flame: Graphics; power: number } // of the engines, as shown
+/** `power` and `jets` are those of the engines, as shown. `spin` follows the one of the ship, a little later. */
+interface ShipNode extends Item { flame: Graphics; power: number; jets: Jets; spin: number }
 
 function item(icon: Container, picture: Picture | null): Item {
   const node = new Container();
@@ -307,8 +310,9 @@ export class Scene {
     this.lastFrame = f;
     const elapsed = this.app.ticker.deltaMS;
     if (!f.paused) this.clock += elapsed;
-    const cue = (k: number, power = 0, digging = false): Cue | undefined =>
-      this.animated ? { time: this.clock + 397 * k, power, digging } : undefined;
+    const cue = (k: number, power = 0, jets = NO_JETS, digging = false): Cue | undefined =>
+      this.animated ? { time: this.clock + 397 * k, power, jets, digging } : undefined;
+    const part = (ms: number) => 1 - Math.exp(-elapsed / ms); // of the way to a new value
     const selected = this.position(this.selection, f);
     if (this.following && selected) this.center = { x: selected.x, y: selected.y };
 
@@ -340,14 +344,19 @@ export class Scene {
         const icon = drawShip(hull), flame = drawFlame();
         flame.x = -0.45;
         icon.addChild(flame);
-        drawn = { ...item(icon, this.gallery.ship(hull)), flame, power: 0 };
+        drawn = { ...item(icon, this.gallery.ship(hull)), flame, power: 0, jets: NO_JETS, spin: s.spin };
         // a hauler that stops on top of a miner is drawn above it
         this.shipLayer.addChildAt(drawn.node, hull === "miner" ? 0 : this.shipLayer.children.length);
         this.shipNodes.set(s.id, drawn);
       }
       const { node, icon } = drawn, p = this.toScreen(s), length = this.shipLengthPx(s.id);
-      const power = this.animated ? enginePower(s, world.init) : 0;
-      drawn.power += (power - drawn.power) * (1 - Math.exp(-elapsed / ENGINE_MS));
+      const power = enginePower(s, world.init) * (1 - drawn.jets.back); // the jets that brake work alone
+      drawn.power += (power - drawn.power) * part(ENGINE_MS);
+      if (!f.paused) {
+        const { side, turn, back } = drawn.jets, wanted = attitudeJets(s, drawn.spin, world.init), k = part(JET_MS);
+        drawn.jets = { side: side + (wanted.side - side) * k, turn: turn + (wanted.turn - turn) * k, back: back + (wanted.back - back) * k };
+        drawn.spin += (s.spin - drawn.spin) * part(SPIN_MS);
+      }
       node.visible = !this.inRingLine(s) && this.onScreen(p, 2 * length);
       if (!node.visible) continue;
       node.position.set(p.x, p.y);
@@ -356,7 +365,7 @@ export class Scene {
       drawn.flame.scale.set(drawn.power, 0.5 + 0.5 * drawn.power);
       showItem(drawn, length >= DETAIL_SHIP_LENGTH_PX, {
         unit: length, resolution, deployed: s.opening, load: s.load,
-        cue: cue(s.id, drawn.power, s.state === "digging" && s.opening === 1),
+        cue: cue(s.id, drawn.power, drawn.jets, s.state === "digging" && s.opening === 1),
       });
       node.rotation = -s.heading;
       node.tint = s.status === SHIP_STATUS.lost ? COLOR.lost : s.status === SHIP_STATUS.derelict ? COLOR.derelict : 0xffffff;

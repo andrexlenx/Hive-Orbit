@@ -35,16 +35,18 @@ const LEGS = { from: 0, to: 0.5 }, DRILL = { from: 0.5, to: 1 }; // LEGS_OUT in 
 
 const SHIPS: Record<string, Drawing> = {
   // ten containers of 0.4 units each. The two rows fill together, from the engines to the nose
-  hauler: { file: "Hauler", size: 1220, remove: ["exhaust"],
+  hauler: { file: "Hauler", size: 1220, remove: ["exhaust", "jets"],
     cargo: [1, 6, 2, 7, 3, 8, 4, 9, 5, 10].map((n) => ({ part: `cargo-${n}` })) },
-  miner: { file: "Miner", size: 1220, remove: ["exhaust", "asteroid", "effects"], folding: [
+  miner: { file: "Miner", size: 1220, remove: ["exhaust", "jets", "asteroid", "effects"], folding: [
     { part: "drill", ...DRILL },
     { part: "leg-port", ...LEGS }, { part: "leg-port-shin", inside: "leg-port", ...LEGS },
     { part: "leg-starboard", ...LEGS }, { part: "leg-starboard-shin", inside: "leg-starboard", ...LEGS },
   ] },
   // its nose is the side of the panels, sized by its length along the ring
-  collector: { file: "DysonSegment", size: 760, remove: ["exhaust", "sun"], backwards: true, folding: [
+  collector: { file: "DysonSegment", size: 760, remove: ["exhaust", "jets", "sun"], backwards: true, folding: [
     { part: "wing-up", from: 0, to: 1 }, { part: "wing-down", from: 0, to: 1 },
+    // these do not move: they are here to stay under the wings
+    { part: "thruster-bow-port", from: 0, to: 1 }, { part: "thruster-bow-starboard", from: 0, to: 1 },
   ] },
 };
 // long asteroids reach the edge of their contact circle only with the tips
@@ -203,6 +205,7 @@ class Art {
         if (child.tagName === "defs" || alone.includes(child as SVGElement)) continue;
         if (!alone.some((a) => child.contains(a))) { child.remove(); continue; }
         if ("masked" in of) child.removeAttribute("clip-path"); // the map does it, after moving the part
+        child.removeAttribute("display"); // the jets of a ship at rest are hidden
         prune(child);
       }
     };
