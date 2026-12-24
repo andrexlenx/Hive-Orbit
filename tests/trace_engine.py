@@ -1,6 +1,7 @@
-"""Fingerprint of the engine: python -m tests.trace_engine
+"""Fingerprint of the simulation: python -m tests.trace_engine
 
-Each line sums up a whole simulation: state of the ships, trips and events at every tick.
+Each line sums up a whole simulation: state of the ships, trips and events at every tick and,
+when there are agents, what they say, what the stations own and what they are saving for.
 A refactoring must leave all of them as they were, down to the last bit. Compare the
 output of two commits on the same machine: elsewhere the last decimals may differ.
 """
@@ -35,35 +36,49 @@ class Trace:
         self._trips()
         events = self.advance()
         for x in events:
-            self._add(x.tick, x.kind, x.ship, sorted(x.data.items()))
+            self.add(x.tick, x.kind, x.ship, sorted(x.data.items()))
             of = (" with a ship" if "other" in x.data else " with a body") if x.kind == "contact" else ""
             self.kinds[x.kind + of] += 1
         for name in SHIP_ARRAYS:
             self.hash.update(getattr(e.ships, name).tobytes())
         self._trips()
-        self._add(e.tick, e.harvested, e.power())
+        self.add(e.tick, e.harvested, e.power())
         for harbor in e.harbors.values():
-            self._add(harbor.slots.tolist(), harbor.terminals.tolist(), harbor.bay, harbor.inbound)
+            self.add(harbor.slots.tolist(), harbor.terminals.tolist(), harbor.bay, harbor.inbound)
         if e.ring is not None:
-            self._add(e.ring.slots.tolist())
+            self.add(e.ring.slots.tolist())
         return events
 
-    def _add(self, *values: object) -> None:
+    def add(self, *values: object) -> None:
         self.hash.update(repr(values).encode())
 
     def _trips(self) -> None:
         for t in self.engine.trips.values():
-            self._add(t.ship, t.target, t.start, t.duration, t.energy, t.partner, t.slot, t.terminal, t.ring_slot,
-                      t.offset.tolist(), t.pos[-1].tolist(), t.pos[t.duration // 2].tolist(), int(t.guided.sum()))
+            self.add(t.ship, t.target, t.start, t.duration, t.energy, t.partner, t.slot, t.terminal, t.ring_slot,
+                     t.offset.tolist(), t.pos[-1].tolist(), t.pos[t.duration // 2].tolist(), int(t.guided.sum()))
+
+
+def follow(model: HiveOrbit, ticks: int) -> Trace:
+    trace = Trace(model.engine, lambda: (model.step(), model.events)[1])
+    for _ in range(ticks):
+        trace.step()
+        trace.add([m.to_dict() for m in model.delivered])
+        for s in model.stations.values():
+            trace.add(s.warehouse.stock.tolist(), s.warehouse.energy, s.goal, len(s.queue))
+    return trace
 
 
 def agents(name: str, seed: int) -> Trace:
     """The world as the server runs it, with some faults, so that there are ships to recover."""
-    model = HiveOrbit(name, seed, rules=load_rules(name, fault_rate=0.001))
-    trace = Trace(model.engine, lambda: (model.step(), model.events)[1])
-    for _ in range(3000):
-        trace.step()
-    return trace
+    return follow(HiveOrbit(name, seed, rules=load_rules(name, fault_rate=0.001)), 3000)
+
+
+def stations(name: str, seed: int) -> Trace:
+    """Two rich stations that share the ring. The first one starts by founding a third."""
+    stock = {"metal": 60.0, "silicate": 120.0, "energy": 400.0}
+    model = HiveOrbit(name, seed, rules=load_rules(name, stock=stock), stations=2)
+    next(iter(model.stations.values())).goal = "founder"
+    return follow(model, 3500)
 
 
 def accidents(name: str, seed: int) -> Trace:
@@ -124,7 +139,7 @@ def transfers(name: str, seed: int) -> Trace:
 
 
 CASES = [(agents, "base", 1), (agents, "base", 2), (agents, "planetary", 1), (agents, "planetary", 2),
-         (accidents, "base", 1), (accidents, "planetary", 2), (transfers, "base", 1)]
+         (accidents, "base", 1), (accidents, "planetary", 2), (transfers, "base", 1), (stations, "base", 1)]
 
 
 def run(case: tuple) -> tuple[str, Counter]:
