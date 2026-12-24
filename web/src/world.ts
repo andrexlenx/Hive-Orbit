@@ -1,3 +1,4 @@
+import { OPENING, along } from "./opening.ts";
 import { bodyPositions, hermite, type Point } from "./orbits.ts";
 import {
   SHIP_STATUS, type Beacon, type Init, type NewBody, type Route, type Sent, type ShipInfo, type ShipRow, type ShipState, type Snapshot,
@@ -16,6 +17,10 @@ export interface Frame { tick: number; paused: boolean; bodies: Point[]; ships: 
 export interface Heard extends Sent { at: number }
 
 const MESSAGES_KEPT = 2000;
+
+const nearest = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
+/** The heading of a ship. A founder that opens turns to the right, as the drawings of the stations are. */
+const facing = (r: ShipRow) => (r[12] === "opening" ? nearest(r[5]) * (1 - along(OPENING.turn, r[10])) : r[5]);
 
 /** Keeps the last two snapshots and rebuilds the world between them. */
 export class World {
@@ -88,14 +93,14 @@ export class World {
   }
 
   private ship(r0: ShipRow, r1: ShipRow, dt: number, u: number): DrawnShip {
-    const turn = Math.atan2(Math.sin(r1[5] - r0[5]), Math.cos(r1[5] - r0[5]));
+    const heading = facing(r0), turn = nearest(facing(r1) - heading);
     const change = (k: 3 | 4) => (dt > 0 ? (r1[k] - r0[k]) / dt : 0);
     const lost = r1[6] === SHIP_STATUS.lost;
     return {
       id: r1[0],
       x: lost ? r1[1] : hermite(r0[1], r0[3], r1[1], r1[3], dt, u),
       y: lost ? r1[2] : hermite(r0[2], r0[4], r1[2], r1[4], dt, u),
-      heading: r0[5] + turn * u,
+      heading: heading + turn * u,
       status: r1[6],
       vx: r0[3] + (r1[3] - r0[3]) * u,
       vy: r0[4] + (r1[4] - r0[4]) * u,

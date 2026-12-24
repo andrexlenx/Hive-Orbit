@@ -57,7 +57,7 @@ export interface Init {
 }
 
 /** id, x, y, vx, vy, heading, status, energy (0-1), load (0-1), body it is parked at (-1 = none),
- * opening of the panels of a collector, or of the legs and the drill of a miner (0-1),
+ * opening of the panels of a collector, of the legs and the drill of a miner, or of a founder into a station (0-1),
  * ship it is beside, or going to (-1 = none), what its agent is doing (null once it is lost) */
 export type ShipRow = [
   number, number, number, number, number, number, number, number, number, number, number, number, ShipState | null,

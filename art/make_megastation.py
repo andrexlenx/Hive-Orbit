@@ -132,6 +132,18 @@ bg.append(END + END)
 S = 0.38
 CX, CY = 1150, 960
 ship = []
+built = None
+
+
+def stage(n):
+    """From here on, `ship` gets what is built in this stage, when the station grows around the core of a founder ship:
+    1 core, 2 docks, 3 foundry, 4 shipyard, 5 services."""
+    global built
+    if n != built:
+        ship.append((END if built else "") + f'<g data-stage="{n}">')
+        built = n
+
+
 GAP = round(326 * S)                         # docking slot (Orbit standard terminal)
 SEG_W = 40
 SEG_L = round(870 * S)
@@ -559,11 +571,13 @@ PAIRS = [
 ]
 for (name, mx, base, top, (p0, p1), pw) in PAIRS:
     up, down = f"{name}-up", f"{name}-down"
+    stage({"smelter": 3, "bay": 4, "ring": 5}[name])
     ship.append(wrap(f"solar-array-{up}", solar_array(up, mx, top, base, (p0, p1), pw=pw)
                      + wrap(f"light-solar-{up}", lamp(mx, top, 7, "lampRed")), (mx + OX, base)))
     ship.append(wrap(f"solar-array-{down}", solar_array(down, mx, mirror_y(base), mirror_y(top), (mirror_y(p1), mirror_y(p0)), pw=pw)
                      + wrap(f"light-solar-{down}", lamp(mx, mirror_y(top), 7, "lampGreen")), (mx + OX, mirror_y(base))))
 
+stage(3)
 for sg, ry0, ry1 in ((-1, CY - 160, CY - 12), (1, CY + 12, CY + 160)):   # radiators off the smelter's right face
     x0 = SM_CX + SM - 40
     rp = [(x0, ry0), (x0 + 112, ry0), (x0 + 126, ry0 + 14), (x0 + 126, ry1 - 14), (x0 + 112, ry1), (x0, ry1)]
@@ -603,6 +617,7 @@ def beefy_corridor(xa, xb, y):
 
 # radiator columns through the right-hand nodes (drawn under the corridors and nodes), mirrored top / bottom
 RC_W = 84
+stage(5)
 for sg, y0, y1 in ((-1, CY - 700, CY - 132), (1, mirror_y(CY - 132), mirror_y(CY - 700))):
     x0 = NE[0] - RC_W / 2
     ship.append(part(chamfer(x0, y0, RC_W, y1 - y0, 14), "url(#hullDeep)"))
@@ -656,9 +671,12 @@ ship.append(battery_bank(CX + CORE + 8, BATT_Y0, 140, RACK_TOP_BR + TUCK - BATT_
 ship.append(corridor("top", NW[0], NW[1], DM_L, NW[1]))                 # top-left
 ship.append(beefy_corridor(DM_R - 20, NE[0] + 10, NE[1]))        # top-right: the beefy corridor
 ship.append(corridor("bottom", SW[0], SW[1], SE[0], SE[1]))                # bottom row
+stage(2)
 ship.append(corridor("core-top", CX, CY - CORE + 10, CX, CY - RY))           # spokes
 ship.append(corridor("core-bottom", CX, CY + CORE - 10, CX, CY + RY))
+stage(4)
 ship.append(corridor("core-bay", X_BACK - 10, CY, CX - CORE + 10, CY))       # bay to core
+stage(3)
 ship.append(corridor("core-smelter", CX + CORE - 10, CY, SM_CX - SM + 20, CY))   # core to smelter
 ship.append(corridor("smelter-refinery", SM_CX, CY - SM + 20, SM_CX, CY - 220))       # smelter to refinery / casting line
 ship.append(corridor("smelter-casting", SM_CX, CY + SM - 20, SM_CX, CY + 220))
@@ -667,11 +685,13 @@ ship.append(corridor("smelter-casting", SM_CX, CY + SM - 20, SM_CX, CY + 220))
 TOPI, BOTI = CY - RY + CW, CY + RY - CW                          # inner edges of the top / bottom corridors
 RCW = 46                                                         # container width in the corridor racks
 _, rw, rh = rack_box("", 0, 0, 3, 3, cw=RCW)
+stage(5)
 # storage racks, each centred on its corridor segment, clear of the nodes and docking modules
 for (name, x_mid, y0) in (("top-left", (NW[0] + CORNER + DM_L) / 2, TOPI), ("bottom-left", (SW[0] + CORNER + DM_L) / 2, BOTI - rh),
                           ("bottom-right", (DM_R + SE[0] - CORNER) / 2, BOTI - rh)):
     rk, _, _ = rack_box(name, x_mid - rw / 2, y0, 3, 3, cw=RCW)
     ship.append(rk)
+stage(4)
 # tank pods either side of the bay-to-core corridor
 for sg in (-1, 1):
     y0 = (CY - CW - 70) if sg < 0 else (CY + CW)
@@ -679,10 +699,12 @@ for sg in (-1, 1):
 # right of the core: comms under the greenhouse, batteries under the core-to-smelter corridor
 
 # docking terminals (under the docking modules), pointing outward
+stage(2)
 ship.append(terminal(CX, CY - RY - DOCKN, -1))
 ship.append(terminal(CX, CY + RY + DOCKN, 1))
 
 # ======================= construction (left): bay, fabricators of two sizes =======================
+stage(4)
 for sg in (-1, 1):
     fy0 = FAB_TOP if sg < 0 else (CY + yo - 4)
     ship.append(fabricator(f"{VERTICAL[sg]}-large", X_OPEN + 36, fy0, 240, 96))
@@ -774,6 +796,7 @@ for sg in (-1, 1):                           # solar gimbals on the bay walls
 
 # ======================= smelting and refining (right) =======================
 RB_X0, RB_X1 = SM_CX - 165, SM_CX + 165
+stage(3)
 ship.append(crucible_block(RB_X0, CY - 385, RB_X1, CY - 215, 3))
 ship.append(casting_line(RB_X0, CY + 215, RB_X1, CY + 385, 5))
 for sg in (-1, 1):
@@ -784,10 +807,13 @@ ship.append(vents_on_diagonals(SM_CX, CY, 120))
 ship.append(furnace_core("furnace", SM_CX, CY, 86, 74, 64))
 
 # ======================= nodes, docking modules, core =======================
+stage(5)
 for name, (nx, ny) in (("top-left", NW), ("top-right", NE), ("bottom-right", SE), ("bottom-left", SW)):
     ship.append(junction(name, nx, ny, CORNER, 22))
+stage(2)
 ship.append(docking_module(CX, CY - RY, -1))
 ship.append(docking_module(CX, CY + RY, 1))
+stage(1)
 ship.append(part(chamfer(CX - CORE, CY - CORE, 2 * CORE, 2 * CORE, 50), "url(#hull)"))
 ship.append(part(chamfer(CX - CORE + 18, CY - CORE + 18, 2 * CORE - 36, 2 * CORE - 36, 40), "url(#hullDark)"))
 ship.append(vents_on_diagonals(CX, CY, 96))
@@ -804,7 +830,7 @@ for a in range(0, 360, 30):
     ship.append(f'<path d="M{CX + OX + 57 * np.cos(ra):.1f},{CY + 57 * np.sin(ra):.1f} L{CX + OX + 66 * np.cos(ra):.1f},{CY + 66 * np.sin(ra):.1f}" stroke="#1b222c" stroke-width="4"/>')
 ship.append(END)
 ship.append(f'<circle cx="{CX + OX}" cy="{CY}" r="66" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="1.4"/>')
-ship.append(END)
+ship.append(END * 2)                       # the core and its stage
 
 svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" shape-rendering="geometricPrecision">
   <title>Mega station (concept)</title>

@@ -129,7 +129,7 @@ A station can found another during the simulation, up to `most_stations`, four w
 
 - **When**: once its queue stays above `founding_queue` ships, a founder competes with the other hulls it could build, and wins more often as the queue grows. It costs 12 of metal, 12 of silicate and 37 of energy in `base`, 20 of which are for the new station.
 - **Where**: on the inner edge of the asteroid belt, as far as possible from the other stations. Asteroids cross every orbit inside the belt. If a planet is too near to that edge, the place is on the other side of the planet. If nothing is free, as in a small world, no station is founded. The place is reserved as soon as the work starts, and the routes of the ships avoid it.
-- **How**: the founder goes there, opens in `unfolding` ticks and becomes a station. Its warehouse is empty but for the energy it has brought, and from then on it is like the others.
+- **How**: the founder goes there, opens in `unfolding` ticks and becomes a station: on the map, the station grows around its core. Its warehouse is empty but for the energy it has brought, and from then on it is like the others.
 - **Who knows**: the other stations hear of it at once and wait `founding_pause` ticks before they think of another one. Ships only learn of it from the news of its needs, which they pass on.
 
 `--set founding=false` keeps the initial stations only.
