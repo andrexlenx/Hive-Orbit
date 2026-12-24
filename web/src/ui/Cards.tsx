@@ -98,6 +98,7 @@ function aboutBody(id: number, world: World, frame: Frame, ring: RingState | nul
     const count = (status: number) => number(frame.ships.filter((s) => s.parkedAt === id && s.status === status).length);
     rows.push([t.metal, number(station.metal, 1)], [t.silicate, number(station.silicate, 1)], [t.storedEnergy, number(station.energy, 1)],
       [t.waitingShips, count(SHIP_STATUS.parked)], [t.dockedShips, count(SHIP_STATUS.docked)]);
+    if (station.building) rows.push([t.building, `${t.hulls[station.building] ?? station.building}, ${percent(station.progress)}`]);
     if (station.goal) rows.push([t.nextShip, t.hulls[station.goal] ?? station.goal]);
     if (ring) rows.push([t.collectorsBuilt, number(ring.slots.filter((s) => s?.[1] === id).length)]);
     return { title, icon: "station", rows, bars: [] };
@@ -139,7 +140,7 @@ function aboutShip(id: number, world: World, frame: Frame, ring: RingState | nul
   }
   if (s.status !== SHIP_STATUS.installed) rows.push([t.velocity, t.unitsPerTick(number(s.speed, 2))]);
   const bars: About["bars"] = [[t.energy, s.energy, s.energy < LOW_ENERGY ? "var(--orange)" : "var(--accent)"]];
-  if (!collector) bars.push([t.load, s.load, "var(--warning)"]);
-  const icon = ["miner", "hauler", "collector"].includes(info.hull) ? info.hull as Group : undefined;
+  if (!collector && info.hull !== "founder") bars.push([t.load, s.load, "var(--warning)"]);
+  const icon = ["miner", "hauler", "collector", "founder"].includes(info.hull) ? info.hull as Group : undefined;
   return { title: shipName(info.hull, id), ...(icon && { icon }), rows, bars };
 }

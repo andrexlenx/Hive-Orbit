@@ -7,7 +7,7 @@ import type { Frame, Selection, World } from "../world.ts";
 import { Arrow, FleetIcon, type Group } from "./icons.tsx";
 import { STATION_COLOR, stationBodies } from "./stations.ts";
 
-const GROUPS: Group[] = ["station", "miner", "hauler", "collector"];
+const GROUPS: Group[] = ["station", "founder", "miner", "hauler", "collector"];
 
 interface Item { key: string; type: "body" | "ship"; id: number; name: string; note: string; color?: string | undefined; alarm?: boolean }
 
@@ -16,14 +16,14 @@ export function Fleet({ world, frame, ring, selection, open, onOpen, onSelect, o
   onSelect: (s: Selection) => void; onShowAll: () => void;
 }) {
   const { t, number, bodyName, shipName } = useI18n();
-  const [expanded, setExpanded] = useState<Record<Group, boolean>>({ station: true, miner: false, hauler: false, collector: false });
+  const [expanded, setExpanded] = useState<Record<Group, boolean>>({ station: true, founder: false, miner: false, hauler: false, collector: false });
   const { init } = world, stations = stationBodies(init);
-  const items: Record<Group, Item[]> = { station: [], miner: [], hauler: [], collector: [] };
+  const items: Record<Group, Item[]> = { station: [], founder: [], miner: [], hauler: [], collector: [] };
   stations.forEach((id, k) => items.station.push({ key: `body ${id}`, type: "body", id, name: bodyName(init.bodies[id]!.name), note: "", color: STATION_COLOR[k] }));
   const slots = new Map(ring?.slots.flatMap((s, k) => (s ? [[s[0], { slot: k, builder: s[1] }]] : [])));
   for (const s of frame.ships) {
     const hull = init.ships[s.id]?.hull;
-    if (s.status === SHIP_STATUS.lost || !(hull === "miner" || hull === "hauler" || hull === "collector")) continue;
+    if (s.status === SHIP_STATUS.lost || !(hull === "miner" || hull === "hauler" || hull === "collector" || hull === "founder")) continue;
     const place = slots.get(s.id), alarm = s.status === SHIP_STATUS.derelict;
     items[hull].push({
       key: `ship ${s.id}`, type: "ship", id: s.id, name: shipName(hull, s.id), alarm,

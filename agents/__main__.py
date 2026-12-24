@@ -21,7 +21,7 @@ from physics.scenario import list_scenarios
 from .model import HiveOrbit
 from .rules import load_rules
 
-SUMMARY = ["delivered", "collectors", "harvested", "energy", "miners", "haulers", "served", "stranded", "rescued", "lost"]
+SUMMARY = ["delivered", "collectors", "harvested", "energy", "stations", "miners", "haulers", "served", "stranded", "rescued", "lost"]
 
 
 def simulate(seed: int, scenario: str, ticks: int, changes: dict[str, Any], stations: int = 1) -> pd.DataFrame:

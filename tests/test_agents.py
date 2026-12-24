@@ -255,7 +255,7 @@ def test_the_energy_for_a_collector_comes_before_the_recharges(model):
     env, station = model.environment, the_station(model)
     warehouse = station.warehouse
     docked = model.engine.build(station.body, "hauler", energy=1.0)
-    warehouse.energy, station.goal, station.last_build = 1.0, "collector", model.engine.tick
+    warehouse.energy, station.goal = 1.0, "collector"
     model.engine.world.tick = model.rules.first_build
     station._build()
     env.recharge(docked)

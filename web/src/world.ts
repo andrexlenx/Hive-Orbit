@@ -1,6 +1,6 @@
 import { bodyPositions, hermite, type Point } from "./orbits.ts";
 import {
-  SHIP_STATUS, type Beacon, type Init, type Route, type Sent, type ShipInfo, type ShipRow, type ShipState, type Snapshot,
+  SHIP_STATUS, type Beacon, type Init, type NewBody, type Route, type Sent, type ShipInfo, type ShipRow, type ShipState, type Snapshot,
   type Station, type WorldEvent,
 } from "./protocol.ts";
 
@@ -18,10 +18,11 @@ const MESSAGES_KEPT = 2000;
 
 /** Keeps the last two snapshots and rebuilds the world between them. */
 export class World {
-  readonly init: Init;
+  init: Init; // another object when a body is added or changes
   readonly messages: Heard[] = []; // the latest ones, oldest first
   readonly beacons = new Map<number, Beacon>(); // by asteroid
   private readonly routes = new Map<number, Route>();
+  private readonly founded = new Map<number, Selection>(); // the station that each founder has become
   private from: Snapshot | null = null;
   private to: Snapshot | null = null;
   private arrival = 0;
@@ -42,6 +43,12 @@ export class World {
 
   addShip({ id, hull, radius }: ShipInfo): void { this.init.ships[id] = { id, hull, radius }; }
 
+  setBody({ id, body }: NewBody): void {
+    const bodies = [...this.init.bodies];
+    bodies[id] = body;
+    this.init = { ...this.init, bodies };
+  }
+
   setRoute(r: Route): void { this.routes.set(r.ship, r); }
 
   hear(m: Sent, now: number): void {
@@ -58,7 +65,13 @@ export class World {
 
   /** Whatever happens to a ship on its way, its trip is over. Contacts only delay it,
    * and without its partner it goes on until it has another one. */
-  handle(e: WorldEvent): void { if (e.kind !== "contact" && e.kind !== "partner_left") this.routes.delete(e.ship); }
+  handle(e: WorldEvent): void {
+    if (e.kind !== "contact" && e.kind !== "partner_left") this.routes.delete(e.ship);
+    if (e.kind === "founded") this.founded.set(e.ship, World.whoIs(e.data.body, this.init));
+  }
+
+  /** Who looks at a founder goes on with the station that it has become. */
+  current(s: Selection): Selection { return (s?.type === "ship" && this.founded.get(s.id)) || s; }
 
   frame(now: number): Frame | null {
     const { from, to } = this;
@@ -69,7 +82,7 @@ export class World {
     return {
       tick, harvested: to.harvested, power: to.power, stations: to.stations,
       bodies: bodyPositions(this.init.bodies, tick),
-      ships: to.ships.map((r) => this.ship(before.get(r[0]) ?? r, r, dt, u)),
+      ships: to.ships.filter((r) => r[6] !== SHIP_STATUS.founded).map((r) => this.ship(before.get(r[0]) ?? r, r, dt, u)),
     };
   }
 

@@ -1,10 +1,10 @@
 // Messages exchanged with server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
-export type BodyKind = "star" | "planet" | "moon" | "asteroid" | "station";
+export type BodyKind = "star" | "planet" | "moon" | "asteroid" | "station" | "site"; // site: where a station is about to be
 export type SpectralClass = "C" | "S" | "M";
 
 export interface Body {
@@ -67,8 +67,9 @@ export type ShipState =
   | "idle" | "homeward" | "queueing" | "assigned" | "docking" | "docked" | "leaving" | "stranded"
   | "exploring" | "to-site" | "digging" | "full"
   | "patrolling" | "listening" | "to-miner" | "loading" | "to-rescue"
-  | "to-ring" | "installed";
-export const SHIP_STATUS = { inFlight: 0, lost: 1, parked: 2, docked: 3, braking: 4, derelict: 5, installed: 6 } as const;
+  | "to-ring" | "installed"
+  | "to-place" | "opening";
+export const SHIP_STATUS = { inFlight: 0, lost: 1, parked: 2, docked: 3, braking: 4, derelict: 5, installed: 6, founded: 7 } as const;
 
 /** Planned path of a ship: points are [tick, x, y]. It ends at a body, beside another ship
  * or in a slot of the Dyson ring. */
@@ -96,8 +97,11 @@ export type StatRow = [
 ];
 export interface Stats { type: "stats"; first: number; rows: StatRow[] } // first: how many rows come before these
 
-/** What a MegaStation owns, and the hull it wants to build next. */
-export interface Station { body: number; metal: number; silicate: number; energy: number; goal: string | null }
+/** What a MegaStation owns, the hull it wants to build next, and the one under construction with how far it is (0-1). */
+export interface Station {
+  body: number; metal: number; silicate: number; energy: number; goal: string | null;
+  building: string | null; progress: number;
+}
 
 export interface Snapshot {
   type: "snapshot"; tick: number; paused: boolean; speed: number; ships: ShipRow[];
@@ -121,6 +125,7 @@ export type Content =
   | { action: "pick-up"; asteroid: string; cargo: Cargo; rate: number; energy: number }
   | { action: "rescue"; ship: string; cargo: Cargo; energy: number }
   | { action: "dock"; station: string; cargo: Cargo; energy: number }
+  | { action: "found"; station: string; place: string }
   | { action: "fill-arc"; station: string; first: number; slots: number; built: number }
   | { predicate: "need"; station: string; metal: number; silicate: number; queue: number; tick: number }
   | { predicate: "site-report"; sites: unknown[] }
@@ -134,7 +139,7 @@ export interface Beacon { type: "beacon"; body: number; grade: number; remaining
 
 export type WorldEvent = { type: "event"; tick: number; ship: number } & (
   | { kind: "impact"; data: { body: string } }
-  | { kind: "arrival" | "docking" | "built"; data: { body: string } }
+  | { kind: "arrival" | "docking" | "built" | "founded"; data: { body: string } }
   | { kind: "installed"; data: { slot: number } }
   | { kind: "opened"; data: Record<string, never> }
   | { kind: "meeting" | "partner_left"; data: { other: number } }
@@ -148,8 +153,10 @@ export type ErrorCode =
 export interface ServerError { type: "error"; code: ErrorCode }
 /** A ship built after `init`. */
 export type NewShip = { type: "ship" } & ShipInfo;
+/** A body added after `init`, or one that has changed: a site that is now a station. */
+export interface NewBody { type: "body"; id: number; body: Body }
 export type Message =
-  | SetupPage | Saves | Init | RingState | Stats | NewShip | Snapshot | Route | WorldEvent | Sent | Beacon | ServerError;
+  | SetupPage | Saves | Init | RingState | Stats | NewShip | NewBody | Snapshot | Route | WorldEvent | Sent | Beacon | ServerError;
 
 export type Command =
   | { command: "pause"; value: boolean }

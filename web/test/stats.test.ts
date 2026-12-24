@@ -12,6 +12,12 @@ test("the queue is a mean over the last 200 ticks", () => {
   assert.deepEqual(queues(rows).map(([q]) => q), [0, 0, 0, 0, 0, 0.5, 1, 1.5, 2]);
 });
 
+test("a station that has just been founded has no queue before", () => {
+  const rows = [row(0, 0), row(50, 0), row(100, 0)], young = row(100, 0)[10][0]!;
+  rows[2]![10].push([50, ...young.slice(1)] as typeof young); // its first row: 50 already, in the last 100 ticks
+  assert.deepEqual(queues(rows), [[0], [0], [0, 0.5]]);
+});
+
 test("the latest rows, and fewer of them", () => {
   const rows = Array.from({ length: 101 }, (_, k) => row(50 * k, 0));
   assert.equal(latest(rows, 0).length, 101);

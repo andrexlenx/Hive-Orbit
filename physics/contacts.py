@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 from .orbits import Vectors
 from .ships import ShipStatus
 from .traffic import separate
-from .world import FIXED, Event, World
+from .world import FIXED, GONE, Event, World
 
 BUMP_SPEED = 0.05  # contacts slower than this raise no event
 
@@ -22,7 +22,7 @@ class Contacts:
         """Hulls that met in the last tick push each other away. `before` is where ships were."""
         w, s = self.world, self.world.ships
         events, now = [], set()  # bodies are listed by index, ships as -1 - index
-        here = np.flatnonzero(s.status != ShipStatus.LOST)
+        here = np.flatnonzero(~np.isin(s.status, GONE))
         guided = w.guided()
         free = ~np.isin(s.status, FIXED) | (w.has_trip() & ~guided)
         index = np.full(len(s) + 1, -1)
@@ -37,7 +37,7 @@ class Contacts:
             now.add((a, -1 - b))
             if c.speed > BUMP_SPEED and (a, -1 - b) not in self._touching:
                 events.append(Event(w.tick, "contact", a, {"other": b, "speed": c.speed}))
-        events += self._ground_contacts(np.flatnonzero(free & ~guided & (s.status != ShipStatus.LOST)), now)
+        events += self._ground_contacts(np.flatnonzero(free & ~guided & ~np.isin(s.status, GONE)), now)
         self._touching = now
         return events
 

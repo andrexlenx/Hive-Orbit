@@ -50,6 +50,7 @@ Inside `physics/`, each module only imports the ones above it:
 | `docking`, `swarm`, `traffic`, `guidance` | places at a station, Dyson ring, avoidance, search of a route |
 | `ground` | surface of the asteroids, places to land |
 | `world` | the state shared by the modules below |
+| `founding` | where one more station can go |
 | `planning`, `orders`, `arrivals` | a trip from the estimate to its end |
 | `control`, `motion`, `contacts` | what moves the ships at each tick |
 | `engine` | what agents and server use |
@@ -65,7 +66,7 @@ Inside `agents/`:
 | `rules` | every number that the agents use |
 | `environment` | deposits, beacons, warehouses of the stations |
 | `agent`, `ship` | what all agents, and all ships, have in common |
-| `miner`, `hauler`, `collector`, `station` | the four kinds of agent |
+| `miner`, `hauler`, `collector`, `founder`, `station` | the five kinds of agent |
 | `model`, `metrics` | the Mesa model and what it measures |
 
 `python -m tests.trace_engine` prints a fingerprint of some whole simulations: a refactoring must not change it.
@@ -94,8 +95,9 @@ At each tick the messages of the last one are delivered, all agents perceive the
 | --- | --- |
 | Miner | explores or goes back to a site it knows, with a probability that grows with the richest one it knows. It digs, calls a Hauler before its hold is full, and leaves when the site is poor in comparison with the others it knows |
 | Hauler | waits where it has heard of cargo, answers the calls with an offer or a reason to refuse, and helps the ships without energy when it is worth it: it takes their cargo or, if its own hold is full, hands over part of it and goes on collecting |
-| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship. A long queue holds back new ships, and the energy for a collector comes before the recharges. With the other stations it agrees on the arc of the ring for its next collector |
+| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship. A long queue holds back new ships, and the energy for a collector comes before the recharges. A ship takes `build_time` ticks, 40, and the next one can start as soon as it has left the bay. With the other stations it agrees on the arc of the ring for its next collector |
 | Collector | chooses a slot, better if beside other collectors, and stays there. With more than one station, it chooses in the arc that they have agreed on |
+| Founder | goes to the place that its station has told it, and opens into a new station |
 
 What they say follows four FIPA standards: ACL messages ([SC00061G](http://www.fipa.org/specs/fipa00061/)), Contract Net ([SC00029H](http://www.fipa.org/specs/fipa00029/)), Request ([SC00026H](http://www.fipa.org/specs/fipa00026/)) and Propose ([SC00036H](http://www.fipa.org/specs/fipa00036/)).
 
@@ -104,7 +106,7 @@ What they say follows four FIPA standards: ACL messages ([SC00061G](http://www.f
 | transport of cargo, rescue | `cfp`, then `propose` or `refuse`, then `accept-proposal` or `reject-proposal`, then `inform` or `failure`; `cancel` if it is no longer needed |
 | a terminal at the station | `request`, `agree`, then `inform` with the terminal, or `failure` |
 | an arc of the ring, between stations | `propose`, then `accept-proposal` or `reject-proposal`, then `inform` when the collector has left; `cancel` if the station gives up |
-| news | `inform`: what the station needs and how long its queue is, and the sites known by the ships that wait there |
+| news | `inform`: what the station needs and how long its queue is, the sites known by the ships that wait there, and which station is founding another |
 
 Agents also talk without messages, as ants do: a Miner writes how rich its site is on a beacon, which stays there for whoever passes by. A message only reaches those within `communication_radius`, one tick later, and the sender does not know who has heard it. Only the stations have bridges that reach each other from any distance.
 
@@ -120,6 +122,17 @@ The setup page, or `--stations`, sets how many MegaStations there are: up to fou
 - **Energy** of the ring goes to all the stations in equal parts. Each one has its own warehouse for the rest.
 - **Slots**: before it builds a collector, a station proposes an arc of `arc_slots` slots to the others, who refuse if it overlaps with their own. If two propose the same slots in the same tick, the one that has built fewer collectors comes first, then the name decides. An arc is for one collector, because the ring turns faster than the stations and no part of it stays near any of them.
 - With one station there is nobody to agree with, and the collector chooses in the whole ring.
+
+### New stations
+
+A station can found another during the simulation, up to `most_stations`, four with the first ones. It decides by itself, because it pays by itself.
+
+- **When**: once its queue stays above `founding_queue` ships, a founder competes with the other hulls it could build, and wins more often as the queue grows. It costs 12 of metal, 12 of silicate and 37 of energy in `base`, 20 of which are for the new station.
+- **Where**: on the inner edge of the asteroid belt, as far as possible from the other stations. Asteroids cross every orbit inside the belt. If a planet is too near to that edge, the place is on the other side of the planet. If nothing is free, as in a small world, no station is founded. The place is reserved as soon as the work starts, and the routes of the ships avoid it.
+- **How**: the founder goes there, opens in `unfolding` ticks and becomes a station. Its warehouse is empty but for the energy it has brought, and from then on it is like the others.
+- **Who knows**: the other stations hear of it at once and wait `founding_pause` ticks before they think of another one. Ships only learn of it from the news of its needs, which they pass on.
+
+`--set founding=false` keeps the initial stations only.
 
 ## Experiments
 
@@ -192,6 +205,14 @@ engine.go_to(ship, asteroid, pace=0.4)  # a docked ship leaves through its own l
 
 The engine does not decide who goes first: it only grants a free place to the first ship that asks. Lanes are reserved, and the station powers the ships on them, so a ship out of energy never blocks the others.
 
+One more station can open during the simulation. Its place is kept from the moment it is added, and only a hull with `"founder": true` goes there:
+
+```python
+site = engine.add_site("MegaStation-2", engine.find_place())  # find_place gives None if there is no room
+engine.go_to(founder, site, pace=0.4)
+engine.open_site(founder)  # once it has arrived: the ship is gone (event `founded`), the station is there
+```
+
 ## Derelicts
 
 When the energy left is only just enough, a ship brakes into a circular orbit and becomes a derelict (events `braking`, `derelict`). A Hauler can reach it and trade energy for cargo:
@@ -229,6 +250,7 @@ engine.power(), engine.harvested           # energy per tick, energy gathered so
 - Planets and asteroids are lit from the side of the star.
 - Planets take the drawing with their name, moons share the one of the Moon. A planet without a drawing keeps its icon.
 - A miner puts out its legs to land on an asteroid and its drill once it is there, and a collector opens its wings in its slot. Nothing else is animated yet, and engine flames are hidden.
+- A founder and the place of a new station have no drawing yet, only an icon.
 - From afar the Dyson ring is a line, bright where the collectors are.
 
 ## Adding a planet or a moon

@@ -28,6 +28,8 @@ export const MapView = memo(function MapView({ world, ring, visible }: { world: 
       const now = performance.now();
       if (now - last < PANELS_MS) return;
       last = now;
+      setSelection((s) => world.current(s));
+      setPins((p) => (p.some((x) => world.current(x) !== x) ? p.map((x) => world.current(x) ?? x) : p));
       setFrame(f);
       setFollowing(created?.following ?? false);
     }).then((s) => {

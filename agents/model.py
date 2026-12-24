@@ -14,6 +14,7 @@ from physics.ships import ShipStatus
 from .acl import Message
 from .collector import Collector
 from .environment import Environment
+from .founder import Founder
 from .hauler import Hauler
 from .metrics import collector_of_metrics, measure_station
 from .miner import Miner
@@ -42,7 +43,7 @@ class HiveOrbit(mesa.Model):
         self.environment = Environment(self.engine, self.rules, self.rng)
         self.calls: Counter[str] = Counter()  # outcomes of the calls for proposals, for the metrics
         self.ships: dict[int, ShipAgent] = {}
-        stations = {self.engine.scenario.bodies[b].name: b for b in self.environment.stations}
+        stations = {self.engine.bodies.bodies[b].name: b for b in self.environment.stations}
         self.network = Network(self.engine.scenario.parameters.communication_radius, self._position, set(stations))
         self.stations = {name: Station(self, b) for name, b in stations.items()}
         for ship in range(len(self.engine.ships)):
@@ -53,8 +54,20 @@ class HiveOrbit(mesa.Model):
         self._measure()
 
     def add_ship(self, ship: int) -> None:
-        kinds = {"miner": Miner, "hauler": Hauler, "collector": Collector}
+        kinds = {"miner": Miner, "hauler": Hauler, "collector": Collector, "founder": Founder}
         self.ships[ship] = kinds[self.engine.ships.hull[ship]](self, ship)
+
+    def open_station(self, founder: Founder) -> None:
+        """A founder becomes a station, with the energy that it has on board."""
+        energy = founder.energy + self.rules.founding_energy
+        body = self.engine.open_site(founder.ship)
+        if body is None:
+            return
+        self.ships.pop(founder.ship).remove()
+        self.environment.add_station(body, energy)
+        name = self.engine.bodies.bodies[body].name
+        self.network.bridges.add(name)
+        self.stations[name] = Station(self, body)
 
     def name_of(self, ship: int) -> str:
         """The name of the agent of a ship. Names count from 1, like the ones on the map."""

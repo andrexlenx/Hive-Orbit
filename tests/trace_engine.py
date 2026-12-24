@@ -21,7 +21,7 @@ from physics.ships import ShipStatus
 SHIP_ARRAYS = ("pos", "vel", "heading", "mass", "radius", "thrust", "status", "energy",
                "energy_capacity", "body", "partner", "offset", "nose", "opening")
 KINDS = {"arrival", "braking", "built", "contact with a body", "contact with a ship", "derelict", "docking",
-         "exchange", "impact", "installed", "left_world", "meeting", "opened",
+         "exchange", "founded", "impact", "installed", "left_world", "meeting", "opened",
          "partner_left", "transfer"}
 
 

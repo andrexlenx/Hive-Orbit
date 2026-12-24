@@ -112,19 +112,32 @@ class Rules:
     enough_charge: float = 0.67  # ...this share of the battery
     products: dict[str, Product] = field(default_factory=lambda: {
         "collector": Product(1, 3, 1.0), "miner": Product(3, 1, 2.0), "hauler": Product(3, 1, 2.0),
+        "founder": Product(12, 12, 5.0),
     })
     collector_charge: float = 0.25  # share of the battery with which a collector leaves
     energy_reserve: float = 12.0  # building a ship never leaves less than this for the others
     invest: bool = True  # with the materials for a collector, its energy comes before the recharges
-    build_interval: int = 40
+    build_time: int = 40  # ticks in the bay: the next ship can be started as soon as this one has left
     first_build: int = 300
     goal_life: int = 1500  # ticks after which a goal that cannot be built is dropped
     stimulus_gain: float = 0.1
     stimulus_drop: float = 0.7  # after a ship of that kind is built
-    thresholds: dict[str, float] = field(default_factory=lambda: {"collector": 0.3, "miner": 0.6, "hauler": 0.6})
+    thresholds: dict[str, float] = field(default_factory=lambda: {
+        "collector": 0.3, "miner": 0.6, "hauler": 0.6, "founder": 4.0})
     least_collector_stimulus: float = 0.35
     crowd: float = 1.5  # ships in the queue that halve the wish for another one
     energy_short: float = 0.3  # how much the ships weigh while more energy leaves than arrives
+
+    # new stations: each one decides by itself, because it pays by itself
+    founding: bool = True
+    most_stations: int = 4
+    founding_queue: float = 2.5  # ships in its queue, smoothed, from which a station thinks of founding another
+    founding_slots: int = 20  # with fewer free slots in the ring, a new station would come too late
+    founding_pause: int = 3000  # ticks after a founding before the next one, to see what changes
+    founding_life: int = 4000  # as `goal_life`: a founder costs more than the others
+    founding_energy: float = 20.0  # that the founder carries for the new station
+    founder_paces: tuple[float, ...] = (0.6, 0.4, 0.3)
+    unfolding: int = 120  # ticks that it needs to open
 
     # arcs of the ring, when there is more than one station
     arc_slots: int = 6

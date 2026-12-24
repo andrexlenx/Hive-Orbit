@@ -10,14 +10,19 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from physics.docking import FREE
+
 from .acl import Message, Performative, Protocol
 from .agent import FipaAgent
 from .arcs import Arcs
-from .ontology import Because, Content, Dock, Need, Reason, Terminal
+from .ontology import Because, Content, Dock, Found, Need, Reason, Terminal
 from .rules import MATERIALS
 
 if TYPE_CHECKING:
     from .model import HiveOrbit
+
+
+STATION_NAME = "MegaStation"  # followed by a number, from the second one on
 
 
 @dataclass
@@ -34,9 +39,19 @@ class Assignment:
     expiry: int
 
 
+@dataclass
+class Work:
+    """A ship under construction in the bay."""
+
+    hull: str
+    charge: float  # energy with which it leaves
+    end: int
+    site: int = -1  # where a founder will go
+
+
 class Station(FipaAgent):
     def __init__(self, model: HiveOrbit, body: int) -> None:
-        super().__init__(model, model.engine.scenario.bodies[body].name)
+        super().__init__(model, model.engine.bodies.bodies[body].name)
         self.body = body
         self.warehouse = self.environment.warehouses[body]
         self.arcs = Arcs(self)
@@ -47,7 +62,8 @@ class Station(FipaAgent):
         self.goal_since = 0
         self.built: Counter[str] = Counter()  # ships so far, by hull
         self.waited = 0  # length of the queue, added up tick after tick
-        self.last_build = -self.rules.build_interval
+        self.work: Work | None = None
+        self.last_founding = -self.rules.founding_pause  # by any station, as far as it knows
         self.crowd = 0.0  # ships in the queue, smoothed
         self.income, self.expense = 0.0, 0.0  # energy per tick, smoothed
         self._received, self._recharged = 0.0, 0.0  # at the last measure
@@ -55,6 +71,11 @@ class Station(FipaAgent):
     @property
     def harbor(self):
         return self.engine.harbors[self.body]
+
+    @property
+    def progress(self) -> float:
+        """Of the ship under construction, from 0 to 1."""
+        return 0.0 if self.work is None else min(1 - (self.work.end - self.tick) / max(self.rules.build_time, 1), 1.0)
 
     def need(self) -> Need:
         stock = self.warehouse.stock
@@ -67,6 +88,13 @@ class Station(FipaAgent):
             if e.kind == "docking":
                 self._look_at_cargo(e.ship)
         self.events = []
+
+    def hear(self, content: Content) -> None:
+        """Another station is founding one: that is enough for now."""
+        if isinstance(content, Found):
+            self.last_founding = self.tick
+            if self.goal == "founder":
+                self.goal = None
 
     def _look_at_cargo(self, ship: int) -> None:
         """What arrives tells what is missing: haulers with an empty hold that ore is scarce,
@@ -148,8 +176,11 @@ class Station(FipaAgent):
         r = self.rules
         ring = self.engine.ring
         stimuli = {"collector": 0.0, **self.stimuli}
-        if ring is None or not ring.free():
+        coming = self.work is not None and self.work.hull == "collector"  # it has no slot yet
+        if ring is None or len(ring.free()) <= coming:
             return {k: 0.0 for k in stimuli}  # nothing left to build for
+        if self.crowd >= r.founding_queue and self._can_found():
+            stimuli["founder"] = self.crowd
         stimuli["collector"] = max(r.least_collector_stimulus, 1 - self.income / max(self.expense, 1e-6))
         out = {k: s**2 / (s**2 + r.thresholds[k] ** 2) for k, s in stimuli.items()}
         for kind in self.stimuli:
@@ -158,8 +189,21 @@ class Station(FipaAgent):
                 out[kind] *= r.energy_short
         return out
 
+    def _can_found(self) -> bool:
+        """Whether nobody is founding another station, and there is still time and room for it."""
+        r, env = self.rules, self.environment
+        return (r.founding and len(self.model.stations) < r.most_stations
+                and len(self.engine.ring.free()) >= r.founding_slots
+                and self.tick - self.last_founding >= r.founding_pause
+                and not any(ship < 0 or ship in self.model.ships for ship in env.founders.values())
+                and (bool(env.founders) or self.engine.find_place() is not None))
+
     def _build(self) -> None:
+        """One ship at a time: the bay is busy from the first tick of work until the ship leaves.
+        In the meantime the station can already save for the next one."""
         r = self.rules
+        if self.work is not None and self.tick >= self.work.end:
+            self._launch()
         if self.tick < r.first_build:
             return
         if self.goal is None:
@@ -169,29 +213,62 @@ class Station(FipaAgent):
                 self.goal = str(self.model.rng.choice(list(response), p=np.array(list(response.values())) / total))
                 self.goal_since = self.tick
             return
-        product = r.products[self.goal]
-        battery = self.engine.scenario.hulls[self.goal].energy_capacity
-        charge = battery * (r.collector_charge if self.goal == "collector" else 1.0)
+        product, founder = r.products[self.goal], self.goal == "founder"
+        charge = self.engine.scenario.hulls[self.goal].energy_capacity
+        if self.goal == "collector":
+            charge *= r.collector_charge
+        cost = product.energy + charge + (r.founding_energy if founder else 0.0)
         materials = np.array([product.metal, product.silicate])
         ready, first = bool(np.all(self.warehouse.stock >= materials)), r.invest and self.goal == "collector"
-        self.warehouse.saved = product.energy + charge if ready and first else 0.0
-        affordable = self.warehouse.energy >= product.energy + charge + (0.0 if first else r.energy_reserve)
-        if ready and affordable and self.tick - self.last_build >= r.build_interval:
+        self.warehouse.saved = cost if ready and first else 0.0
+        affordable = self.warehouse.energy >= cost + (0.0 if first else r.energy_reserve)
+        if ready and affordable and self.work is None and self.harbor.bay == FREE:
             if self.goal == "collector" and not self.arcs.ready():
                 return  # the other stations have not agreed yet
-            ship = self.engine.build(self.body, self.goal, charge)
-            if ship is None:
-                return  # the bay is not empty yet
+            if founder and not self._can_found():
+                self.goal = None
+                return
+            self.work = Work(self.goal, charge, self.tick + r.build_time)
+            if founder:
+                self.work.site = self._keep_place()
             self.warehouse.saved = 0.0
-            self.warehouse.spend(materials, product.energy + charge)
-            self.model.add_ship(ship)
-            self.last_build = self.tick
-            self.built[self.goal] += 1
-            if self.goal == "collector":
-                self.arcs.assign(ship)
+            self.warehouse.spend(materials, cost)
             if self.goal in self.stimuli:
                 self.stimuli[self.goal] *= r.stimulus_drop
             self.goal = None
-        elif self.tick - self.goal_since > r.goal_life:
+        elif self.tick - self.goal_since > (r.founding_life if founder else r.goal_life):
             self.goal, self.warehouse.saved = None, 0.0
-            self.arcs.withdraw()
+            if self.work is None:
+                self.arcs.withdraw()
+
+    def _launch(self) -> None:
+        """The ship is ready: its agent takes over."""
+        work = self.work
+        ship = self.engine.build(self.body, work.hull, work.charge)
+        if ship is None:
+            return  # somebody is passing too close to the bay
+        self.work = None
+        self.model.add_ship(ship)
+        self.built[work.hull] += 1
+        if work.hull == "collector":
+            self.arcs.assign(ship)
+        elif work.hull == "founder":
+            self.environment.founders[work.site] = ship
+            place = Found(self.name, self.engine.bodies.bodies[work.site].name)
+            self.send(Performative.INFORM, [self.model.name_of(ship)], place)
+
+    def _keep_place(self) -> int:
+        """Choose where the new station will be, and tell the others. If a founder was lost on its
+        way, its place is still free."""
+        env = self.environment
+        site = next(iter(env.founders), -1)
+        if site < 0:
+            name = f"{STATION_NAME}-{len(self.model.stations) + 1}"
+            site = self.engine.add_site(name, self.engine.find_place())
+            env.names[name] = site
+        env.founders[site] = -1
+        self.last_founding = self.tick
+        others = [name for name in self.model.stations if name != self.name]
+        if others:
+            self.send(Performative.INFORM, others, Found(self.name, self.engine.bodies.bodies[site].name))
+        return site

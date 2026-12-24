@@ -14,6 +14,7 @@ export function noticeText(n: Notice, init: Init | null, { t, number, bodyName, 
   switch (n.kind) {
     case "impact": return t.events.impact(tick, ship, bodyName(n.data.body));
     case "exchange": return t.events.exchange(tick, ship, shipName(init?.ships[n.data.other]?.hull ?? "", n.data.other));
+    case "founded": return t.events.founded(tick, bodyName(n.data.body));
     case "left_world": case "derelict": return t.events[n.kind](tick, ship);
     default: return "";
   }
@@ -50,6 +51,7 @@ export function contentText(c: Content, init: Init, { t, number, percent, bodyNa
       case "pick-up": return t.contents.pickUp(amount(c.cargo), bodyName(c.asteroid));
       case "rescue": return t.contents.rescue(agentName(c.ship));
       case "dock": return t.contents.dock(amount(c.cargo));
+      case "found": return t.contents.found(bodyName(c.place));
       case "fill-arc": {
         const slots = init.ring?.slotCount ?? 1; // the arc can go past the last one
         return t.contents.fillArc(number(c.first + 1), number(((c.first + c.slots - 1) % slots) + 1));

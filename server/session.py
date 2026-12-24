@@ -6,6 +6,7 @@ user's language (web/src/i18n).
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from typing import Any
 
 import numpy as np
@@ -18,7 +19,7 @@ from physics import Event, Trip
 
 from .setup import Setup, default_setup
 
-PROTOCOL_VERSION = 10
+PROTOCOL_VERSION = 11
 SPEEDS = (0.5, 1, 5, 20, 50)  # ticks per snapshot: below 1, some snapshots are skipped
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner",
                "state")
@@ -49,6 +50,7 @@ class Session:
         self._builders: dict[int, int] = {}  # the station that built each collector
         self._installed: dict[int, int] = {}  # tick at which each collector has reached its slot
         self._ring = self.ring()  # the last one sent
+        self._bodies = [b.kind for b in self.engine.bodies.bodies]  # that the clients know
         self._sent = self._measures()  # rows of the statistics that the clients have
 
     def hello(self) -> list[dict[str, Any]]:
@@ -57,34 +59,44 @@ class Session:
                 *(self.beacon(a) for a in self.model.environment.beacons)]
 
     def init(self) -> dict[str, Any]:
-        """Everything that does not change: the client derives body positions from here."""
+        """What a client needs once: it derives the positions of the bodies from here. New ships
+        and new bodies come later in messages of their own."""
         e, s = self.engine, self.engine.scenario
-        bodies = []
-        for i, b in enumerate(e.bodies.bodies):
-            o = b.orbit
-            tilt, mirror = e.world.ground.turn(i) if b.kind == "asteroid" else (0.0, 1)
-            bodies.append({
-                "name": b.name, "kind": b.kind, "radius": b.radius,
-                "keepOutRadius": float(e.bodies.keep_out_radius[i]),
-                "parent": int(e.bodies.parent[i]),
-                "color": b.data.get("color"),
-                "spectralClass": b.data.get("spectral_class"),
-                "shapeSeed": b.data.get("shape_seed"), "tilt": tilt, "mirror": mirror,
-                "orbit": None if o is None else {
-                    "a": o.a, "e": o.e, "omega": o.omega, "m0": o.m0,
-                    "n": float(e.bodies.mean_motion[i]),
-                },
-            })
         ring = None
         if s.ring:
             ring = {"parent": e.ring.parent, "radius": s.ring.radius, "slotCount": s.ring.slot_count,
                     "n": e.ring.rate}
         return {
             "type": "init", "protocol": PROTOCOL_VERSION, "setup": self.setup.to_dict(), "speeds": SPEEDS,
-            "boundary": s.boundary, "bodies": bodies, "ring": ring,
+            "boundary": s.boundary, "bodies": [self.body(i) for i in range(len(e.bodies))], "ring": ring,
             "ships": [self.ship(i) for i in range(len(e.ships))],
             "shipFields": SHIP_FIELDS,
         }
+
+    def body(self, i: int) -> dict[str, Any]:
+        e = self.engine
+        b = e.bodies.bodies[i]
+        o = b.orbit
+        tilt, mirror = e.world.ground.turn(i) if b.kind == "asteroid" else (0.0, 1)
+        return {
+            "name": b.name, "kind": b.kind, "radius": b.radius,
+            "keepOutRadius": float(e.bodies.keep_out_radius[i]),
+            "parent": int(e.bodies.parent[i]),
+            "color": b.data.get("color"),
+            "spectralClass": b.data.get("spectral_class"),
+            "shapeSeed": b.data.get("shape_seed"), "tilt": tilt, "mirror": mirror,
+            "orbit": None if o is None else {
+                "a": o.a, "e": o.e, "omega": o.omega, "m0": o.m0,
+                "n": float(e.bodies.mean_motion[i]),
+            },
+        }
+
+    def new_bodies(self) -> list[dict[str, Any]]:
+        """Bodies that the clients do not know yet, or that have changed kind."""
+        kinds = [b.kind for b in self.engine.bodies.bodies]
+        changed = [i for i, kind in enumerate(kinds) if i >= len(self._bodies) or kind != self._bodies[i]]
+        self._bodies = kinds
+        return [{"type": "body", "id": i, "body": self.body(i)} for i in changed]
 
     def ship(self, i: int) -> dict[str, Any]:
         """What does not change about a ship. Ships built later come in a `ship` message."""
@@ -112,7 +124,8 @@ class Session:
     def station(self, s: Station) -> dict[str, Any]:
         metal, silicate = s.warehouse.stock
         return {"body": s.body, "metal": round(float(metal), 3), "silicate": round(float(silicate), 3),
-                "energy": round(s.warehouse.energy, 3), "goal": s.goal}
+                "energy": round(s.warehouse.energy, 3), "goal": s.goal,
+                "building": s.work and s.work.hull, "progress": round(s.progress, 3)}
 
     def ring(self) -> dict[str, Any]:
         """Who holds each slot, as [collector, station that built it, tick of arrival or -1], and
@@ -124,10 +137,15 @@ class Session:
 
     def stats(self, first: int) -> dict[str, Any]:
         """The statistics from a row on: HISTORY, then STATION_HISTORY for each station."""
-        whole, of_station, n = self.model.metrics.model_vars, self.model.metrics.tables["stations"], len(self.model.stations)
+        whole, of_station = self.model.metrics.model_vars, self.model.metrics.tables["stations"]
+        measured = of_station["tick"]  # as many times as there were stations
+
+        def rows_at(tick: int) -> range:
+            return range(bisect_left(measured, tick), bisect_left(measured, tick + 1))
+
         rows = [
             [*(round(whole[k][i], 4) for k in HISTORY),
-             [[round(of_station[k][j], 3) for k in STATION_HISTORY] for j in range(i * n, (i + 1) * n)]]
+             [[round(of_station[k][j], 3) for k in STATION_HISTORY] for j in rows_at(whole["tick"][i])]]
             for i in range(first, self._measures())
         ]
         return {"type": "stats", "first": first, "rows": rows}
@@ -167,6 +185,7 @@ class Session:
             self.model.step()
             events = self.model.events
             self._follow_collectors(events)
+            messages += self.new_bodies()
             messages += [{"type": "ship", **self.ship(e.ship)} for e in events if e.kind == "built"]
             messages += [
                 {"type": "event", "tick": e.tick, "kind": e.kind, "ship": e.ship, "data": e.data}

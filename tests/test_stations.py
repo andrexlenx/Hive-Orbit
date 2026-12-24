@@ -128,6 +128,8 @@ def test_the_collector_chooses_its_slot_in_the_arc_agreed(model):
     quiet(model, station)
     ready_for_a_collector(model, station)
     messages = run(model, 10)
+    station.warehouse.stock[:] = 0  # only this one
+    messages += run(model, model.rules.build_time)
     proposal = messages[0]
     assert proposal.performative == Performative.PROPOSE and set(proposal.receivers) == {s.name for s in others}
     assert np.linalg.norm(model._position(station.name) - model._position(others[0].name)) > model.network.radius
@@ -151,7 +153,7 @@ def test_two_stations_that_want_the_same_slots_agree_by_themselves(model):
     model.step()
     for s in (first, second):
         s.arcs._choose = lambda s=s: choose(s.arcs)
-    run(model, 5)
+    run(model, 5 + model.rules.build_time)
     assert model.calls["arc refused"] == 1 and model.calls["arc agreed"] == 2
     run(model, 60)
     assert first.arcs.built == 4 and second.arcs.built == 1
@@ -171,7 +173,7 @@ def test_a_station_that_does_not_answer_stops_nobody(model):
     quiet(model, station)
     silent.act = lambda: None
     ready_for_a_collector(model, station)
-    run(model, model.rules.arc_deadline + 3)
+    run(model, model.rules.arc_deadline + 3 + model.rules.build_time)
     assert station.arcs.built == 1
 
 

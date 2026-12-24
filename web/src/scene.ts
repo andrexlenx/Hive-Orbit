@@ -20,7 +20,7 @@ const HULL_COLOR: Record<string, number> = { hauler: COLOR.hull, miner: COLOR.ye
 
 // Everything is drawn to scale. When zoomed out, things too small to see keep a minimum
 // size in pixels, chosen so that ships and stations still look smaller than planets.
-const MIN_BODY_RADIUS_PX: Record<BodyKind, number> = { star: 8, planet: 4, moon: 2.2, asteroid: 1.2, station: 2.8 };
+const MIN_BODY_RADIUS_PX: Record<BodyKind, number> = { star: 8, planet: 4, moon: 2.2, asteroid: 1.2, station: 2.8, site: 5 };
 const MIN_SHIP_LENGTH_PX = 6;
 const SHIP_LENGTH = 1.22; // units, from the Orbit hauler
 const DYSON_SEGMENT_LENGTH = 0.76; // of an open collector, along the ring
@@ -30,7 +30,7 @@ const MAX_ZOOM = 220; // pixels per unit
 const MESSAGE_MS = 1500; // how long a message stays on the map
 
 // Below these sizes in pixels the Orbit drawings are a blur: a simple icon reads better.
-const DETAIL_RADIUS_PX: Record<BodyKind, number> = { star: 0, planet: 5, moon: 5, asteroid: 14, station: 12 };
+const DETAIL_RADIUS_PX: Record<BodyKind, number> = { star: 0, planet: 5, moon: 5, asteroid: 14, station: 12, site: Infinity };
 const DETAIL_SHIP_LENGTH_PX = 18;
 
 /** Something on the map: an icon from afar, and while its drawing loads, then the drawing. */
@@ -115,6 +115,13 @@ function drawBody(b: Body): Container {
       circle(0, 0, 0.2).fill(COLOR.brightCyan);
       break;
     }
+    case "site": // a dashed circle where the station will be
+      for (let k = 0; k < 8; k++) {
+        const from = (k * Math.PI) / 4;
+        g.moveTo(DRAWING_RADIUS * Math.cos(from), DRAWING_RADIUS * Math.sin(from)).arc(0, 0, DRAWING_RADIUS, from, from + Math.PI / 7);
+      }
+      g.stroke({ color: COLOR.brightCyan, width: 0.12 * DRAWING_RADIUS, alpha: 0.8 });
+      break;
   }
   return g;
 }
@@ -125,6 +132,12 @@ function drawShip(hull: string): Container {
   if (hull === "collector") { // panels across the nose
     g.rect(0.2, -0.5, 0.16, 1).fill(COLOR.brightCyan);
     g.rect(-0.3, -0.2, 0.5, 0.4).fill(COLOR.hull);
+    return g;
+  }
+  if (hull === "founder") { // a placeholder, until it has a drawing: a station folded around its core
+    g.rect(-0.5, -0.12, 0.3, 0.24).fill(COLOR.hullShade);
+    g.poly([0.5, 0, 0.3, -0.26, -0.24, -0.26, -0.24, 0.26, 0.3, 0.26]).fill(COLOR.hull);
+    g.circle(0.04, 0, 0.13).fill(COLOR.brightCyan);
     return g;
   }
   g.poly([0.5, 0, 0.12, -0.17, -0.42, -0.17, -0.5, -0.1, -0.5, 0.1, -0.42, 0.17, 0.12, 0.17]).fill(HULL_COLOR[hull] ?? COLOR.hull);
@@ -149,6 +162,8 @@ export class Scene {
   private readonly marker = new Graphics();
   private readonly labelLayer = new Container();
   private bodyNodes: BodyNode[] = [];
+  private shownBodies: readonly Body[] = [];
+  private bodyName: (name: string) => string = (name) => name;
   private readonly shipNodes = new Map<number, Item>();
   private readonly gallery = new Gallery();
   private lastFrame: Frame | null = null;
@@ -187,22 +202,35 @@ export class Scene {
       for (const child of layer.removeChildren()) child.destroy({ children: true });
     }
     this.shipNodes.clear();
-    this.bodyNodes = world.init.bodies.map((b) => {
-      const drawn = item(drawBody(b), this.gallery.body(b));
-      this.bodyLayer.addChild(drawn.node);
-      const label = b.kind === "asteroid" || b.kind === "star" ? null : this.labelLayer.addChild(new Text({
-        text: b.name,
-        style: { fill: COLOR.label, fontSize: 12, fontFamily: '"Space Grotesk", system-ui, sans-serif' },
-      }));
-      return { ...drawn, label };
-    });
-    // star, planets and stations stay above the asteroids
-    world.init.bodies.forEach((b, i) => { if (b.kind !== "asteroid") this.bodyLayer.addChild(this.bodyNodes[i]!.node); });
+    this.bodyNodes = [];
+    this.shownBodies = [];
+    this.showBodies(world.init.bodies);
     this.showAll();
   }
 
-  /** Labels are the only text in the scene: call it after `load` and when the language changes. */
+  /** Draw the bodies that are new, or that have changed since the last time. */
+  private showBodies(bodies: readonly Body[]): void {
+    bodies.forEach((b, i) => {
+      if (b === this.shownBodies[i]) return;
+      const old = this.bodyNodes[i];
+      old?.node.destroy({ children: true });
+      old?.label?.destroy();
+      const drawn = item(drawBody(b), this.gallery.body(b));
+      this.bodyLayer.addChild(drawn.node);
+      const label = b.kind === "asteroid" || b.kind === "star" ? null : this.labelLayer.addChild(new Text({
+        text: this.bodyName(b.name),
+        style: { fill: COLOR.label, fontSize: 12, fontFamily: '"Space Grotesk", system-ui, sans-serif' },
+      }));
+      this.bodyNodes[i] = { ...drawn, label };
+    });
+    this.shownBodies = bodies;
+    // star, planets and stations stay above the asteroids
+    bodies.forEach((b, i) => { if (b.kind !== "asteroid") this.bodyLayer.addChild(this.bodyNodes[i]!.node); });
+  }
+
+  /** Labels are the only text in the scene: call it when the language changes. */
   setLabels(bodyName: (name: string) => string): void {
+    this.bodyName = bodyName;
     this.world?.init.bodies.forEach((b, i) => {
       const label = this.bodyNodes[i]?.label;
       if (label) label.text = bodyName(b.name);
@@ -295,6 +323,7 @@ export class Scene {
     const world = this.world, f = world?.frame(performance.now());
     if (!world || !f) return;
     this.lastFrame = f;
+    if (world.init.bodies !== this.shownBodies) this.showBodies(world.init.bodies);
     const selected = this.position(this.selection, f);
     if (this.following && selected) this.center = { x: selected.x, y: selected.y };
 
@@ -335,6 +364,7 @@ export class Scene {
       node.rotation = -s.heading;
       node.tint = s.status === SHIP_STATUS.lost ? COLOR.lost : s.status === SHIP_STATUS.derelict ? COLOR.derelict : 0xffffff;
     }
+    if (this.shipNodes.size > f.ships.length) this.dropShips(new Set(f.ships.map((s) => s.id)));
     this.marker.clear();
     for (const s of f.ships) { // derelicts stand out even from afar
       if (s.status !== SHIP_STATUS.derelict) continue;
@@ -352,6 +382,15 @@ export class Scene {
       this.marker.circle(p.x, p.y, this.radiusPx(this.selection!) + 7).stroke({ color: COLOR.brightCyan, width: 1.5 });
     }
     this.onFrame(f);
+  }
+
+  /** Founders that have become a station are no longer among the ships. */
+  private dropShips(present: ReadonlySet<number>): void {
+    for (const [id, { node }] of this.shipNodes) {
+      if (present.has(id)) continue;
+      node.destroy({ children: true });
+      this.shipNodes.delete(id);
+    }
   }
 
   private drawLines(init: Init, f: Frame): void {

@@ -48,6 +48,10 @@ class Planning:
                 harbor = w.harbors[target]
                 return [distance * columns[c] for c in np.argsort(-(columns @ side), kind="stable")
                         if harbor.open_ring(int(c), arrival) is not None]
+        elif w.bodies.bodies[target].kind == "site":  # its centre, where nobody else goes
+            if not w.scenario.hulls[w.ships.hull[ship]].founder:
+                raise ValueError("only founders go where there is no station yet")
+            return self._plan(ship, Target(states, 0.0, lambda side, arrival: [np.zeros(2)], target), pace, mass)
         else:
             taken, free = w.room(ship, target)
             if not free:
