@@ -66,16 +66,21 @@ class Engine:
         it can land."""
         return self._orders.add_parked_ship(hull, body, angle)
 
-    def build(self, station: int, hull: str, energy: float | None = None) -> int | None:
-        """A new ship appears in the construction bay, docked, with a full battery or with
+    def build(self, station: int, hull: str, energy: float | None = None, bay: int = 0) -> int | None:
+        """A new ship appears in a construction bay, docked, with a full battery or with
         `energy`. None if the bay is not empty."""
-        return self._orders.build(station, hull, energy)
+        return self._orders.build(station, hull, energy, bay)
 
     # --- adding stations --------------------------------------------------------------
 
     def find_place(self) -> Orbit | None:
         """An orbit where one more station would be in nobody's way. None if there is none."""
         return founding.find_place(self.world)
+
+    def upgrade(self, station: int) -> bool:
+        """A station goes to the next level, with more terminals and bays: see `docking.LEVELS`. False, and
+        nothing happens, while somebody is in one of them, or if there is no other level."""
+        return self._orders.upgrade(station)
 
     def add_site(self, name: str, orbit: Orbit) -> int:
         """Keep a place for a station that is not there yet. Routes avoid it from now on."""

@@ -104,7 +104,7 @@ class ShipAgent(FipaAgent):
     def need(self) -> Need:
         """What is missing at the station where it would go, as far as it knows."""
         name = self._name(self.home)
-        return self.needs.get(name) or Need(name, 1.0, 1.0, 0, -1)
+        return self.needs.get(name) or Need(name, 1.0, 1.0, 0, 2, -1)
 
     def _name(self, body: int) -> str:
         return self.engine.bodies.bodies[body].name
@@ -240,7 +240,7 @@ class ShipAgent(FipaAgent):
         for k, station in enumerate(stations):
             news = self.needs.get(self._name(station))
             if news is not None:
-                wait[k] += b.trips.turn * news.queue * np.exp(-(self.tick - news.tick) / b.news.queue_lifetime)
+                wait[k] += b.trips.turn * news.queue * 2 / news.terminals * np.exp(-(self.tick - news.tick) / b.news.queue_lifetime)
         return [stations[k] for k in np.argsort(wait, kind="stable")]
 
     def choose_home(self) -> int:

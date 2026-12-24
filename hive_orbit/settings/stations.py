@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .fields import Group, number, switch
+from .fields import Group, number, numbers, switch
 
 
 @dataclass(frozen=True)
@@ -23,12 +23,25 @@ class Costs(Group):
 
 
 @dataclass(frozen=True)
+class Upgrades(Group):
+    """What a station pays to reach a level."""
+
+    level_2: Cost = Cost(8.0, 8.0, 15.0)
+    level_3: Cost = Cost(12.0, 12.0, 25.0)
+
+
+@dataclass(frozen=True)
 class Stations(Group):
     unload_rate: float = number(0.05, 0.001, 100, "cargo/tick")
     recharge_rate: float = number(0.1, 0.001, 100, "energy/tick")
     costs: Costs = Costs()
     build_time: int = number(40, 0, 10_000, "ticks")  # in the bay, which is free again when the ship has left
     collector_charge: float = number(0.25, 0.01, 1)  # share of the battery with which a collector leaves
+    upgrading: bool = switch(True)  # a station can reach the next levels, with more terminals and bays
+    upgrades: Upgrades = Upgrades()
+    upgrade_time: int = number(200, 0, 10_000, "ticks")  # in a bay, while the rest of the station works
+    refit_time: int = number(120, 0, 10_000, "ticks")  # then the station is closed, once the ships have left
+    yields: tuple[float, ...] = numbers((1.0, 1.25, 1.5), 0.01, 100)  # material that each level makes out of a unit of ore
     founding: bool = switch(True)  # a station can found another one
     most_stations: int = number(4, 1, 4)
     founding_energy: float = number(20.0, 0, 1000, "energy")  # that the founder carries for the new station

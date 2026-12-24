@@ -1,8 +1,8 @@
-"""MegaStation: it manages what it owns, that is terminals, warehouse and bay. It gives no orders
+"""MegaStation: it manages what it owns, that is terminals, warehouse and bays. It gives no orders
 to the ships and does not know where they are.
 
 The station is the agent: it has the name, the mail and the warehouse. What it decides is in its
-parts: `Terminals`, `Production`, `Founding` and, with the other stations, `Arcs`.
+parts: `Terminals`, `Production`, `Upgrading`, `Founding` and, with the other stations, `Arcs`.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from .arcs import Arcs
 from .founding import Founding
 from .production import Production
 from .terminals import Terminals
+from .upgrading import Upgrading
 
 if TYPE_CHECKING:
     from hive_orbit.simulation.model import HiveOrbit
@@ -33,6 +34,7 @@ class Station(FipaAgent):
         self.terminals = Terminals(self)
         self.arcs = Arcs(self)
         self.founding = Founding(self)
+        self.upgrading = Upgrading(self)
         self.production = Production(self)
 
     @property
@@ -42,7 +44,8 @@ class Station(FipaAgent):
     def need(self) -> Need:
         stock = self.warehouse.stock
         target = np.array([self.behaviour.station.stock_target[m] for m in MATERIALS])
-        return Need(self.name, *np.clip(1 - stock / target, 0, 1).tolist(), len(self.terminals.queue), self.tick)
+        return Need(self.name, *np.clip(1 - stock / target, 0, 1).tolist(), len(self.terminals.queue),
+                    len(self.harbor.terminals), self.tick)
 
     def perceive(self) -> None:
         super().perceive()
@@ -66,10 +69,12 @@ class Station(FipaAgent):
         if self.tick % self.behaviour.station.need_interval == 0:
             self.production.measure_energy()
             self.terminals.measure_queue()
+            self.upgrading.measure_ore(self.behaviour.station.need_interval)
             listeners = self.model.near_station(self)
             if listeners:
                 self.send(Performative.INFORM, listeners, self.need())
         self.production.step()
+        self.upgrading.step()
 
     def _answer(self, m: Message, content: Content) -> None:
         if m.performative == Performative.NOT_UNDERSTOOD:

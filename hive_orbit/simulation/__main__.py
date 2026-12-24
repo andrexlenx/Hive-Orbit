@@ -23,7 +23,7 @@ from hive_orbit.settings import InvalidSetting, Settings, describe, list_scenari
 from .model import HiveOrbit
 
 STOCK = ("metal", "silicate", "energy")
-SUMMARY = ["delivered", "collectors", "harvested", "energy", "stations", "miners", "haulers", "served", "stranded", "rescued", "lost"]
+SUMMARY = ["delivered", "collectors", "harvested", "energy", "stations", "upgrades", "miners", "haulers", "served", "stranded", "rescued", "lost"]
 
 
 def simulate(

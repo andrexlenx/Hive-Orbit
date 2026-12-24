@@ -5,7 +5,7 @@ import { SHIP_STATUS, type Body, type Init, type ShipRow, type Snapshot } from "
 import { World } from "../src/world.ts";
 
 const body = (name: string, kind: Body["kind"]): Body => ({
-  name, kind, radius: 1, keepOutRadius: 1, parent: -1, color: null, spectralClass: null, shapeSeed: null, tilt: 0, mirror: 1, orbit: null,
+  name, kind, radius: 1, keepOutRadius: 1, level: null, parent: -1, color: null, spectralClass: null, shapeSeed: null, tilt: 0, mirror: 1, orbit: null,
 });
 const init = (): Init => ({
   bodies: [body("Star", "star"), body("MegaStation", "station")], ships: [{ id: 0, hull: "founder", radius: 0.65 }],

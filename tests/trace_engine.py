@@ -23,7 +23,7 @@ SHIP_ARRAYS = ("pos", "vel", "heading", "mass", "radius", "thrust", "status", "e
                "energy_capacity", "body", "partner", "offset", "nose", "opening")
 KINDS = {"arrival", "braking", "built", "contact with a body", "contact with a ship", "derelict", "docking",
          "exchange", "founded", "impact", "installed", "left_world", "meeting", "opened",
-         "partner_left", "transfer"}
+         "partner_left", "transfer", "upgraded"}
 
 
 class Trace:
@@ -44,7 +44,7 @@ class Trace:
         self._trips()
         self.add(e.tick, e.harvested, e.power())
         for harbor in e.harbors.values():
-            self.add(harbor.slots.tolist(), harbor.terminals.tolist(), harbor.bay, harbor.inbound)
+            self.add(harbor.slots.tolist(), harbor.terminals.tolist(), *harbor.bays.tolist(), harbor.inbound)
         if e.ring is not None:
             self.add(e.ring.slots.tolist())
         return events
@@ -79,6 +79,16 @@ def stations(name: str, seed: int) -> Trace:
     model = HiveOrbit(name, seed, stations=2, stock=stock)
     next(iter(model.stations.values())).production.goal = "founder"
     return follow(model, 3500)
+
+
+def levels(name: str, seed: int) -> Trace:
+    """A rich station at level 2 that starts by reaching level 3, while the ships come and go."""
+    stock = {"metal": 60.0, "silicate": 120.0, "energy": 400.0}
+    model = HiveOrbit(name, seed, stock=stock)
+    station, = model.stations.values()
+    model.engine.upgrade(station.body)
+    station.production.goal = "upgrade"
+    return follow(model, 2500)
 
 
 def accidents(name: str, seed: int) -> Trace:
@@ -139,7 +149,8 @@ def transfers(name: str, seed: int) -> Trace:
 
 
 CASES = [(agents, "base", 1), (agents, "base", 2), (agents, "planetary", 1), (agents, "planetary", 2),
-         (accidents, "base", 1), (accidents, "planetary", 2), (transfers, "base", 1), (stations, "base", 1)]
+         (accidents, "base", 1), (accidents, "planetary", 2), (transfers, "base", 1), (stations, "base", 1),
+         (levels, "base", 1)]
 
 
 def run(case: tuple) -> tuple[str, Counter]:

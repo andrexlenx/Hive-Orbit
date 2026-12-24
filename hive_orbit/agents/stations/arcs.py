@@ -58,7 +58,7 @@ class Arcs:
             self._count("agreed")
 
     def step(self) -> None:
-        if self.ship >= 0 and self.station.harbor.bay != self.ship:
+        if self.ship >= 0 and self.ship not in self.station.harbor.bays:
             self._close(Performative.INFORM)  # it has left, and it holds its slot
 
     def withdraw(self) -> None:

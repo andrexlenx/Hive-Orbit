@@ -10,7 +10,7 @@ DRAWINGS = sorted(ART.glob("*.svg"))
 
 
 def test_all_drawings_are_there():
-    assert len(DRAWINGS) == 22
+    assert len(DRAWINGS) == 24
 
 
 def test_the_station_can_be_built_in_stages():

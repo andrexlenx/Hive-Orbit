@@ -103,7 +103,7 @@ class HiveOrbit(mesa.Model):
                 self.ships[e.ship].events.append(e)
             if e.kind == "docking":
                 self.stations[e.data["body"]].events.append(e)
-            if self.engine.ships.status[e.ship] == ShipStatus.LOST and e.ship in self.ships:
+            if e.ship in self.ships and self.engine.ships.status[e.ship] == ShipStatus.LOST:
                 self.ships.pop(e.ship).remove()
         self.environment.collect(self.engine.power())
         if self.engine.tick % METRICS_INTERVAL == 0:

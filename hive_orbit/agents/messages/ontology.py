@@ -88,6 +88,7 @@ class Need(Content):
     metal: float
     silicate: float
     queue: int  # ships that wait for a terminal
+    terminals: int
     tick: int
 
 

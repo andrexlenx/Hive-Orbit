@@ -99,7 +99,7 @@ def test_the_energy_of_the_ring_is_shared_equally(model):
 def test_the_simulation_knows_who_built_each_collector(model):
     first, second, _ = model.stations.values()
     for s in (first, second):
-        s.production.work = Work("collector", 1.0, model.engine.tick)
+        s.production.works[0] = Work("collector", 1.0, model.engine.tick, model.engine.tick)
         s.production.step()
     assert model.environment.builders == {0: first.body, 1: second.body}
     assert [model.ships[i].hull for i in (0, 1)] == ["collector", "collector"]
@@ -123,7 +123,7 @@ def test_a_long_queue_sends_the_ships_elsewhere(model):
     model.add_ship(ship)
     hauler = model.ships[ship]
     assert hauler.choose_home() == near.body
-    hauler.hear(Need(near.name, 0.5, 0.5, 20, model.engine.tick))
+    hauler.hear(Need(near.name, 0.5, 0.5, 20, 2, model.engine.tick))
     assert hauler.choose_home() != near.body
     model.engine.world.tick += 20 * int(model.settings.behaviour.news.queue_lifetime)  # nobody trusts such old news
     assert hauler.stations_by_wait()[0] == min(

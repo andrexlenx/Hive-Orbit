@@ -24,6 +24,7 @@ const HULL_COLOR: Record<string, number> = { hauler: COLOR.hull, miner: COLOR.ye
 const MIN_BODY_RADIUS_PX: Record<BodyKind, number> = { star: 8, planet: 4, moon: 2.2, asteroid: 1.2, station: 2.8, site: 5 };
 const MIN_SHIP_LENGTH_PX = 6;
 const SHIP_LENGTH = 1.22; // units, from the Orbit hauler
+const STATION_REACH = [1, 1.25, 1.5]; // of the drawing of each level, in radii of the body
 const DYSON_SEGMENT_LENGTH = 0.76; // of an open collector, along the ring
 const SLOT_PITCH_PX = 10; // slots closer than this are drawn as one line
 const DRAWING_RADIUS = 200; // bodies are drawn at this radius: PixiJS picks circle smoothness from it
@@ -40,7 +41,8 @@ const OPENING_LENGTH_PX = 5; // of a founder that becomes a station, which is mu
 
 /** Something on the map: an icon from afar, and while its drawing loads, then the drawing. */
 interface Item { node: Container; icon: Container; picture: Picture | null }
-interface BodyNode extends Item { label: Text | null }
+/** `next` is the coming level of a station that is changing shape. */
+interface BodyNode extends Item { label: Text | null; next: Picture | null }
 /** `power` and `jets` are those of the engines, as shown. `spin` follows the one of the ship, a little later. */
 interface ShipNode extends Item { flame: Graphics; power: number; jets: Jets; spin: number }
 
@@ -230,7 +232,7 @@ export class Scene {
         text: this.bodyName(b.name),
         style: { fill: COLOR.label, fontSize: 12, fontFamily: '"Space Grotesk", system-ui, sans-serif' },
       }));
-      this.bodyNodes[i] = { ...drawn, label };
+      this.bodyNodes[i] = { ...drawn, label, next: null };
     });
     this.shownBodies = bodies;
     // star, planets and stations stay above the asteroids
@@ -314,6 +316,11 @@ export class Scene {
     return Math.max(b.radius * this.zoom, MIN_BODY_RADIUS_PX[b.kind]);
   }
 
+  /** How far its drawing goes: the name and the circle around it stay out of it. */
+  private reachPx(b: Body): number {
+    return this.bodyRadiusPx(b) * (STATION_REACH[(b.level ?? 1) - 1] ?? 1);
+  }
+
   private shipLengthPx(id: number): number {
     const length = this.world?.init.ships[id]?.hull === "collector" ? DYSON_SEGMENT_LENGTH : SHIP_LENGTH;
     return Math.max(length * this.zoom, MIN_SHIP_LENGTH_PX);
@@ -331,7 +338,7 @@ export class Scene {
 
   private radiusPx(s: NonNullable<Selection>): number {
     const { bodies } = this.world!.init;
-    if (s.type === "body") return this.bodyRadiusPx(bodies[s.id]!);
+    if (s.type === "body") return this.reachPx(bodies[s.id]!);
     const ship = this.lastFrame?.ships.find((n) => n.id === s.id), site = bodies[ship?.parkedAt ?? -1];
     return ship?.state === "opening" && site ? this.bodyRadiusPx(site) : this.shipLengthPx(s.id) / 2; // as large as it becomes
   }
@@ -361,13 +368,15 @@ export class Scene {
       node.visible = this.onScreen(p, 3 * r);
       if (node.visible) {
         const lightAngle = Math.atan2(star.y - p.y, star.x - p.x);
-        showItem(drawn, r >= DETAIL_RADIUS_PX[body.kind], { unit: r, resolution, lightAngle, cue: cue(k) });
+        const detailed = r >= DETAIL_RADIUS_PX[body.kind], look: Look = { unit: r, resolution, lightAngle, cue: cue(k) };
+        showItem(drawn, detailed, look);
+        this.showRefit(drawn, body, f.stations.find((s) => s.body === k)?.refit ?? null, detailed, look);
       }
       if (label) {
         const parent = body.parent >= 0 ? this.toScreen(f.bodies[body.parent]!) : null;
         // moons and stations drawn against their planet have no room for a name
         label.visible = !parent || Math.hypot(p.x - parent.x, p.y - parent.y) > 34;
-        label.position.set(Math.round(p.x + r * 1.18 + 6), Math.round(p.y - 8));
+        label.position.set(Math.round(p.x + this.reachPx(body) * 1.18 + 6), Math.round(p.y - 8));
       }
     });
     for (const s of f.ships) {
@@ -422,6 +431,17 @@ export class Scene {
       this.marker.circle(p.x, p.y, this.radiusPx(this.selection!) + 7).stroke({ color: COLOR.brightCyan, width: 1.5 });
     }
     this.onFrame(f);
+  }
+
+  /** The next level of a station appears over the one that is there, while it changes shape. */
+  private showRefit(drawn: BodyNode, body: Body, done: number | null, detailed: boolean, look: Look): void {
+    if (done !== null && !drawn.next && this.animated) {
+      drawn.next = this.gallery.body({ ...body, level: (body.level ?? 1) + 1 });
+      if (drawn.next) drawn.node.addChild(drawn.next.node);
+    }
+    if (!drawn.next) return;
+    drawn.next.node.visible = done !== null && this.animated && detailed && drawn.next.update(look);
+    drawn.next.node.alpha = done ?? 0;
   }
 
   /** Founders that have become a station are no longer among the ships. */

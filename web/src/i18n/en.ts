@@ -160,7 +160,10 @@ export const en = {
   metal: "Metal",
   silicate: "Silicate",
   storedEnergy: "Energy stored",
+  level: "Level",
+  levelShort: (level: string) => `Level ${level}`,
   building: "Building",
+  refit: "Closed, changing to",
   nextShip: "Saving for",
   grade: "Grade",
   remaining: "Ore left",
@@ -195,7 +198,8 @@ export const en = {
     fillArc: (first: string, last: string) => `slots ${first} to ${last} of the ring`,
     offer: (cargo: string, energy: string, tick: string) => `cargo ${cargo}, energy ${energy}, tick ${tick}`,
     handover: (cargo: string, energy: string, tick: string) => `hands over cargo ${cargo}, energy ${energy}, tick ${tick}`,
-    need: (station: string, metal: string, silicate: string, queue: string) => `${station} is missing: metal ${metal}, silicate ${silicate}; queue ${queue}`,
+    need: (station: string, metal: string, silicate: string, queue: string, terminals: string) =>
+      `${station} is missing: metal ${metal}, silicate ${silicate}; queue ${queue}, terminals ${terminals}`,
     siteReport: (count: string) => `sites known: ${count}`,
   },
   stats: {
@@ -268,6 +272,7 @@ export const en = {
   } satisfies Record<Reason, string> as Record<Reason, string>,
   events: {
     founded: (tick: string, station: string) => `Tick ${tick}: ${station} is open`,
+    upgraded: (tick: string, station: string, level: string) => `Tick ${tick}: ${station} has reached level ${level}`,
     impact: (tick: string, ship: string, body: string) => `Tick ${tick}: ${ship} fell onto ${body}`,
     left_world: (tick: string, ship: string) => `Tick ${tick}: ${ship} left the world`,
     derelict: (tick: string, ship: string) => `Tick ${tick}: ${ship} is a derelict`,

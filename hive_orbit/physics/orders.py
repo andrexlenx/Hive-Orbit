@@ -19,7 +19,7 @@ from .ships import ShipStatus
 from .world import APART, Event, World
 
 EPS = 1e-9  # rounding allowed in the amounts exchanged
-BAY_CLEARANCE = 1.5  # nothing nearer than this to the centre of the bay when a ship appears
+BAY_CLEARANCE = 1.35  # nothing nearer than this to the centre of a bay when a ship appears: less than between two bays
 
 
 class Orders:
@@ -58,22 +58,31 @@ class Orders:
         w.rest(i, ShipStatus.PARKED, offset, body, nose=nose)
         return i
 
-    def build(self, station: int, hull: str, energy: float | None = None) -> int | None:
+    def build(self, station: int, hull: str, energy: float | None = None, bay: int = 0) -> int | None:
         """See `Engine.build`."""
-        w = self.world
-        harbor, place = w.harbors[station], polar(docking.BAY_DISTANCE, docking.BAY_DIRECTION)
+        w, harbor = self.world, self.world.harbors[station]
+        place, lane = harbor.places.bays[bay].at, harbor.places.bays[bay].lane
         c, vc = w.bodies.state(float(w.tick), station)
         near = np.linalg.norm(w.ships.pos - c[0] - place, axis=1) < BAY_CLEARANCE
-        if harbor.bay != docking.FREE or near.any():
+        if harbor.bays[bay] != docking.FREE or near.any():
             return None
         i = self.add_ship(hull, c[0] + place, vc[0])
-        w.ships.heading[i] = docking.BAY_DIRECTION
+        w.ships.heading[i] = lane
         if energy is not None:
             w.ships.energy[i] = min(energy, w.ships.energy_capacity[i])
         w.rest(i, ShipStatus.DOCKED, place, station)
-        harbor.bay = i
+        harbor.bays[bay] = i
         w.pending.append(Event(w.tick, "built", i, {"body": w.bodies.bodies[station].name}))
         return i
+
+    def upgrade(self, station: int) -> bool:
+        """See `Engine.upgrade`."""
+        w, harbor = self.world, self.world.harbors[station]
+        if not harbor.quiet or harbor.level == len(docking.LEVELS):
+            return False
+        harbor.reshape(harbor.level + 1)
+        w.pending.append(Event(w.tick, "upgraded", -1, {"body": w.bodies.bodies[station].name, "level": harbor.level}))
+        return True
 
     def add_site(self, name: str, orbit: Orbit) -> int:
         """See `Engine.add_site`."""
@@ -134,7 +143,7 @@ class Orders:
             return None
         if harbor.terminals[terminal] != docking.FREE:
             return None
-        leg = docking.way_to_terminal(slot[0], terminal, w.guided_limit(ship))
+        leg = docking.way_to_terminal(slot[0], harbor.places.terminals[terminal], w.guided_limit(ship))
         return self._guided_trip(ship, station, leg, terminal=terminal)
 
     def exchange(self, ship: int, other: int, energy: float, cargo: float) -> bool:
