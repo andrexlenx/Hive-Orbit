@@ -9,10 +9,9 @@ from hive_orbit.agents.messages.ontology import Found, Need, decode
 from hive_orbit.agents.ships.ship import State
 from hive_orbit.physics import Engine, load_scenario
 from hive_orbit.physics.places.docking import FREE, ZONE_RADIUS
-from hive_orbit.physics.scenario import list_scenarios
 from hive_orbit.physics.ships import ShipStatus
 from hive_orbit.server.session import SHIP_FIELDS, STATION_HISTORY, Session
-from hive_orbit.settings.rules import load_rules
+from hive_orbit.settings import list_scenarios, load_settings
 from hive_orbit.simulation import HiveOrbit
 
 from .test_stations import quiet
@@ -20,11 +19,11 @@ from .test_stations import quiet
 FOUNDER = 4000  # ticks, more than a founder needs to be built, travel and open
 
 
-def alone(monkeypatch, stations=1, **rules):
+def alone(monkeypatch, stations=1, changes=None):
     """Stations without ships, rich enough to build whatever they want."""
     monkeypatch.setattr("hive_orbit.simulation.model.load_scenario", lambda *a: replace(load_scenario(*a), ships=()))
-    model = HiveOrbit(stations=stations, rules=load_rules("base", **rules))
-    model.engine.world.tick = model.rules.first_build
+    model = HiveOrbit(stations=stations, settings=load_settings("base", changes))
+    model.engine.world.tick = model.settings.behaviour.station.first_build
     for s in model.stations.values():
         s.warehouse.stock[:], s.warehouse.energy = 50.0, 400.0
     return model
@@ -50,7 +49,7 @@ def step_until(model, done, limit=FOUNDER):
 
 
 def test_a_ship_takes_its_time_and_the_next_one_starts_when_it_has_left(monkeypatch):
-    model = alone(monkeypatch, founding=False)
+    model = alone(monkeypatch, changes={"stations.founding": False})
     station, = model.stations.values()
     started, built, left = [], [], []
     bay = FREE
@@ -65,7 +64,7 @@ def test_a_ship_takes_its_time_and_the_next_one_starts_when_it_has_left(monkeypa
         if bay != FREE and station.harbor.bay == FREE:
             left.append(model.engine.tick - 1)
         bay, work = station.harbor.bay, station.work
-    assert len(built) >= 3 and model.rules.build_time == 40
+    assert len(built) >= 3 and model.settings.stations.build_time == 40
     assert [b - s for s, b in zip(started, built, strict=False)] == [40] * len(built)
     assert all(0 <= s - gone <= 1 for gone, s in zip(left, started[1:], strict=False))
 
@@ -76,7 +75,7 @@ def test_materials_and_energy_are_spent_when_the_work_starts(monkeypatch):
     before = station.warehouse.stock.copy()
     want(station, "miner")
     step_until(model, lambda: station.work is not None, 3)
-    product = model.rules.products["miner"]
+    product = model.settings.stations.costs["miner"]
     assert before - station.warehouse.stock == pytest.approx([product.metal, product.silicate])
     assert not model.ships and station.progress < 0.1
 
@@ -121,9 +120,9 @@ def test_a_station_founds_another_by_itself_and_pays_for_it(monkeypatch):
     before = first.warehouse.energy
     step_until(model, lambda: first.work is not None, 3)
     first.warehouse.energy, energy = 0.0, first.warehouse.energy  # it builds nothing else
-    product = model.rules.products["founder"]
+    product = model.settings.stations.costs["founder"]
     assert first.warehouse.stock == pytest.approx([50 - product.metal, 50 - product.silicate])
-    assert before - energy >= product.energy + model.rules.founding_energy
+    assert before - energy >= product.energy + model.settings.stations.founding_energy
     site = first.work.site
     assert model.engine.bodies.bodies[site].kind == "site"
 
@@ -133,11 +132,11 @@ def test_a_station_founds_another_by_itself_and_pays_for_it(monkeypatch):
     step_until(model, lambda: founder.state == State.OPENING)
     at = model.engine.bodies.state(float(model.engine.tick), site)[0][0]
     assert model.engine.ships.pos[founder.ship] == pytest.approx(at, abs=0.5)
-    step_until(model, lambda: len(model.stations) == 2, model.rules.unfolding + 5)
+    step_until(model, lambda: len(model.stations) == 2, model.settings.stations.unfolding + 5)
 
     second = model.stations["MegaStation-2"]
     assert second.body == site in model.engine.harbors
-    assert second.warehouse.stock.sum() == 0 and second.warehouse.energy > model.rules.founding_energy
+    assert second.warehouse.stock.sum() == 0 and second.warehouse.energy > model.settings.stations.founding_energy
     assert model.engine.ships.status[founder.ship] == ShipStatus.FOUNDED and founder.ship not in model.ships
     assert second.name in model.network.bridges
 
@@ -145,11 +144,11 @@ def test_a_station_founds_another_by_itself_and_pays_for_it(monkeypatch):
 def test_a_station_thinks_of_it_only_when_its_queue_is_long(monkeypatch):
     model = alone(monkeypatch)
     station, = model.stations.values()
-    station.crowd = model.rules.founding_queue - 0.1
+    station.crowd = model.settings.behaviour.station.founding_queue - 0.1
     assert "founder" not in station.responses()
-    station.crowd = model.rules.founding_queue
+    station.crowd = model.settings.behaviour.station.founding_queue
     assert station.responses()["founder"] > 0
-    station.rules = replace(model.rules, founding=False)
+    station.settings = load_settings("base", {"stations.founding": False})
     assert "founder" not in station.responses()
 
 
@@ -184,7 +183,7 @@ def test_the_place_of_a_lost_founder_is_used_again(monkeypatch):
     n = len(model.engine.bodies)
     model.ships.pop(founder).remove()  # as when a ship leaves the world
     assert not station._can_found()  # too soon
-    station.last_founding = -model.rules.founding_pause
+    station.last_founding = -model.settings.behaviour.station.founding_pause
     assert station._can_found()
     assert station._keep_place() == site and len(model.engine.bodies) == n
 
@@ -212,7 +211,7 @@ def test_the_browser_sees_the_new_station_appear():
     s = Session()
     known = [b["kind"] for b in s.init()["bodies"]]
     station, = s.model.stations.values()
-    s.engine.world.tick = s.model.rules.first_build
+    s.engine.world.tick = s.model.settings.behaviour.station.first_build
     station.warehouse.stock[:], station.warehouse.energy = 50.0, 400.0
     want(station, "founder")
     s.command({"command": "speed", "value": 20})

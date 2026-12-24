@@ -22,7 +22,8 @@ class FipaAgent(mesa.Agent):
     def __init__(self, model: HiveOrbit, name: str) -> None:
         super().__init__(model)
         self.name = name
-        self.engine, self.environment, self.rules = model.engine, model.environment, model.rules
+        self.engine, self.environment = model.engine, model.environment
+        self.settings, self.behaviour = model.settings, model.settings.behaviour
         self.mail: list[tuple[Message, Content]] = []  # to be handled in `act`
         self.events: list[Event] = []  # of the last tick, from the engine
         self._count = 0

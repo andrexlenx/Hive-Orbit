@@ -9,7 +9,8 @@ from hive_orbit.agents.messages.ontology import FillArc, Need, decode
 from hive_orbit.agents.ships.ship import State
 from hive_orbit.agents.stations.arcs import Arcs
 from hive_orbit.physics import Engine, load_scenario
-from hive_orbit.physics.scenario import InvalidStations, list_scenarios
+from hive_orbit.physics.scenario import InvalidStations
+from hive_orbit.settings import list_scenarios
 from hive_orbit.simulation import HiveOrbit
 
 
@@ -22,7 +23,7 @@ def model(monkeypatch):
 
 def ready_for_a_collector(model, *stations):
     """The next thing that they build is a collector, and they have all it takes."""
-    model.engine.world.tick = max(model.engine.tick, model.rules.first_build)
+    model.engine.world.tick = max(model.engine.tick, model.settings.behaviour.station.first_build)
     for s in model.stations.values():
         s.goal = None
     for s in stations:
@@ -114,7 +115,7 @@ def test_a_long_queue_sends_the_ships_elsewhere(model):
     assert hauler.choose_home() == near.body
     hauler.hear(Need(near.name, 0.5, 0.5, 20, model.engine.tick))
     assert hauler.choose_home() != near.body
-    model.engine.world.tick += 20 * int(model.rules.queue_lifetime)  # nobody trusts such old news
+    model.engine.world.tick += 20 * int(model.settings.behaviour.news.queue_lifetime)  # nobody trusts such old news
     assert hauler.stations_by_wait()[0] == min(
         model.environment.stations,
         key=lambda b: np.linalg.norm(model.engine.bodies.state(float(hauler.tick), b)[0][0] - model.engine.ships.pos[ship]))
@@ -129,14 +130,14 @@ def test_the_collector_chooses_its_slot_in_the_arc_agreed(model):
     ready_for_a_collector(model, station)
     messages = run(model, 10)
     station.warehouse.stock[:] = 0  # only this one
-    messages += run(model, model.rules.build_time)
+    messages += run(model, model.settings.stations.build_time)
     proposal = messages[0]
     assert proposal.performative == Performative.PROPOSE and set(proposal.receivers) == {s.name for s in others}
     assert np.linalg.norm(model._position(station.name) - model._position(others[0].name)) > model.network.radius
     assert {m.sender for m in messages if m.performative == Performative.ACCEPT_PROPOSAL} == set(proposal.receivers)
     arc = decode(proposal.content)
     ring = model.engine.ring.slots
-    assert arc.slots == model.rules.arc_slots and np.flatnonzero(ring >= 0)[0] in arc.covers(len(ring))
+    assert arc.slots == model.settings.behaviour.arcs.slots and np.flatnonzero(ring >= 0)[0] in arc.covers(len(ring))
     assert messages[-1].performative == Performative.INFORM  # the arc is open again
     assert all(not s.arcs.granted for s in others)
 
@@ -153,7 +154,7 @@ def test_two_stations_that_want_the_same_slots_agree_by_themselves(model):
     model.step()
     for s in (first, second):
         s.arcs._choose = lambda s=s: choose(s.arcs)
-    run(model, 5 + model.rules.build_time)
+    run(model, 5 + model.settings.stations.build_time)
     assert model.calls["arc refused"] == 1 and model.calls["arc agreed"] == 2
     run(model, 60)
     assert first.arcs.built == 4 and second.arcs.built == 1
@@ -173,7 +174,7 @@ def test_a_station_that_does_not_answer_stops_nobody(model):
     quiet(model, station)
     silent.act = lambda: None
     ready_for_a_collector(model, station)
-    run(model, model.rules.arc_deadline + 3 + model.rules.build_time)
+    run(model, model.settings.behaviour.arcs.deadline + 3 + model.settings.stations.build_time)
     assert station.arcs.built == 1
 
 

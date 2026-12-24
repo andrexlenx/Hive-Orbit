@@ -39,7 +39,7 @@ class Initiator:
         a = self.agent
         self._count("made")
         self.action, self.proposals, self.contract = action, [], None
-        self.deadline = a.tick + a.rules.call_deadline
+        self.deadline = a.tick + a.behaviour.contracts.call_deadline
         self.conversation = a.send(Performative.CFP, receivers, action, Protocol.CONTRACT_NET,
                                    reply_by=self.deadline).conversation_id
         return True
@@ -79,7 +79,7 @@ class Initiator:
                     a.reply(m, Performative.REJECT_PROPOSAL, Because(Reason.OUTBID))
             a.reply(best, Performative.ACCEPT_PROPOSAL, offer)
             self.contract = best
-            self.deadline = a.tick + a.rules.contract_life(offer.arrival - a.tick)
+            self.deadline = a.tick + a.behaviour.contracts.life(offer.arrival - a.tick)
 
     def cancel(self) -> None:
         """The work is no longer needed."""

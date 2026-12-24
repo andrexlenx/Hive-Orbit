@@ -280,6 +280,7 @@ export const en = {
     invalid_ships: "The stations have no room for so many ships.",
     invalid_stock: "The initial resources must be positive numbers.",
     invalid_slots: "The ring has no room for so many slots.",
+    invalid_settings: "The scenario changes a parameter that does not exist, or to a value that is not allowed.",
     invalid_seed: "The seed must be an integer between 0 and 2^32 − 1.",
     invalid_world_scale: "The world scale must be between 0.5 and 100.",
     invalid_stations: "This scenario has no room for so many stations.",

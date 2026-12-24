@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from hive_orbit.physics.scenario import list_scenarios
+from hive_orbit.settings import list_scenarios
 
 from .saves import Saves
 from .session import PROTOCOL_VERSION, InvalidCommand, Session

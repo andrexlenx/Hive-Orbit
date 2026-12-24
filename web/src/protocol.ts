@@ -1,6 +1,6 @@
 // Messages exchanged with hive_orbit/server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -32,7 +32,10 @@ export interface Setup {
   stations: number; ships: { miner: number; hauler: number }; // shared by all the stations, like the stock
   stock: { metal: number; silicate: number; energy: number };
   slots: number; // of the Dyson ring
+  settings: Record<string, Setting>; // what it changes in the parameters of the world, by path: see hive_orbit/settings
 }
+
+export type Setting = number | boolean | number[];
 
 /** A scenario file of the server, and the values that it allows. Lengths are at world scale 1. */
 export interface WorldInfo {

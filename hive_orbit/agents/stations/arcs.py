@@ -100,25 +100,25 @@ class Arcs:
         arc = self._choose()
         if arc is None:
             return  # every free slot is already promised
-        self.arc, self.silent, self.deadline = arc, set(self.others), s.tick + s.rules.arc_deadline
+        self.arc, self.silent, self.deadline = arc, set(self.others), s.tick + s.behaviour.arcs.deadline
         self.conversation = s.send(Performative.PROPOSE, self.others, arc, Protocol.PROPOSE,
                                    reply_by=self.deadline).conversation_id
 
     def _choose(self) -> FillArc | None:
         """Around a free slot, better if beside other collectors, without the slots granted."""
-        ring, r, rng = self.station.engine.ring, self.station.rules, self.station.model.rng
+        ring, b, rng = self.station.engine.ring, self.station.behaviour, self.station.model.rng
         granted = set().union(*(self._slots(arc) for _, arc in self.granted.values()))
         free = [slot for slot in ring.free() if slot not in granted]
         if not free:
             return None
-        weight = 1 + r.compactness * ring.neighbors(ring.slots >= 0)[free]
+        weight = 1 + b.collector.compactness * ring.neighbors(ring.slots >= 0)[free]
         first = last = int(rng.choice(free, p=weight / weight.sum()))
         n, grown = len(ring.slots), True
         while grown:
             grown = False
             for side in (-1, 1):
                 end = first - 1 if side < 0 else last + 1
-                if last - first + 1 < min(r.arc_slots, n) and end % n not in granted:
+                if last - first + 1 < min(b.arcs.slots, n) and end % n not in granted:
                     first, last, grown = min(first, end), max(last, end), True
         return FillArc(self.station.name, first % n, last - first + 1, self.built)
 

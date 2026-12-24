@@ -42,8 +42,8 @@ Inside `hive_orbit/`:
 
 | Package | Contents |
 | --- | --- |
-| `settings` | every number that the agents use |
-| `physics` | the engine. It depends only on numpy and Numba, and knows nothing about the agents |
+| `settings` | every parameter, with its limits. It depends on nothing else |
+| `physics` | the engine. It depends only on the settings, numpy and Numba, and knows nothing about the agents |
 | `agents` | who decides: ships and stations, and the messages between them |
 | `simulation` | a whole simulation: the Mesa model, what the agents act on, the metrics, the experiments |
 | `server` | FastAPI and WebSocket: the setup page, the saved scenarios, the simulation under way |
@@ -53,7 +53,7 @@ Inside `physics/`:
 | Module | Contents |
 | --- | --- |
 | `engine` | what agents and server use |
-| `scenario`, `ships`, `world` | a world as its file describes it, the arrays of the ships, the state that all the modules share |
+| `scenario`, `ships`, `world` | a world, from its file and the settings, the arrays of the ships, the state that all the modules share |
 | `orders` | what ships are told to do |
 | `space/` | `orbits`, `geometry`, `bodies`, `integrator`: celestial bodies and gravity. `ground`: surface of the asteroids, places to land |
 | `places/` | `docking`: around a station. `swarm`: the Dyson ring. `founding`: where one more station can go |
@@ -96,7 +96,7 @@ At each tick the messages of the last one are delivered, all agents perceive the
 | --- | --- |
 | Miner | explores or goes back to a site it knows, with a probability that grows with the richest one it knows. It digs, calls a Hauler before its hold is full, and leaves when the site is poor in comparison with the others it knows |
 | Hauler | waits where it has heard of cargo, answers the calls with an offer or a reason to refuse, and helps the ships without energy when it is worth it: it takes their cargo or, if its own hold is full, hands over part of it and goes on collecting |
-| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship. A long queue holds back new ships, and the energy for a collector comes before the recharges. A ship takes `build_time` ticks, 40, and the next one can start as soon as it has left the bay. With the other stations it agrees on the arc of the ring for its next collector |
+| MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship. A long queue holds back new ships, and the energy for a collector comes before the recharges. A ship takes `stations.build_time` ticks, 40, and the next one can start as soon as it has left the bay. With the other stations it agrees on the arc of the ring for its next collector |
 | Collector | chooses a slot, better if beside other collectors, and stays there. With more than one station, it chooses in the arc that they have agreed on |
 | Founder | goes to the place that its station has told it, and opens into a new station |
 
@@ -109,9 +109,9 @@ What they say follows four FIPA standards: ACL messages ([SC00061G](http://www.f
 | an arc of the ring, between stations | `propose`, then `accept-proposal` or `reject-proposal`, then `inform` when the collector has left; `cancel` if the station gives up |
 | news | `inform`: what the station needs and how long its queue is, the sites known by the ships that wait there, and which station is founding another |
 
-Agents also talk without messages, as ants do: a Miner writes how rich its site is on a beacon, which stays there for whoever passes by. A message only reaches those within `communication_radius`, one tick later, and the sender does not know who has heard it. Only the stations have bridges that reach each other from any distance.
+Agents also talk without messages, as ants do: a Miner writes how rich its site is on a beacon, which stays there for whoever passes by. A message only reaches those within `ships.communication_radius`, one tick later, and the sender does not know who has heard it. Only the stations have bridges that reach each other from any distance.
 
-Rich deposits are rare (`rarity`), so it pays to share the news about them.
+Rich deposits are rare (`asteroids.rarity`), so it pays to share the news about them.
 
 On the map a line joins those who are talking. The panel of the messages shows the latest ones, or those of the ship or station you select, and its menu filters them by type.
 
@@ -121,29 +121,52 @@ The setup page, or `--stations`, sets how many MegaStations there are: up to fou
 
 - **Ships** belong to no station. Each one goes where it expects to be served first: the time of the trip, plus the queue in the latest news it has.
 - **Energy** of the ring goes to all the stations in equal parts. Each one has its own warehouse for the rest.
-- **Slots**: before it builds a collector, a station proposes an arc of `arc_slots` slots to the others, who refuse if it overlaps with their own. If two propose the same slots in the same tick, the one that has built fewer collectors comes first, then the name decides. An arc is for one collector, because the ring turns faster than the stations and no part of it stays near any of them.
+- **Slots**: before it builds a collector, a station proposes an arc of `behaviour.arcs.slots` slots to the others, who refuse if it overlaps with their own. If two propose the same slots in the same tick, the one that has built fewer collectors comes first, then the name decides. An arc is for one collector, because the ring turns faster than the stations and no part of it stays near any of them.
 - With one station there is nobody to agree with, and the collector chooses in the whole ring.
 
 ### New stations
 
-A station can found another during the simulation, up to `most_stations`, four with the first ones. It decides by itself, because it pays by itself.
+A station can found another during the simulation, up to `stations.most_stations`, four with the first ones. It decides by itself, because it pays by itself.
 
-- **When**: once its queue stays above `founding_queue` ships, a founder competes with the other hulls it could build, and wins more often as the queue grows. It costs 12 of metal, 12 of silicate and 37 of energy in `base`, 20 of which are for the new station.
+- **When**: once its queue stays above `behaviour.station.founding_queue` ships, a founder competes with the other hulls it could build, and wins more often as the queue grows. It costs 12 of metal, 12 of silicate and 37 of energy in `base`, 20 of which are for the new station.
 - **Where**: on the inner edge of the asteroid belt, as far as possible from the other stations. Asteroids cross every orbit inside the belt. If a planet is too near to that edge, the place is on the other side of the planet. If nothing is free, as in a small world, no station is founded. The place is reserved as soon as the work starts, and the routes of the ships avoid it.
-- **How**: the founder goes there, opens in `unfolding` ticks and becomes a station: on the map, the station grows around its core. Its warehouse is empty but for the energy it has brought, and from then on it is like the others.
-- **Who knows**: the other stations hear of it at once and wait `founding_pause` ticks before they think of another one. Ships only learn of it from the news of its needs, which they pass on.
+- **How**: the founder goes there, opens in `stations.unfolding` ticks and becomes a station: on the map, the station grows around its core. Its warehouse is empty but for the energy it has brought, and from then on it is like the others.
+- **Who knows**: the other stations hear of it at once and wait `behaviour.station.founding_pause` ticks before they think of another one. Ships only learn of it from the news of its needs, which they pass on.
 
-`--set founding=false` keeps the initial stations only.
+`--set stations.founding=false` keeps the initial stations only.
 
 ## Experiments
 
 ```sh
 python -m hive_orbit.simulation --seeds 1-6 --ticks 10000                       # one line for each seed, and the mean
-python -m hive_orbit.simulation --set transport=false --csv no-transport.csv    # the same without the Contract Net
+python -m hive_orbit.simulation --set behaviour.contracts.transport=false --csv no-transport.csv    # the same without the Contract Net
 python -m hive_orbit.simulation --stations 3                                    # with three stations
 ```
 
-`--set` changes a rule of `hive_orbit/settings/rules.py`: `transport`, `beacons`, `reports`, `fault_rate`, `dig_rate` and all the others. The CSV holds the metrics every 50 ticks. A scenario can change them too, under `"agents"` in its file. The same seed always gives the same simulation.
+`--set` changes a parameter, and `--list` shows them all with their limits. `--stock energy=300` changes what the stations own at the start. The CSV holds the metrics every 50 ticks. The same seed always gives the same simulation.
+
+## Parameters
+
+Every number that can be changed is in `hive_orbit/settings/`, declared once with its default and its limits:
+
+```python
+dig_rate: float = number(0.01, 0.0001, 1, "cargo/tick")
+```
+
+| Module | Contents |
+| --- | --- |
+| `asteroids` | how many they are, how large, what they are made of; how fast Miners dig and what it costs |
+| `ships` | mass, hold, thrust and battery of each hull; radio, transfer of energy, faults |
+| `ring` | the energy of the collectors |
+| `stations` | speed of the terminals, costs, building time, new stations |
+| `behaviour` | how the agents decide: thresholds, margins, patience, contracts |
+| `fields` | how a parameter is declared and checked |
+| `worlds` | the files of `scenarios/` |
+
+- A parameter is known by its path, such as `mining.dig_rate` or `behaviour.miner.poor`. In the code of an agent, that is `self.settings.mining.dig_rate` and `self.behaviour.miner.poor`.
+- A scenario file lists under `"settings"` only what differs from the defaults. A scenario saved from the browser does the same with the world it starts from: the setup page does not show these parameters yet, but keeps the ones that a file has.
+- A value out of its limits is refused, before the simulation starts.
+- What comes from the drawings, such as the size of a hull, is not here: another value would break the docking.
 
 ## Proportions
 
@@ -171,7 +194,7 @@ engine.go_to(ship, target, pace=0.4)                 # leaves
 
 ## Landing
 
-A hull with a `landing_height` in the scenario, such as the Miner, lands on asteroids. Nothing else to ask: `go_to` ends on the ground, with the drill against the rock, and the next trip starts from there. The other hulls stop above the surface.
+A hull with a `landing_height` in `SHAPES`, in `physics/scenario.py`, such as the Miner, lands on asteroids. Nothing else to ask: `go_to` ends on the ground, with the drill against the rock, and the next trip starts from there. The other hulls stop above the surface.
 
 - The ship comes down along a reserved lane, on ground flat enough for its legs, and points its nose straight at it. Going down and up costs energy, already in the estimate of the trip.
 - The `arrival` event comes at touchdown. The legs are out by then, and the drill comes out after it.
@@ -206,7 +229,7 @@ engine.go_to(ship, asteroid, pace=0.4)  # a docked ship leaves through its own l
 
 The engine does not decide who goes first: it only grants a free place to the first ship that asks. Lanes are reserved, and the station powers the ships on them, so a ship out of energy never blocks the others.
 
-One more station can open during the simulation. Its place is kept from the moment it is added, and only a hull with `"founder": true` goes there:
+One more station can open during the simulation. Its place is kept from the moment it is added, and only a founder goes there:
 
 ```python
 site = engine.add_site("MegaStation-2", engine.find_place())  # find_place gives None if there is no room
@@ -224,11 +247,11 @@ engine.meet(hauler, derelict, pace=0.4)              # raises a `meeting` event 
 engine.exchange(hauler, derelict, energy=2, cargo=1)  # a negative cargo goes from the hauler to the derelict
 ```
 
-The derelict receives `energy * transfer_efficiency`. This parameter of the scenario, together with `ship_value`, makes recovery more or less worthwhile.
+The derelict receives `energy * transfer_efficiency`. This parameter, in `ships`, together with `behaviour.hauler.ship_value`, makes recovery more or less worthwhile.
 
 ## Dyson ring
 
-The ring has a fixed number of slots (`ring` in the scenario) that turn around the star as free orbits. A collector is a hull with `"collector": true`: it is built in the bay of a station, flies to a slot and stays there for good.
+The ring has a fixed number of slots (`ring` in the scenario) that turn around the star as free orbits. A collector is built in the bay of a station, flies to a slot and stays there for good.
 
 ```python
 ship = engine.build(station, "collector")  # None if the bay is not empty

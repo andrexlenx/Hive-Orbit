@@ -27,7 +27,7 @@ from hive_orbit.agents.messages.ontology import (
 from hive_orbit.agents.ships.ship import State
 from hive_orbit.agents.stations.station import Request
 from hive_orbit.physics import load_scenario
-from hive_orbit.settings.rules import load_rules
+from hive_orbit.settings import load_settings
 from hive_orbit.simulation import HiveOrbit
 
 CARGO = Cargo(0.5, 1.0)
@@ -269,7 +269,7 @@ def test_the_energy_for_a_collector_comes_before_the_recharges(model):
     warehouse = station.warehouse
     docked = model.engine.build(station.body, "hauler", energy=1.0)
     warehouse.energy, station.goal = 1.0, "collector"
-    model.engine.world.tick = model.rules.first_build
+    model.engine.world.tick = model.settings.behaviour.station.first_build
     station._build()
     env.recharge(docked)
     assert model.engine.ships.energy[docked] == 1.0 and warehouse.energy == 1.0
@@ -365,7 +365,7 @@ def test_the_same_seed_gives_the_same_simulation():
 
 
 def test_without_transport_the_miners_carry_their_own_cargo():
-    model = HiveOrbit("base", 1, rules=load_rules("base", transport=False))
+    model = HiveOrbit("base", 1, settings=load_settings("base", {"behaviour.contracts.transport": False}))
     here, _ = neighbours(model)
     miner = at_an_asteroid(model, "miner", here, State.DIGGING, cargo=2.0)
     messages, _ = run(model, 60)
@@ -403,5 +403,5 @@ def test_a_docked_ship_unloads_and_recharges_at_the_same_time(model):
 
 
 def test_the_file_of_a_scenario_can_change_the_rules():
-    assert load_rules("planetary").stock["energy"] > load_rules("base").stock["energy"]
-    assert load_rules("planetary", dig_rate=1.0).dig_rate == 1.0
+    assert load_settings("planetary").asteroids.count > load_settings("base").asteroids.count
+    assert load_settings("planetary", {"mining.dig_rate": 1}).mining.dig_rate == 1.0

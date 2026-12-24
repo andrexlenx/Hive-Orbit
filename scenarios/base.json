@@ -56,59 +56,16 @@
     {
       "prefix": "AST",
       "parent": "Sun",
-      "count": 90,
       "a": [
         70,
         110
-      ],
-      "radius": [
-        0.7,
-        2.1
-      ],
-      "classes": {
-        "C": 0.5,
-        "S": 0.3,
-        "M": 0.2
-      }
+      ]
     }
   ],
   "ring": {
     "parent": "Sun",
     "radius": 16,
     "slot_count": 120
-  },
-  "hulls": {
-    "miner": {
-      "radius": 0.65,
-      "empty_mass": 1.0,
-      "capacity": 2.0,
-      "thrust": 0.01,
-      "energy_capacity": 6.0,
-      "landing_height": 0.55
-    },
-    "hauler": {
-      "radius": 0.65,
-      "empty_mass": 1.0,
-      "capacity": 4.0,
-      "thrust": 0.0167,
-      "energy_capacity": 12.0
-    },
-    "collector": {
-      "radius": 0.3,
-      "empty_mass": 1.0,
-      "capacity": 0.0,
-      "thrust": 0.01,
-      "energy_capacity": 6.0,
-      "collector": true
-    },
-    "founder": {
-      "radius": 0.65,
-      "empty_mass": 4.0,
-      "capacity": 0.0,
-      "thrust": 0.02,
-      "energy_capacity": 12.0,
-      "founder": true
-    }
   },
   "ships": [
     {
@@ -232,9 +189,5 @@
       "parent": "MegaStation"
     }
   ],
-  "parameters": {
-    "communication_radius": 25.0,
-    "transfer_efficiency": 0.6,
-    "ship_value": 1.0
-  }
+  "stock": { "metal": 6, "silicate": 10, "energy": 150 }
 }

@@ -4,13 +4,16 @@ and what the ore on board is made of. It decides nothing.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 from numpy.typing import NDArray
 
 from hive_orbit.agents.messages.ontology import Cargo, Site
 from hive_orbit.physics import Engine
 from hive_orbit.physics.space.orbits import Vectors
-from hive_orbit.settings.rules import MATERIALS, Rules, SpectralClass
+from hive_orbit.settings import Settings
+from hive_orbit.settings.asteroids import MATERIALS, SpectralClass
 
 
 class Warehouse:
@@ -30,14 +33,17 @@ class Warehouse:
 
 
 class Environment:
-    def __init__(self, engine: Engine, rules: Rules, rng: np.random.Generator) -> None:
-        self.engine, self.rules = engine, rules
+    def __init__(
+        self, engine: Engine, settings: Settings, stock: Mapping[str, float], rng: np.random.Generator
+    ) -> None:
+        self.engine, self.settings = engine, settings
+        self.classes, rocks = settings.asteroids.classes, settings.asteroids
         bodies, k = engine.scenario.bodies, engine.scenario.world_scale
         self.asteroids = np.array([i for i, b in enumerate(bodies) if b.kind == "asteroid"], dtype=np.int64)
         self.names = {b.name: i for i, b in enumerate(bodies)}
         # hidden until somebody digs there
-        self._grade = {a: rules.grade(self.spectral_class(a), float(rng.random())) for a in self.asteroids.tolist()}
-        self._initial = {a: rules.ore_per_area * (bodies[a].radius / k) ** 2 for a in self.asteroids.tolist()}
+        self._grade = {a: rocks.grade(self.spectral_class(a), float(rng.random())) for a in self.asteroids.tolist()}
+        self._initial = {a: rocks.ore_per_area * (bodies[a].radius / k) ** 2 for a in self.asteroids.tolist()}
         self._left = dict(self._initial)
         self.beacons: dict[int, Site] = {}  # by asteroid: they stay when the miner leaves
         self.updated: set[int] = set()  # beacons written in this tick
@@ -48,14 +54,14 @@ class Environment:
         self.founders: dict[int, int] = {}  # by site of a station that is not there yet, -1 until it is built
         n = len(self.stations)  # they share the initial stock: more stations do not start richer
         self.warehouses = {
-            b: Warehouse(np.array([float(rules.stock[m]) / n for m in MATERIALS]), float(rules.stock["energy"]) / n)
+            b: Warehouse(np.array([float(stock[m]) / n for m in MATERIALS]), float(stock["energy"]) / n)
             for b in self.stations
         }
 
     # --- what everybody can see ---------------------------------------------------------
 
     def spectral_class(self, asteroid: int) -> SpectralClass:
-        return self.rules.classes[self.engine.scenario.bodies[asteroid].data["spectral_class"]]
+        return self.classes[self.engine.scenario.bodies[asteroid].data["spectral_class"]]
 
     def positions(self) -> Vectors:
         """Of the asteroids, now, in the order of `asteroids`."""
@@ -75,9 +81,9 @@ class Environment:
         e, a = self.engine, int(self.engine.ships.body[ship])
         grade, share = self.survey(a)
         room = e.scenario.hulls[e.ships.hull[ship]].capacity - e.cargo(ship)
-        ore = max(min(self.rules.dig_rate * grade * share, room, self._left[a],
-                      float(e.ships.energy[ship]) / self.rules.dig_cost), 0.0)
-        if not e.dig(ship, ore, ore * self.rules.dig_cost):
+        ore = max(min(self.settings.mining.dig_rate * grade * share, room, self._left[a],
+                      float(e.ships.energy[ship]) / self.settings.mining.dig_cost), 0.0)
+        if not e.dig(ship, ore, ore * self.settings.mining.dig_cost):
             return 0.0
         self._left[a] -= ore
         metal = self.spectral_class(a).metal
@@ -114,7 +120,7 @@ class Environment:
     def unload(self, ship: int) -> bool:
         """One tick of unloading. False when the hold is empty."""
         amount = self.engine.cargo(ship)
-        part = min(self.rules.unload_rate, amount)
+        part = min(self.settings.stations.unload_rate, amount)
         if part <= 1e-9 or not self.engine.unload(ship, part):
             return False
         moved = self._on_board[ship] * (part / amount)
@@ -128,7 +134,7 @@ class Environment:
         """One tick of recharge, if the station has energy."""
         s = self.engine.ships
         warehouse = self.warehouses[int(s.body[ship])]
-        part = min(self.rules.recharge_rate, float(s.energy_capacity[ship] - s.energy[ship]),
+        part = min(self.settings.stations.recharge_rate, float(s.energy_capacity[ship] - s.energy[ship]),
                    warehouse.energy - warehouse.saved)
         if part > 0 and self.engine.recharge(ship, part):
             warehouse.energy -= part

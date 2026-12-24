@@ -72,7 +72,7 @@ class ShipAgent(FipaAgent):
         self.terminal = -1
         self.rescue = Initiator(self, "rescue", lambda o: (o.cargo, o.arrival))
         self.next_call = 0  # tick of the next call for help
-        self.call_gap = model.rules.rescue_interval
+        self.call_gap = self.behaviour.contracts.rescue_interval
 
     # --- what it can read of itself and around ---------------------------------------------
 
@@ -123,7 +123,7 @@ class ShipAgent(FipaAgent):
 
     def perceive(self) -> None:
         super().perceive()
-        if self.rules.beacons and (self.tick + self.ship) % 10 == 0:
+        if self.behaviour.news.beacons and (self.tick + self.ship) % 10 == 0:
             near = self.distances() * self.engine.scenario.world_scale <= self.model.network.radius
             for a in self.environment.asteroids[near].tolist():
                 if a in self.environment.beacons:
@@ -211,7 +211,7 @@ class ShipAgent(FipaAgent):
         self.state, self.since = state, self.tick
 
     def later(self) -> None:
-        self.ready = self.tick + self.rules.retry
+        self.ready = self.tick + self.behaviour.trips.retry
 
     # --- trips ---------------------------------------------------------------------------------
 
@@ -222,25 +222,25 @@ class ShipAgent(FipaAgent):
             trip = estimate(pace)
             if trip is None:
                 return None
-            if trip.energy * self.rules.margin + keep <= self.energy:
+            if trip.energy * self.behaviour.trips.margin + keep <= self.energy:
                 return trip
         return None
 
     def stations_by_wait(self, ship: int | None = None) -> list[int]:
         """The stations that it knows, from the one where a ship, this one if not given, would be served first:
         about how long the trip takes, plus the queue there according to the latest news."""
-        e, r = self.environment, self.rules
-        stations = [b for b in e.stations if b in e.first_stations or self._name(b) in self.needs]
+        e, b = self.environment, self.behaviour
+        stations = [i for i in e.stations if i in e.first_stations or self._name(i) in self.needs]
         if len(stations) == 1:
             return stations
         e, i = self.engine, self.ship if ship is None else ship
         d = np.linalg.norm(e.bodies.state(float(self.tick), stations)[0] - e.ships.pos[i], axis=1)
-        thrust = r.home_paces[0] * e.scenario.hulls[e.ships.hull[i]].thrust / e.ships.mass[i]
+        thrust = b.trips.home_paces[0] * e.scenario.hulls[e.ships.hull[i]].thrust / e.ships.mass[i]
         wait = 2 * np.sqrt(d / thrust)  # it speeds up for half of the way, then it slows down
         for k, station in enumerate(stations):
             news = self.needs.get(self._name(station))
             if news is not None:
-                wait[k] += r.turn * news.queue * np.exp(-(self.tick - news.tick) / r.queue_lifetime)
+                wait[k] += b.trips.turn * news.queue * np.exp(-(self.tick - news.tick) / b.news.queue_lifetime)
         return [stations[k] for k in np.argsort(wait, kind="stable")]
 
     def choose_home(self) -> int:
@@ -253,9 +253,9 @@ class ShipAgent(FipaAgent):
             return False
         stranded = True
         for station in self.stations_by_wait():
-            for pace in self.rules.home_paces:
+            for pace in self.behaviour.trips.home_paces:
                 trip = self.engine.estimate_trip(self.ship, station, pace)
-                if trip is None or trip.energy * self.rules.margin <= self.energy:
+                if trip is None or trip.energy * self.behaviour.trips.margin <= self.energy:
                     break
             if trip is not None and trip.energy > self.energy:
                 continue  # even the slowest is too expensive
@@ -275,7 +275,7 @@ class ShipAgent(FipaAgent):
     # --- at the station ----------------------------------------------------------------------
 
     def _use_station(self) -> None:
-        if self.rules.reports and (self.tick + self.ship) % self.rules.report_interval == 0:
+        if self.behaviour.news.reports and (self.tick + self.ship) % self.behaviour.news.report_interval == 0:
             self._report()
         if self.state == State.QUEUEING:
             if self.dock_request is None and self.ship in self.engine.queue(self.body):
@@ -290,8 +290,8 @@ class ShipAgent(FipaAgent):
             self.environment.recharge(self.ship)  # in the same tick: neither waits for the other
             if unloading:
                 return
-            enough = (self.tick - self.since > self.rules.longest_service
-                      and self.energy > self.rules.enough_charge * self.battery)
+            enough = (self.tick - self.since > self.behaviour.station.longest_service
+                      and self.energy > self.behaviour.station.enough_charge * self.battery)
             if (enough or self.energy >= self.battery - 0.01) and self.tick >= self.ready:
                 self.work()
 
@@ -310,7 +310,7 @@ class ShipAgent(FipaAgent):
 
     def _report(self) -> None:
         """Like the dance of the bees: those who wait tell each other where it is worth going."""
-        latest = sorted(self.sites.values(), key=lambda s: -s.tick)[:self.rules.report_sites]
+        latest = sorted(self.sites.values(), key=lambda s: -s.tick)[:self.behaviour.news.report_sites]
         listeners = self.in_range("miner", "hauler")
         if latest and listeners:
             self.send(Performative.INFORM, listeners, SiteReport(tuple(latest)))
@@ -319,10 +319,10 @@ class ShipAgent(FipaAgent):
 
     def _ask_for_rescue(self) -> None:
         """Again and again, but less and less often while nobody accepts."""
-        r = self.rules
+        b = self.behaviour
         self.rescue.step()
         if self.rescue.contract is not None:
-            self.call_gap = r.rescue_interval
+            self.call_gap = b.contracts.rescue_interval
         if self.rescue.busy or self.tick < self.next_call:
             return
         self.next_call = self.tick + self.call_gap
@@ -334,4 +334,4 @@ class ShipAgent(FipaAgent):
                    self.environment.cargo(i), self.energy),
             self.in_range("hauler"))
         if heard:
-            self.call_gap = min(2 * self.call_gap, r.longest_rescue_interval)
+            self.call_gap = min(2 * self.call_gap, b.contracts.longest_rescue_interval)

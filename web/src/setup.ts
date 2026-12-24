@@ -1,6 +1,6 @@
 // The rules of the setup page: which values a world allows, and scenarios as files.
 
-import type { Setup, WorldInfo } from "./protocol.ts";
+import type { Setting, Setup, WorldInfo } from "./protocol.ts";
 
 export const WORLD_SCALES = [1, 4, 8, 16, 32];
 const MOST_STOCK = 1_000_000;
@@ -47,14 +47,20 @@ export function fit(w: WorldInfo, s: Setup): Setup {
   return {
     name: s.name.slice(0, LONGEST_NAME), world: w.defaults.world, seed: whole(s.seed, seed), worldScale, stations, ships: { miner, hauler },
     stock: { metal: clamp(s.stock.metal, stock), silicate: clamp(s.stock.silicate, stock), energy: clamp(s.stock.energy, stock) },
-    slots: whole(s.slots, { min: w.minSlots, max: mostSlots(w, worldScale) }),
+    slots: whole(s.slots, { min: w.minSlots, max: mostSlots(w, worldScale) }), settings: s.settings,
   };
 }
 
 export function sameSetup(a: Setup, b: Setup): boolean {
   return a.name === b.name && a.world === b.world && a.seed === b.seed && a.worldScale === b.worldScale && a.stations === b.stations
     && a.slots === b.slots && a.ships.miner === b.ships.miner && a.ships.hauler === b.ships.hauler
-    && a.stock.metal === b.stock.metal && a.stock.silicate === b.stock.silicate && a.stock.energy === b.stock.energy;
+    && a.stock.metal === b.stock.metal && a.stock.silicate === b.stock.silicate && a.stock.energy === b.stock.energy
+    && sameSettings(a.settings, b.settings);
+}
+
+function sameSettings(a: Record<string, Setting>, b: Record<string, Setting>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && String(a[k]) === String(b[k]));
 }
 
 /** The content of a file. Null if it is not a scenario, or if its world does not exist here. */
@@ -63,10 +69,11 @@ export function readSetup(text: string, worlds: readonly WorldInfo[]): Setup | n
   try { d = JSON.parse(text); } catch { return null; }
   const record = (x: unknown): Record<string, unknown> => (typeof x === "object" && x !== null ? x as Record<string, unknown> : {});
   const s = record(d), ships = record(s.ships), stock = record(s.stock);
+  const settings = record(s.settings) as Record<string, Setting>; // the server checks them; older files have none
   const w = worlds.find((x) => x.defaults.world === s.world);
   const numbers = [s.seed, s.worldScale, s.stations, s.slots, ships.miner, ships.hauler, stock.metal, stock.silicate, stock.energy];
   if (!w || typeof s.name !== "string" || !numbers.every(Number.isFinite)) return null;
-  return fit(w, d as Setup);
+  return fit(w, { ...(d as Setup), settings });
 }
 
 export function writeSetup(s: Setup): string {

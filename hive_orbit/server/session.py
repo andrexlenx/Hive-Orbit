@@ -15,12 +15,12 @@ from hive_orbit.agents.messages.acl import Message
 from hive_orbit.agents.ships.founder import Founder
 from hive_orbit.agents.stations.station import Station
 from hive_orbit.physics import Event, Trip
-from hive_orbit.settings.rules import load_rules
+from hive_orbit.settings import load_settings
 from hive_orbit.simulation import HiveOrbit
 
 from .setup import Setup, default_setup
 
-PROTOCOL_VERSION = 11
+PROTOCOL_VERSION = 12
 SPEEDS = (0.5, 1, 5, 20, 50)  # ticks per snapshot: below 1, some snapshots are skipped
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner",
                "state")
@@ -45,8 +45,8 @@ class Session:
         self.paused = False
         self.speed: float = 1
         self._due = 0.0  # part of a tick already waited for
-        rules = load_rules(s.world, fault_rate=fault_rate, stock=s.stock)
-        self.model = HiveOrbit(s.world, s.seed, s.world_scale, rules, s.stations, s.ships, s.slots)
+        settings = load_settings(s.world, {"ships.fault_rate": fault_rate, **s.settings})
+        self.model = HiveOrbit(s.world, s.seed, s.world_scale, settings, s.stations, s.ships, s.slots, s.stock)
         self.engine = self.model.engine
         self._builders: dict[int, int] = {}  # the station that built each collector
         self._installed: dict[int, int] = {}  # tick at which each collector has reached its slot
