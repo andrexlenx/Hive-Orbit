@@ -4,9 +4,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from physics import Engine, load_scenario
-from physics.ships import ShipStatus
-from physics.swarm import APPROACH_HEIGHT
+from hive_orbit.physics import Engine, load_scenario
+from hive_orbit.physics.places.swarm import APPROACH_HEIGHT
+from hive_orbit.physics.ships import ShipStatus
 
 
 def engine(slot_count=None):

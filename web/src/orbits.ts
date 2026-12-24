@@ -1,4 +1,4 @@
-// Same formulas as physics/orbits.py: test/orbits.test.ts compares the two.
+// Same formulas as hive_orbit/physics/space/orbits.py: test/orbits.test.ts compares the two.
 
 import type { Body, Orbit } from "./protocol.ts";
 

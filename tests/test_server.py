@@ -4,13 +4,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from agents import HiveOrbit
-from physics.scenario import list_scenarios
-from server.app import create_app
-from server.lobby import Lobby
-from server.saves import Saves
-from server.session import HISTORY, SHIP_FIELDS, STATION_HISTORY, InvalidCommand, Session
-from server.setup import default_setup, read_setup
+from hive_orbit.physics.scenario import list_scenarios
+from hive_orbit.server.app import create_app
+from hive_orbit.server.lobby import Lobby
+from hive_orbit.server.saves import Saves
+from hive_orbit.server.session import HISTORY, SHIP_FIELDS, STATION_HISTORY, InvalidCommand, Session
+from hive_orbit.server.setup import default_setup, read_setup
+from hive_orbit.simulation import HiveOrbit
 
 from .generate_web_orbits import TARGET, cases
 

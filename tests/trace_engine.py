@@ -14,10 +14,10 @@ from dataclasses import replace
 
 import numpy as np
 
-from agents import HiveOrbit
-from agents.rules import load_rules
-from physics import Engine, Event, load_scenario
-from physics.ships import ShipStatus
+from hive_orbit.physics import Engine, Event, load_scenario
+from hive_orbit.physics.ships import ShipStatus
+from hive_orbit.settings.rules import load_rules
+from hive_orbit.simulation import HiveOrbit
 
 SHIP_ARRAYS = ("pos", "vel", "heading", "mass", "radius", "thrust", "status", "energy",
                "energy_capacity", "body", "partner", "offset", "nose", "opening")

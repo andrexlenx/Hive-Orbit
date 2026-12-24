@@ -3,9 +3,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from physics import Engine, load_scenario
-from physics.ships import ShipStatus
-from physics.traffic import separate
+from hive_orbit.physics import Engine, load_scenario
+from hive_orbit.physics.flight.traffic import separate
+from hive_orbit.physics.ships import ShipStatus
 
 PLENTY = 1e9
 

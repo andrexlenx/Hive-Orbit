@@ -16,58 +16,59 @@ source .venv/bin/activate        # on Windows: .venv\Scripts\activate
 pip install -e ".[server,dev]"
 npm --prefix web ci
 npm --prefix web run build
-python -m server
+python -m hive_orbit.server
 ```
 
 The first run takes a few seconds more: Numba compiles the heaviest loops of the engine and keeps the result.
 
 Then open http://localhost:8000, set up a simulation and start it. `--scenario`, `--stations`, `--world-scale` and `--seed` change what the setup page shows first. `--fault-rate 0.0003` breaks a battery now and then, so that there are derelicts to recover.
 
-To work on the interface, keep `python -m server` running and start `npm --prefix web run dev`.
+To work on the interface, keep `python -m hive_orbit.server` running and start `npm --prefix web run dev`.
 
 ## Structure
 
 | Folder | Contents |
 | --- | --- |
-| `physics/` | the engine: celestial bodies, orbits, gravity, ships, guidance, docking, traffic, Dyson ring. Depends only on numpy and Numba |
-| `agents/` | the agents, in Mesa, their messages and the experiments |
+| `hive_orbit/` | the simulator, in Python: see below |
 | `scenarios/` | the worlds, in JSON |
-| `server/` | FastAPI and WebSocket: the setup page, the saved scenarios, the simulation under way |
 | `saves/` | the scenarios saved from the browser, not in the repository |
 | `web/` | map in PixiJS, pages and panels in React |
 | `web/src/i18n/` | texts of the interface |
 | `web/src/art/` | drawings of ships, stations and celestial bodies, in SVG |
 | `art/` | scripts that make the drawings, and [how to animate them](art/README.md) |
-| `tests/` | tests of the engine, the server and the drawings |
+| `tests/` | tests of the simulator and the drawings |
 
-Inside `physics/`, each module only imports the ones above it:
+Inside `hive_orbit/`:
+
+| Package | Contents |
+| --- | --- |
+| `settings` | every number that the agents use |
+| `physics` | the engine. It depends only on numpy and Numba, and knows nothing about the agents |
+| `agents` | who decides: ships and stations, and the messages between them |
+| `simulation` | a whole simulation: the Mesa model, what the agents act on, the metrics, the experiments |
+| `server` | FastAPI and WebSocket: the setup page, the saved scenarios, the simulation under way |
+
+Inside `physics/`:
 
 | Module | Contents |
 | --- | --- |
-| `orbits`, `geometry`, `scenario`, `bodies`, `integrator`, `ships` | the basis: orbits, plane geometry, worlds, gravity, integration, arrays of the ships |
-| `kernels` | the heaviest loops, compiled by Numba |
-| `legs` | stretches of a trip |
-| `docking`, `swarm`, `traffic`, `guidance` | places at a station, Dyson ring, avoidance, search of a route |
-| `ground` | surface of the asteroids, places to land |
-| `world` | the state shared by the modules below |
-| `founding` | where one more station can go |
-| `planning`, `orders`, `arrivals` | a trip from the estimate to its end |
-| `control`, `motion`, `contacts` | what moves the ships at each tick |
 | `engine` | what agents and server use |
+| `scenario`, `ships`, `world` | a world as its file describes it, the arrays of the ships, the state that all the modules share |
+| `orders` | what ships are told to do |
+| `space/` | `orbits`, `geometry`, `bodies`, `integrator`: celestial bodies and gravity. `ground`: surface of the asteroids, places to land |
+| `places/` | `docking`: around a station. `swarm`: the Dyson ring. `founding`: where one more station can go |
+| `flight/` | `guidance`: search of a route. `legs`, `planning`, `arrivals`: a trip from the estimate to its end. `control`, `motion`, `traffic`, `contacts`: what moves the ships at each tick. `kernels`: the heaviest loops, compiled by Numba |
 
 Inside `agents/`:
 
 | Module | Contents |
 | --- | --- |
-| `acl`, `ontology` | FIPA-ACL messages, and what they can be about |
-| `network` | short-range radio, and the bridges between the stations |
-| `contract_net` | who calls for proposals and chooses one |
-| `arcs` | how the stations share the Dyson ring |
-| `rules` | every number that the agents use |
-| `environment` | deposits, beacons, warehouses of the stations |
-| `agent`, `ship` | what all agents, and all ships, have in common |
-| `miner`, `hauler`, `collector`, `founder`, `station` | the five kinds of agent |
-| `model`, `metrics` | the Mesa model and what it measures |
+| `agent` | what all agents have in common |
+| `messages/` | `acl`, `ontology`: FIPA-ACL messages, and what they can be about. `network`: short-range radio, and the bridges between the stations. `contract_net`: who calls for proposals and chooses one |
+| `ships/` | `ship`: what all ships have in common. `miner`, `hauler`, `collector`, `founder` |
+| `stations/` | `station`: the MegaStation. `arcs`: how the stations share the Dyson ring |
+
+Inside `simulation/`, `model` is the Mesa model, `environment` holds deposits, beacons and warehouses, and `metrics` is what is measured.
 
 `python -m tests.trace_engine` prints a fingerprint of some whole simulations: a refactoring must not change it.
 
@@ -137,12 +138,12 @@ A station can found another during the simulation, up to `most_stations`, four w
 ## Experiments
 
 ```sh
-python -m agents --seeds 1-6 --ticks 10000                       # one line for each seed, and the mean
-python -m agents --set transport=false --csv no-transport.csv    # the same without the Contract Net
-python -m agents --stations 3                                    # with three stations
+python -m hive_orbit.simulation --seeds 1-6 --ticks 10000                       # one line for each seed, and the mean
+python -m hive_orbit.simulation --set transport=false --csv no-transport.csv    # the same without the Contract Net
+python -m hive_orbit.simulation --stations 3                                    # with three stations
 ```
 
-`--set` changes a rule of `agents/rules.py`: `transport`, `beacons`, `reports`, `fault_rate`, `dig_rate` and all the others. The CSV holds the metrics every 50 ticks. A scenario can change them too, under `"agents"` in its file. The same seed always gives the same simulation.
+`--set` changes a rule of `hive_orbit/settings/rules.py`: `transport`, `beacons`, `reports`, `fault_rate`, `dig_rate` and all the others. The CSV holds the metrics every 50 ticks. A scenario can change them too, under `"agents"` in its file. The same seed always gives the same simulation.
 
 ## Proportions
 
@@ -152,7 +153,7 @@ Lengths are in units of 1,000 Orbit ship units: a Hauler is 1.22 long and the Me
 
 Ships need room to queue at the station, so a scenario can set `min_world_scale`: 6 for `planetary`, where the station orbits Earth.
 
-To try other values, use the setup page or `python -m server --world-scale 16`.
+To try other values, use the setup page or `python -m hive_orbit.server --world-scale 16`.
 
 ## Sending a ship somewhere
 
@@ -175,7 +176,7 @@ A hull with a `landing_height` in the scenario, such as the Miner, lands on aste
 - The ship comes down along a reserved lane, on ground flat enough for its legs, and points its nose straight at it. Going down and up costs energy, already in the estimate of the trip.
 - The `arrival` event comes at touchdown. The legs are out by then, and the drill comes out after it.
 - Asteroids turn once per orbit and always show the same side to the star. Ships on them or beside them turn with them.
-- The surface is the one of the drawings: `art/make_outlines.py` measures it and writes `physics/outlines.json`.
+- The surface is the one of the drawings: `art/make_outlines.py` measures it and writes `hive_orbit/physics/space/outlines.json`.
 
 ## Cargo transfer
 

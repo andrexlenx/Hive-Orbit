@@ -6,16 +6,29 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from agents import HiveOrbit
-from agents.acl import Message, Performative, Protocol
-from agents.network import Network
-from agents.ontology import (
-    Because, Cargo, Dock, FillArc, InvalidContent, Need, Offer, PickUp, Reason, Rescue, Site, SiteReport, Terminal, decode,
+from hive_orbit.agents.messages.acl import Message, Performative, Protocol
+from hive_orbit.agents.messages.network import Network
+from hive_orbit.agents.messages.ontology import (
+    Because,
+    Cargo,
+    Dock,
+    FillArc,
+    InvalidContent,
+    Need,
+    Offer,
+    PickUp,
+    Reason,
+    Rescue,
+    Site,
+    SiteReport,
+    Terminal,
+    decode,
 )
-from agents.rules import load_rules
-from agents.ship import State
-from agents.station import Request
-from physics import load_scenario
+from hive_orbit.agents.ships.ship import State
+from hive_orbit.agents.stations.station import Request
+from hive_orbit.physics import load_scenario
+from hive_orbit.settings.rules import load_rules
+from hive_orbit.simulation import HiveOrbit
 
 CARGO = Cargo(0.5, 1.0)
 CONTENTS = [
@@ -33,7 +46,7 @@ def message(sender="miner-1", receivers=("hauler-2",), performative=Performative
 @pytest.fixture
 def model(monkeypatch):
     """A world with nobody but the station: each test adds the ships it needs."""
-    monkeypatch.setattr("agents.model.load_scenario", lambda *a: replace(load_scenario(*a), ships=()))
+    monkeypatch.setattr("hive_orbit.simulation.model.load_scenario", lambda *a: replace(load_scenario(*a), ships=()))
     return HiveOrbit()
 
 

@@ -1,4 +1,4 @@
-// Messages exchanged with server/session.py. Change them together.
+// Messages exchanged with hive_orbit/server/session.py. Change them together.
 
 export const PROTOCOL_VERSION = 11;
 
@@ -62,7 +62,7 @@ export interface Init {
 export type ShipRow = [
   number, number, number, number, number, number, number, number, number, number, number, number, ShipState | null,
 ];
-/** See `State` in agents/ship.py. */
+/** See `State` in hive_orbit/agents/ships/ship.py. */
 export type ShipState =
   | "idle" | "homeward" | "queueing" | "assigned" | "docking" | "docked" | "leaving" | "stranded"
   | "exploring" | "to-site" | "digging" | "full"
@@ -109,7 +109,7 @@ export interface Snapshot {
   stations: Station[];
 }
 
-/** A FIPA-ACL message between two or more agents, with the names of the standard (see agents/acl.py). */
+/** A FIPA-ACL message between two or more agents, with the names of the standard (see hive_orbit/agents/messages/acl.py). */
 export interface AclMessage {
   performative: Performative; sender: string; receiver: string[]; content: Content;
   "conversation-id": string; protocol?: string; "reply-with"?: string; "in-reply-to"?: string; "reply-by"?: number;
@@ -120,7 +120,7 @@ export type Performative =
 export interface Cargo { metal: number; silicate: number }
 export type Reason =
   | "no-hold" | "low-energy" | "no-route" | "not-worth-it" | "busy" | "gone" | "late" | "outbid" | "taken" | "not-understood";
-/** The contents that agents exchange (see agents/ontology.py). */
+/** The contents that agents exchange (see hive_orbit/agents/messages/ontology.py). */
 export type Content =
   | { action: "pick-up"; asteroid: string; cargo: Cargo; rate: number; energy: number }
   | { action: "rescue"; ship: string; cargo: Cargo; energy: number }

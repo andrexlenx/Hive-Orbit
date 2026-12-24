@@ -4,19 +4,19 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from agents import HiveOrbit
-from agents.acl import Performative, Protocol
-from agents.arcs import Arcs
-from agents.ontology import FillArc, Need, decode
-from agents.ship import State
-from physics import Engine, load_scenario
-from physics.scenario import InvalidStations, list_scenarios
+from hive_orbit.agents.messages.acl import Performative, Protocol
+from hive_orbit.agents.messages.ontology import FillArc, Need, decode
+from hive_orbit.agents.ships.ship import State
+from hive_orbit.agents.stations.arcs import Arcs
+from hive_orbit.physics import Engine, load_scenario
+from hive_orbit.physics.scenario import InvalidStations, list_scenarios
+from hive_orbit.simulation import HiveOrbit
 
 
 @pytest.fixture
 def model(monkeypatch):
     """Three stations and nothing else: each test adds the ships it needs."""
-    monkeypatch.setattr("agents.model.load_scenario", lambda *a: replace(load_scenario(*a), ships=()))
+    monkeypatch.setattr("hive_orbit.simulation.model.load_scenario", lambda *a: replace(load_scenario(*a), ships=()))
     return HiveOrbit(stations=3)
 
 

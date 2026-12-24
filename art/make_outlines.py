@@ -1,6 +1,6 @@
 """Measures the outline of the asteroids in their drawings, so that ships land where the rock is drawn.
 
-Run it after `make_asteroid.py`. It writes physics/outlines.json: for each spectral class, the distance of
+Run it after `make_asteroid.py`. It writes hive_orbit/physics/space/outlines.json: for each spectral class, the distance of
 the surface from the centre, as a share of the contact radius, at equal steps counter-clockwise from the
 direction the light comes from. The engine turns that direction towards the star, and so does the map."""
 import json
@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "physics" / "outlines.json"
+OUT = ROOT / "hive_orbit" / "physics" / "space" / "outlines.json"
 # file, and canvas units that match the contact radius: the same as in web/src/sprites.ts
 DRAWINGS = {"C": ("AsteroidCarbon", 400), "S": ("AsteroidStony", 680), "M": ("AsteroidMetallic", 655)}
 LIGHT = np.arctan2(200, -180)            # where the light comes from in the drawings, with y up
