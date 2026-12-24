@@ -5,6 +5,7 @@ from pathlib import Path
 
 from physics.scenario import list_scenarios
 from server.session import Session
+from server.setup import default_setup
 
 TARGET = Path(__file__).resolve().parent.parent / "web" / "test" / "orbits.json"
 
@@ -12,7 +13,7 @@ TARGET = Path(__file__).resolve().parent.parent / "web" / "test" / "orbits.json"
 def cases() -> list[dict]:
     out = []
     for name in list_scenarios():
-        s = Session(name)
+        s = Session(default_setup(name))
         times = [{"t": t, "pos": s.engine.bodies.state(t)[0].tolist()} for t in (0.0, 0.5, 1234.25, 100_000.0)]
         out.append({"scenario": name, "bodies": s.init()["bodies"], "times": times})
     return out

@@ -4,9 +4,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from agents import HiveOrbit
 from physics.scenario import list_scenarios
 from server.app import create_app
-from server.session import SHIP_FIELDS, InvalidCommand, Session
+from server.lobby import Lobby
+from server.saves import Saves
+from server.session import HISTORY, SHIP_FIELDS, STATION_HISTORY, InvalidCommand, Session
+from server.setup import default_setup, read_setup
 
 from .generate_web_orbits import TARGET, cases
 
@@ -17,17 +21,27 @@ def receive(ws, kind):
     return m
 
 
-def test_init_snapshot_and_commands_over_websocket():
-    with TestClient(create_app()) as c, c.websocket_connect("/ws") as ws:
+@pytest.fixture
+def lobby(tmp_path):
+    return Lobby(saves=Saves(tmp_path / "saves"))
+
+
+def test_from_the_setup_page_to_the_simulation_and_back_over_websocket(lobby):
+    with TestClient(create_app(lobby)) as c, c.websocket_connect("/ws") as ws:
+        page = ws.receive_json()
+        assert page["type"] == "setup" and [w["defaults"]["world"] for w in page["worlds"]] == list_scenarios()
+        ws.send_text("not json")
+        assert receive(ws, "error")["code"] == "invalid_command"
+        ws.send_json({"command": "start", "setup": default_setup("planetary").to_dict()})
         init = ws.receive_json()
-        assert init["type"] == "init" and init["scenario"] == "base"
+        assert init["type"] == "init" and "Moon" in [b["name"] for b in init["bodies"]]
         assert init["bodies"][init["bodies"][1]["parent"]]["name"] == "Sun"
         first = ws.receive_json()
         assert first["type"] == "snapshot" and len(first["ships"][0]) == len(init["shipFields"])
-        ws.send_text("not json")
-        assert receive(ws, "error")["code"] == "invalid_command"
-        ws.send_json({"command": "restart", "scenario": "planetary"})
-        assert "Moon" in [b["name"] for b in receive(ws, "init")["bodies"]]
+        with c.websocket_connect("/ws") as other:  # another page finds the simulation under way
+            assert other.receive_json()["type"] == "init"
+        ws.send_json({"command": "exit"})
+        assert receive(ws, "setup")["setup"]["world"] == "planetary"
 
 
 def test_speed_and_pause():
@@ -56,7 +70,7 @@ def session():
 
 @pytest.mark.parametrize("name", list_scenarios())
 def test_messages_are_plain_json(name):
-    s = Session(name)
+    s = Session(default_setup(name))
     s.command({"command": "speed", "value": 50})
     messages = s.hello() + [m for _ in range(10) for m in s.advance()]
     json.dumps(messages, allow_nan=False)
@@ -114,50 +128,133 @@ def test_a_new_client_receives_the_routes_under_way(session):
     assert r["points"][0][0] <= s.engine.tick < r["points"][-1][0] == r["arrival"]
 
 
-def test_restart_keeps_the_world_scale_only_within_a_scenario():
-    s = Session()
-    default = s.init()["worldScale"]
-    assert s.command({"command": "restart", "worldScale": 16})[0]["worldScale"] == 16
-    assert s.command({"command": "restart", "seed": 2})[0]["worldScale"] == 16
-    assert s.command({"command": "restart", "scenario": "planetary"})[0]["worldScale"] == default
+def test_the_ring_tells_who_built_each_collector(session):
+    s, messages = session
+    ring = s.ring()
+    assert [None if x is None else x[0] for x in ring["slots"]] == [None if i < 0 else i for i in s.engine.ring.slots]
+    held = [x for x in ring["slots"] if x]
+    opened = {m["ship"]: m["tick"] for m in messages if m["type"] == "event" and m["kind"] == "installed"}
+    assert held and all(builder == 1 and tick == opened.get(ship, -1) for ship, builder, tick in held)
+    assert [m for m in messages if m["type"] == "ring"][-1] == ring
 
 
-def test_restart_changes_the_number_of_stations():
-    s = Session()
-    init, snapshot = s.command({"command": "restart", "stations": 3})[:2]
-    stations = [i for i, b in enumerate(init["bodies"]) if b["kind"] == "station"]
-    assert init["stations"] == 3 <= init["maxStations"] and [x["body"] for x in snapshot["stations"]] == stations
-    assert s.command({"command": "restart", "seed": 2})[0]["stations"] == 3
-    assert s.command({"command": "restart", "scenario": "planetary"})[0]["stations"] == 1
+def test_the_statistics_arrive_row_by_row(session):
+    s, messages = session
+    rows = []
+    for m in messages:
+        if m["type"] == "stats":
+            assert m["first"] == len(rows)
+            rows += m["rows"]
+    assert rows == s.stats(0)["rows"] and [r[0] for r in rows] == list(range(0, s.engine.tick + 1, 50))
+    last = dict(zip(HISTORY, rows[-1], strict=False))
+    assert last["mined_metal"] > last["delivered_metal"] > 0 and last["mined_silicate"] > last["delivered_silicate"] > 0
+    station = dict(zip(STATION_HISTORY, rows[-1][-1][0], strict=True))
+    built = [m for m in messages if m["type"] == "event" and m["kind"] == "built"]
+    assert station["miners"] + station["haulers"] + station["collectors"] == len(built)
 
 
-def test_a_scale_too_small_for_the_scenario_changes_nothing():
-    s = Session("planetary")
-    engine = s.engine
-    with pytest.raises(InvalidCommand, match="invalid_world_scale"):
-        s.command({"command": "restart", "worldScale": 1})
-    assert s.engine is engine and s.init()["minWorldScale"] == 6
+def test_a_simulation_starts_with_what_the_setup_asks():
+    s = Session(default_setup(stations=2, slots=300, ships={"miner": 3, "hauler": 30},
+                              stock={"metal": 40.0, "silicate": 50.0, "energy": 60.0}))
+    hulls = [ship["hull"] for ship in s.init()["ships"]]
+    assert (hulls.count("miner"), hulls.count("hauler")) == (3, 30)
+    assert s.init()["ring"]["slotCount"] == 300 == len(s.ring()["slots"])
+    assert [(x["metal"], x["silicate"], x["energy"]) for x in s.snapshot()["stations"]] == [(20, 25, 30)] * 2
 
 
-@pytest.mark.parametrize(("d", "code"), [
-    (None, "invalid_command"),
-    ({}, "invalid_command"),
-    ({"command": "speed", "value": 7}, "invalid_command"),
-    ({"command": "speed", "value": []}, "invalid_command"),
-    ({"command": "pause", "value": 1}, "invalid_command"),
-    ({"command": "restart", "scenario": "../secret"}, "unknown_scenario"),
-    ({"command": "restart", "seed": -1}, "invalid_seed"),
-    ({"command": "restart", "stations": 0}, "invalid_stations"),
-    ({"command": "restart", "stations": 99}, "invalid_stations"),
-    ({"command": "restart", "stations": 2.0}, "invalid_stations"),
-    ({"command": "restart", "seed": True}, "invalid_seed"),
-    ({"command": "restart", "worldScale": 0}, "invalid_world_scale"),
-    ({"command": "restart", "worldScale": "8"}, "invalid_world_scale"),
+@pytest.mark.parametrize("name", list_scenarios())
+def test_the_default_setup_is_the_scenario_as_written(name):
+    """The parameters of the page, left alone, change nothing."""
+    s, model = Session(default_setup(name)), HiveOrbit(name)
+    for _ in range(100):
+        s.model.step(), model.step()
+    assert np.array_equal(s.engine.ships.pos, model.engine.ships.pos)
+    assert s.engine.scenario == model.engine.scenario
+
+
+def test_the_page_shows_again_the_last_setup(lobby):
+    setup = default_setup("planetary", name="Far", stations=2, seed=5).to_dict()
+    assert lobby.command({"command": "start", "setup": setup})[0]["setup"] == setup
+    assert lobby.advance() and lobby.command({"command": "exit"})[0]["setup"] == setup
+    assert lobby.advance() == []
+
+
+def test_saved_scenarios(lobby):
+    def save(**changes):
+        return lobby.command({"command": "save", "setup": default_setup(**changes).to_dict()})[0]["saves"]
+
+    save(name="Large swarm", stations=4)
+    saves = save(name="large, swarm!", seed=9)  # another name, that would give the same file
+    assert [x["setup"]["name"] for x in saves] == ["Large swarm", "large, swarm!"] and len({x["id"] for x in saves}) == 2
+    saves = save(name="Large swarm", stations=2)
+    assert [x["setup"]["stations"] for x in saves] == [2, 1]
+    (lobby.saves.folder / "broken.json").write_text("{")
+    assert Lobby(saves=lobby.saves).hello()[0]["saves"] == saves
+    assert lobby.command({"command": "delete", "id": saves[0]["id"]})[0]["saves"] == saves[1:]
+
+
+@pytest.mark.parametrize("d", [
+    None, {}, {"command": "speed", "value": 7}, {"command": "speed", "value": []}, {"command": "pause", "value": 1},
 ])
-def test_invalid_commands(d, code):
-    with pytest.raises(InvalidCommand) as error:
+def test_invalid_commands(d):
+    with pytest.raises(InvalidCommand, match="invalid_command"):
         Session().command(d)
-    assert error.value.code == code
+
+
+@pytest.mark.parametrize("d", [
+    None, {"command": "pause", "value": True}, {"command": "start"}, {"command": "start", "setup": []},
+])
+def test_invalid_commands_on_the_setup_page(lobby, d):
+    with pytest.raises(InvalidCommand, match="invalid_command"):
+        lobby.command(d)
+
+
+@pytest.mark.parametrize("id", [None, [], "missing", "../scenarios/base"])
+def test_only_saved_scenarios_can_be_deleted(lobby, id):
+    with pytest.raises(InvalidCommand, match="unknown_scenario"):
+        lobby.command({"command": "delete", "id": id})
+
+
+@pytest.mark.parametrize(("changes", "code"), [
+    ({"name": 3}, "invalid_name"),
+    ({"name": "x" * 81}, "invalid_name"),
+    ({"world": "../secret"}, "unknown_scenario"),
+    ({"world": []}, "unknown_scenario"),
+    ({"seed": -1}, "invalid_seed"),
+    ({"seed": True}, "invalid_seed"),
+    ({"stations": 0}, "invalid_stations"),
+    ({"stations": 99}, "invalid_stations"),
+    ({"stations": 2.0}, "invalid_stations"),
+    ({"worldScale": 0}, "invalid_world_scale"),
+    ({"worldScale": "8"}, "invalid_world_scale"),
+    ({"worldScale": float("nan")}, "invalid_world_scale"),
+    ({"world": "planetary", "worldScale": 1}, "invalid_world_scale"),
+    ({"ships": {"miner": 1}}, "invalid_ships"),
+    ({"ships": {"miner": -1, "hauler": 2}}, "invalid_ships"),
+    ({"ships": {"miner": 20, "hauler": 21}}, "invalid_ships"),
+    ({"stock": {"metal": 1, "silicate": 1, "energy": float("inf")}}, "invalid_stock"),
+    ({"stock": None}, "invalid_stock"),
+    ({"slots": 11}, "invalid_slots"),
+    ({"slots": 961}, "invalid_slots"),
+    ({"worldScale": 1, "slots": 121}, "invalid_slots"),
+])
+def test_invalid_setups_change_nothing(lobby, changes, code):
+    with pytest.raises(InvalidCommand) as error:
+        lobby.command({"command": "start", "setup": {**default_setup().to_dict(), **changes}})
+    assert error.value.code == code and lobby.session is None
+
+
+@pytest.mark.parametrize("name", list_scenarios())
+def test_the_largest_setup_starts(name):
+    page = Lobby().page()
+    world = next(w for w in page["worlds"] if w["defaults"]["world"] == name)
+    n, scale = world["maxStations"], world["defaults"]["worldScale"]
+    slots = int(2 * np.pi * world["ringRadius"] * scale / world["slotPitch"] + 1e-6)
+    ships = {"miner": 0, "hauler": world["shipsPerStation"] * n}
+    s = Session(read_setup({**world["defaults"], "stations": n, "ships": ships, "slots": slots}))
+    for _ in range(20):
+        s.advance()
+    assert len(s.engine.ships) == ships["hauler"] and slots == {"base": 960, "planetary": 2160}[name]
 
 
 def test_reference_orbits_of_the_client_are_current():

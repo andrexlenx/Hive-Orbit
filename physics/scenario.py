@@ -26,6 +26,9 @@ SCENARIO_DIR = Path(__file__).resolve().parent.parent / "scenarios"
 
 BODY_KINDS = ("star", "planet", "moon", "asteroid", "station")
 FIXED_SIZE_KINDS = ("station",)  # built objects: their radius ignores world_scale
+SLOT_PITCH = 2 * np.pi * 16 / 120  # distance between two collectors side by side in the Dyson ring
+LEAST_SLOTS = 12
+SHIPS_PER_STATION = 40  # that can start there: its waiting area has 48 places, and some stay free
 
 
 class WorldScaleTooSmall(ValueError):
@@ -33,6 +36,14 @@ class WorldScaleTooSmall(ValueError):
 
 
 class InvalidStations(ValueError):
+    pass
+
+
+class InvalidFleet(ValueError):
+    pass
+
+
+class InvalidSlots(ValueError):
     pass
 
 
@@ -186,8 +197,26 @@ def _deal(ships: list[dict[str, Any]], stations: list[str]) -> list[dict[str, An
     return [{**s, "parent": next(turns[s["hull"]])} if s["parent"] == stations[0] else s for s in ships]
 
 
+def _fleet(ships: list[dict[str, Any]], station: str, wanted: dict[str, int]) -> list[dict[str, Any]]:
+    """As many ships of each kind as wanted: the first ones listed, then others parked at the station."""
+    left = dict(wanted)
+    chosen = []
+    for s in ships:
+        if left.get(s["hull"], 1) > 0:
+            chosen.append(s)
+            if s["hull"] in left:
+                left[s["hull"]] -= 1
+    return chosen + [{"hull": hull, "parent": station} for hull, n in left.items() for _ in range(n)]
+
+
+def most_slots(radius: float) -> int:
+    """How many collectors fit side by side in a ring of this radius."""
+    return int(2 * np.pi * radius / SLOT_PITCH + 1e-6)
+
+
 def build_scenario(
-    id: str, d: dict[str, Any], rng: np.random.Generator, world_scale: float | None = None, stations: int = 1
+    id: str, d: dict[str, Any], rng: np.random.Generator, world_scale: float | None = None, stations: int = 1,
+    fleet: dict[str, int] | None = None, slots: int | None = None,
 ) -> Scenario:
     k = float(d.get("world_scale", 1.0) if world_scale is None else world_scale)
     if not (np.isfinite(k) and k > 0):
@@ -200,11 +229,20 @@ def build_scenario(
         raise InvalidStations(f"{id} has room for 1 to {1 + len(more)} stations: {stations}")
     bodies = [_body(b) for b in [*d["bodies"], *more[:stations - 1]]]
     ships = d.get("ships", [])
+    names = [b.name for b in bodies if b.kind == "station"]
+    if fleet is not None:
+        if min(fleet.values()) < 0 or sum(fleet.values()) > SHIPS_PER_STATION * stations:
+            raise InvalidFleet(f"{stations} stations have room for {SHIPS_PER_STATION * stations} ships: {fleet}")
+        ships = _fleet(ships, names[0], fleet)
     if stations > 1:
-        ships = _deal(ships, [b.name for b in bodies if b.kind == "station"])
+        ships = _deal(ships, names)
     for belt in d.get("belts", []):
         bodies.extend(_belt(belt, rng))
     ring = Ring(**d["ring"]) if d.get("ring") else None
+    if ring:
+        ring = replace(ring, radius=ring.radius * k, slot_count=ring.slot_count if slots is None else slots)
+        if slots is not None and not LEAST_SLOTS <= slots <= most_slots(ring.radius):
+            raise InvalidSlots(f"the ring has room for {LEAST_SLOTS} to {most_slots(ring.radius)} slots: {slots}")
     return Scenario(
         id=id,
         world_scale=k,
@@ -219,7 +257,7 @@ def build_scenario(
             )
             for s in ships
         ),
-        ring=ring and replace(ring, radius=ring.radius * k),
+        ring=ring,
         max_stations=1 + len(more),
     )
 
@@ -228,15 +266,21 @@ def list_scenarios() -> list[str]:
     return sorted(p.stem for p in SCENARIO_DIR.glob("*.json"))
 
 
-def load_scenario(
-    id: str, rng: np.random.Generator, world_scale: float | None = None, stations: int = 1
-) -> Scenario:
-    """Read scenarios/<id>.json. Only listed ids are accepted.
-
-    `world_scale` overrides the value in the file. `stations` is how many there are: after the
-    first one they take the places listed in "more_stations".
-    """
+def read_scenario(id: str) -> dict[str, Any]:
+    """The content of scenarios/<id>.json. Only listed ids are accepted."""
     if id not in list_scenarios():
         raise ValueError(f"unknown scenario: {id!r}")
-    text = (SCENARIO_DIR / f"{id}.json").read_text(encoding="utf-8")
-    return build_scenario(id, json.loads(text), rng, world_scale, stations)
+    return json.loads((SCENARIO_DIR / f"{id}.json").read_text(encoding="utf-8"))
+
+
+def load_scenario(
+    id: str, rng: np.random.Generator, world_scale: float | None = None, stations: int = 1,
+    fleet: dict[str, int] | None = None, slots: int | None = None,
+) -> Scenario:
+    """The world of scenarios/<id>.json.
+
+    `world_scale` overrides the value in the file, and so do `fleet`, the number of ships of each
+    kind, and `slots`, of the Dyson ring. `stations` is how many there are: after the first one
+    they take the places listed in "more_stations".
+    """
+    return build_scenario(id, read_scenario(id), rng, world_scale, stations, fleet, slots)

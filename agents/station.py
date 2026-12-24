@@ -4,6 +4,7 @@ the Dyson ring."""
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -44,6 +45,8 @@ class Station(FipaAgent):
         self.stimuli = {"miner": 0.2, "hauler": 0.2}  # how much each kind of ship seems to be missing
         self.goal: str | None = None  # what it is saving for
         self.goal_since = 0
+        self.built: Counter[str] = Counter()  # ships so far, by hull
+        self.waited = 0  # length of the queue, added up tick after tick
         self.last_build = -self.rules.build_interval
         self.crowd = 0.0  # ships in the queue, smoothed
         self.income, self.expense = 0.0, 0.0  # energy per tick, smoothed
@@ -77,6 +80,7 @@ class Station(FipaAgent):
         for m, content in self.mail:
             self._answer(m, content)
         self._assign_terminals()
+        self.waited += len(self.queue)
         self.arcs.step()
         if self.tick % self.rules.need_interval == 0:
             self._measure_energy()
@@ -182,6 +186,7 @@ class Station(FipaAgent):
             self.warehouse.spend(materials, product.energy + charge)
             self.model.add_ship(ship)
             self.last_build = self.tick
+            self.built[self.goal] += 1
             if self.goal == "collector":
                 self.arcs.assign(ship)
             if self.goal in self.stimuli:

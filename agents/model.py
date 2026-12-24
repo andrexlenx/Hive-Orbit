@@ -15,7 +15,7 @@ from .acl import Message
 from .collector import Collector
 from .environment import Environment
 from .hauler import Hauler
-from .metrics import collector_of_metrics
+from .metrics import collector_of_metrics, measure_station
 from .miner import Miner
 from .network import Network
 from .rules import Rules, load_rules
@@ -26,15 +26,19 @@ METRICS_INTERVAL = 50
 
 
 class HiveOrbit(mesa.Model):
-    """`seed` decides everything: the same one always gives the same simulation."""
+    """`seed` decides everything: the same one always gives the same simulation.
+
+    The other parameters override the scenario: see `load_scenario`."""
 
     def __init__(
         self, scenario: str = "base", seed: int = 1, world_scale: float | None = None, rules: Rules | None = None,
-        stations: int = 1,
+        stations: int = 1, fleet: dict[str, int] | None = None, slots: int | None = None,
     ) -> None:
         super().__init__(rng=seed)
         self.rules = rules or load_rules(scenario)
-        self.engine = Engine(load_scenario(scenario, np.random.default_rng(seed), world_scale, stations))
+        self.engine = Engine(
+            load_scenario(scenario, np.random.default_rng(seed), world_scale, stations, fleet, slots)
+        )
         self.environment = Environment(self.engine, self.rules, self.rng)
         self.calls: Counter[str] = Counter()  # outcomes of the calls for proposals, for the metrics
         self.ships: dict[int, ShipAgent] = {}
@@ -46,7 +50,7 @@ class HiveOrbit(mesa.Model):
         self.delivered: list[Message] = []  # messages that arrived in the last tick
         self.events: list[Event] = []  # of the last tick, from the engine
         self.metrics = collector_of_metrics()
-        self.metrics.collect(self)
+        self._measure()
 
     def add_ship(self, ship: int) -> None:
         kinds = {"miner": Miner, "hauler": Hauler, "collector": Collector}
@@ -87,7 +91,12 @@ class HiveOrbit(mesa.Model):
                 self.ships.pop(e.ship).remove()
         self.environment.collect(self.engine.power())
         if self.engine.tick % METRICS_INTERVAL == 0:
-            self.metrics.collect(self)
+            self._measure()
+
+    def _measure(self) -> None:
+        self.metrics.collect(self)
+        for station in self.stations.values():
+            self.metrics.add_table_row("stations", measure_station(station))
 
     def _break_batteries(self) -> None:
         """Faults of the ships on a trip, for the experiments on recovery."""

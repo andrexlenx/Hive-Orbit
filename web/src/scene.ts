@@ -134,6 +134,7 @@ function drawShip(hull: string): Container {
 
 export class Scene {
   selection: Selection = null;
+  pinned: NonNullable<Selection>[] = []; // marked too, less than the selection
   following = false;
   world: World | null = null;
   private center: Point = { x: 0, y: 0 };
@@ -208,8 +209,10 @@ export class Scene {
     });
   }
 
-  receive(...args: Parameters<World["receive"]>): void {
-    this.world?.receive(...args);
+  /** Nothing is drawn while another view covers the map. */
+  setRunning(running: boolean): void {
+    if (running) this.app.ticker.start();
+    else this.app.ticker.stop();
   }
 
   /** The whole world on screen. */
@@ -337,6 +340,12 @@ export class Scene {
       if (s.status !== SHIP_STATUS.derelict) continue;
       const p = this.toScreen(s);
       this.marker.circle(p.x, p.y, this.shipLengthPx(s.id) / 2 + 3).stroke({ color: COLOR.derelict, width: 1.25, alpha: 0.9 });
+    }
+    for (const s of this.pinned) {
+      const at = this.position(s, f);
+      if (!at) continue;
+      const p = this.toScreen(at);
+      this.marker.circle(p.x, p.y, this.radiusPx(s) + 7).stroke({ color: COLOR.star, width: 1.25, alpha: 0.8 });
     }
     if (selected) {
       const p = this.toScreen(selected);
