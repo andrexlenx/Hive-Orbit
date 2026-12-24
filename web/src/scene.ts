@@ -1,7 +1,8 @@
 import { Application, Container, FillGradient, Graphics, Text } from "pixi.js";
+import { NO_JETS, attitudeJets, enginePower, type Cue, type Jets } from "./motion.ts";
 import { anomalyTowards, orbitPoint, type Point } from "./orbits.ts";
 import { SHIP_STATUS, type Body, type BodyKind, type Init, type Performative, type Ring, type Route } from "./protocol.ts";
-import { Gallery, type Picture } from "./sprites.ts";
+import { Gallery, type Look, type Picture } from "./sprites.ts";
 import { World, type DrawnShip, type Frame, type Selection } from "./world.ts";
 
 // Colours taken from the Orbit tokens.
@@ -28,6 +29,9 @@ const SLOT_PITCH_PX = 10; // slots closer than this are drawn as one line
 const DRAWING_RADIUS = 200; // bodies are drawn at this radius: PixiJS picks circle smoothness from it
 const MAX_ZOOM = 220; // pixels per unit
 const MESSAGE_MS = 1500; // how long a message stays on the map
+const ENGINE_MS = 150; // how long the engines take to change
+const JET_MS = 80; // the same for the attitude thrusters
+const SPIN_MS = 350; // how long they work to start or stop a turn
 
 // Below these sizes in pixels the Orbit drawings are a blur: a simple icon reads better.
 const DETAIL_RADIUS_PX: Record<BodyKind, number> = { star: 0, planet: 5, moon: 5, asteroid: 14, station: 12, site: Infinity };
@@ -36,6 +40,8 @@ const DETAIL_SHIP_LENGTH_PX = 18;
 /** Something on the map: an icon from afar, and while its drawing loads, then the drawing. */
 interface Item { node: Container; icon: Container; picture: Picture | null }
 interface BodyNode extends Item { label: Text | null }
+/** `power` and `jets` are those of the engines, as shown. `spin` follows the one of the ship, a little later. */
+interface ShipNode extends Item { flame: Graphics; power: number; jets: Jets; spin: number }
 
 function item(icon: Container, picture: Picture | null): Item {
   const node = new Container();
@@ -44,12 +50,9 @@ function item(icon: Container, picture: Picture | null): Item {
   return { node, icon, picture };
 }
 
-/** Choose between icon and drawing, and size the chosen one. `unit` is in pixels. */
-function showItem(
-  { icon, picture }: Item, unit: number, detailed: boolean, resolution: number, lightAngle?: number, deployed?: number,
-  load?: number,
-): void {
-  const drawn = detailed && !!picture?.update(unit, resolution, lightAngle, deployed, load);
+/** Choose between icon and drawing, and size the chosen one. */
+function showItem({ icon, picture }: Item, detailed: boolean, look: Look): void {
+  const drawn = detailed && !!picture?.update(look);
   icon.visible = !drawn;
   if (picture) picture.node.visible = drawn;
 }
@@ -145,7 +148,11 @@ function drawShip(hull: string): Container {
   return g;
 }
 
+/** The flame of an icon at full power: a ship is 1 long. */
+const drawFlame = () => new Graphics().poly([0, 0.15, -0.9, 0, 0, -0.15]).fill({ color: COLOR.brightCyan, alpha: 0.8 });
+
 export class Scene {
+  animated = true;
   selection: Selection = null;
   pinned: NonNullable<Selection>[] = []; // marked too, less than the selection
   following = false;
@@ -164,9 +171,10 @@ export class Scene {
   private bodyNodes: BodyNode[] = [];
   private shownBodies: readonly Body[] = [];
   private bodyName: (name: string) => string = (name) => name;
-  private readonly shipNodes = new Map<number, Item>();
+  private readonly shipNodes = new Map<number, ShipNode>();
   private readonly gallery = new Gallery();
   private lastFrame: Frame | null = null;
+  private clock = 0; // of the animations, in ms: it stops with the simulation
   private readonly listeners = new AbortController();
 
   static async create(
@@ -282,6 +290,11 @@ export class Scene {
     };
   }
 
+  private onScreen(p: Point, reach: number): boolean {
+    const { width, height } = this.app.screen;
+    return p.x > -reach && p.y > -reach && p.x < width + reach && p.y < height + reach;
+  }
+
   private drawBackground(): void {
     const { width, height } = this.app.screen, random = seededRandom(7);
     this.background.clear();
@@ -324,6 +337,11 @@ export class Scene {
     if (!world || !f) return;
     this.lastFrame = f;
     if (world.init.bodies !== this.shownBodies) this.showBodies(world.init.bodies);
+    const elapsed = this.app.ticker.deltaMS;
+    if (!f.paused) this.clock += elapsed;
+    const cue = (k: number, power = 0, jets = NO_JETS, digging = false): Cue | undefined =>
+      this.animated ? { time: this.clock + 397 * k, power, jets, digging } : undefined;
+    const part = (ms: number) => 1 - Math.exp(-elapsed / ms); // of the way to a new value
     const selected = this.position(this.selection, f);
     if (this.following && selected) this.center = { x: selected.x, y: selected.y };
 
@@ -336,9 +354,11 @@ export class Scene {
       node.position.set(p.x, p.y);
       icon.scale.set(r / DRAWING_RADIUS);
       // what is off screen needs no drawing, so its texture is not even loaded
-      const reach = 3 * r, { width, height } = this.app.screen;
-      node.visible = p.x > -reach && p.y > -reach && p.x < width + reach && p.y < height + reach;
-      if (node.visible) showItem(drawn, r, r >= DETAIL_RADIUS_PX[body.kind], resolution, Math.atan2(star.y - p.y, star.x - p.x));
+      node.visible = this.onScreen(p, 3 * r);
+      if (node.visible) {
+        const lightAngle = Math.atan2(star.y - p.y, star.x - p.x);
+        showItem(drawn, r >= DETAIL_RADIUS_PX[body.kind], { unit: r, resolution, lightAngle, cue: cue(k) });
+      }
       if (label) {
         const parent = body.parent >= 0 ? this.toScreen(f.bodies[body.parent]!) : null;
         // moons and stations drawn against their planet have no room for a name
@@ -350,17 +370,32 @@ export class Scene {
       const hull = world.init.ships[s.id]?.hull ?? "hauler";
       let drawn = this.shipNodes.get(s.id);
       if (!drawn) {
-        drawn = item(drawShip(hull), this.gallery.ship(hull));
+        const icon = drawShip(hull), flame = drawFlame();
+        flame.x = -0.45;
+        icon.addChild(flame);
+        drawn = { ...item(icon, this.gallery.ship(hull)), flame, power: 0, jets: NO_JETS, spin: s.spin };
         // a hauler that stops on top of a miner is drawn above it
         this.shipLayer.addChildAt(drawn.node, hull === "miner" ? 0 : this.shipLayer.children.length);
         this.shipNodes.set(s.id, drawn);
       }
       const { node, icon } = drawn, p = this.toScreen(s), length = this.shipLengthPx(s.id);
-      node.visible = !this.inRingLine(s);
+      const power = enginePower(s, world.init) * (1 - drawn.jets.back); // the jets that brake work alone
+      drawn.power += (power - drawn.power) * part(ENGINE_MS);
+      if (!f.paused) {
+        const { side, turn, back } = drawn.jets, wanted = attitudeJets(s, drawn.spin, world.init), k = part(JET_MS);
+        drawn.jets = { side: side + (wanted.side - side) * k, turn: turn + (wanted.turn - turn) * k, back: back + (wanted.back - back) * k };
+        drawn.spin += (s.spin - drawn.spin) * part(SPIN_MS);
+      }
+      node.visible = !this.inRingLine(s) && this.onScreen(p, 2 * length);
       if (!node.visible) continue;
       node.position.set(p.x, p.y);
       icon.scale.set(length);
-      showItem(drawn, length, length >= DETAIL_SHIP_LENGTH_PX, resolution, 0, s.opening, s.load);
+      drawn.flame.visible = this.animated && drawn.power > 0.02;
+      drawn.flame.scale.set(drawn.power, 0.5 + 0.5 * drawn.power);
+      showItem(drawn, length >= DETAIL_SHIP_LENGTH_PX, {
+        unit: length, resolution, deployed: s.opening, load: s.load,
+        cue: cue(s.id, drawn.power, drawn.jets, s.state === "digging" && s.opening === 1),
+      });
       node.rotation = -s.heading;
       node.tint = s.status === SHIP_STATUS.lost ? COLOR.lost : s.status === SHIP_STATUS.derelict ? COLOR.derelict : 0xffffff;
     }

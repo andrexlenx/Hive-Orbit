@@ -6,11 +6,12 @@ import {
 
 export type Selection = { type: "body" | "ship"; id: number } | null;
 export interface DrawnShip extends Point {
-  id: number; heading: number; status: number; speed: number;
+  id: number; heading: number; status: number; vx: number; vy: number; speed: number;
+  ax: number; ay: number; spin: number; // how the speed and the heading change, per tick
   energy: number; load: number; parkedAt: number; opening: number; partner: number; route: Route | null;
   state: ShipState | null;
 }
-export interface Frame { tick: number; bodies: Point[]; ships: DrawnShip[]; harvested: number; power: number; stations: Station[] }
+export interface Frame { tick: number; paused: boolean; bodies: Point[]; ships: DrawnShip[]; harvested: number; power: number; stations: Station[] }
 /** A message and when it reached the browser, in ms: the map shows it for a moment. */
 export interface Heard extends Sent { at: number }
 
@@ -80,7 +81,7 @@ export class World {
     const dt = to.tick - from.tick, tick = from.tick + u * dt;
     const before = new Map(from.ships.map((r) => [r[0], r]));
     return {
-      tick, harvested: to.harvested, power: to.power, stations: to.stations,
+      tick, paused: to.paused, harvested: to.harvested, power: to.power, stations: to.stations,
       bodies: bodyPositions(this.init.bodies, tick),
       ships: to.ships.filter((r) => r[6] !== SHIP_STATUS.founded).map((r) => this.ship(before.get(r[0]) ?? r, r, dt, u)),
     };
@@ -88,6 +89,7 @@ export class World {
 
   private ship(r0: ShipRow, r1: ShipRow, dt: number, u: number): DrawnShip {
     const turn = Math.atan2(Math.sin(r1[5] - r0[5]), Math.cos(r1[5] - r0[5]));
+    const change = (k: 3 | 4) => (dt > 0 ? (r1[k] - r0[k]) / dt : 0);
     const lost = r1[6] === SHIP_STATUS.lost;
     return {
       id: r1[0],
@@ -95,7 +97,10 @@ export class World {
       y: lost ? r1[2] : hermite(r0[2], r0[4], r1[2], r1[4], dt, u),
       heading: r0[5] + turn * u,
       status: r1[6],
+      vx: r0[3] + (r1[3] - r0[3]) * u,
+      vy: r0[4] + (r1[4] - r0[4]) * u,
       speed: Math.hypot(r1[3], r1[4]),
+      ax: change(3), ay: change(4), spin: dt > 0 ? turn / dt : 0,
       energy: r1[7],
       load: r1[8],
       parkedAt: r1[9],

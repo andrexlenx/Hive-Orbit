@@ -11,7 +11,9 @@ import { Messages } from "./Messages.tsx";
 
 const PANELS_MS = 150; // panels do not need 60 Hz
 
-export const MapView = memo(function MapView({ world, ring, visible }: { world: World; ring: RingState | null; visible: boolean }) {
+export const MapView = memo(function MapView({ world, ring, visible, animations }: {
+  world: World; ring: RingState | null; visible: boolean; animations: boolean;
+}) {
   const { bodyName } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<Scene | null>(null);
@@ -46,6 +48,7 @@ export const MapView = memo(function MapView({ world, ring, visible }: { world: 
 
   useEffect(() => { scene?.setLabels(bodyName); }, [scene, bodyName]);
   useEffect(() => { scene?.setRunning(visible); }, [scene, visible]);
+  useEffect(() => { if (scene) scene.animated = animations; }, [scene, animations]);
   useEffect(() => { scene?.select(selection); }, [scene, selection]);
   useEffect(() => { if (scene) scene.pinned = pins; }, [scene, pins]);
 

@@ -7,7 +7,7 @@ pip install -e ".[art]"
 python art/make_all.py        # or one of them: python art/make_hauler.py
 ```
 
-At rest, every drawing looks the same as the original, pixel for pixel. The one exception is the `Miner`: its legs now come out from under the hull, not from on top of it.
+At rest, every drawing looks the same as the original, pixel for pixel. There are two exceptions: the legs of the `Miner` come out from under the hull, not from on top of it, and the ships have attitude thrusters.
 
 `make_outlines.py` measures the outline of the three asteroids of the map and writes it for the engine, so that ships land where the rock is drawn. `make_all.py` runs it at the end; after `make_asteroid.py` alone, run it yourself.
 
@@ -17,6 +17,7 @@ At rest, every drawing looks the same as the original, pixel for pixel. The one 
 - A part has no `transform` or `opacity` of its own, so an animation can set both freely.
 - A part that turns or stretches has its pivot in its style, as `transform-origin`, in canvas units.
 - A part that folds away has the transform that does it in `data-stowed`: one `translateX(..px)` or `rotate(..deg)`. The `Miner` uses it for the drill and the legs, which the hull hides when stowed, and `DysonSegment` for its wings.
+- The jets of the attitude thrusters are off at rest, so their group has `display="none"`. Remove it to show them.
 - `background` (space, stars, distant asteroids) comes first. Remove it for a transparent drawing.
 - Everything visible at the top level is a part. Drawn one by one in order, the top-level parts rebuild the picture, so each can become a texture.
 - Ids start with the name of the drawing, so several drawings can share a page.
@@ -34,11 +35,14 @@ With the SVG inline in the page, CSS is enough. The pivot is already set:
 
 On the map, `web/src/sprites.ts` gives each moving part its own texture. A miner puts out its legs to land on an asteroid, then its drill, and takes them back when it leaves. A collector opens its wings once it is in its slot. The containers of a hauler appear as its hold fills.
 
+These follow the engine. The rest is only for the eyes and runs in the browser: `web/src/motion.ts` lists, for each drawing, the parts that move and how. A new animation is a line there. It starts when the drawing is large enough to see it; the flames of the engines are always there, longer as the ship moves faster along its axis, and the attitude thrusters show what the main engines cannot do: turns, pushes to the side and backwards. "Animations", under the gear, turns all of it off.
+
 ## Parts
 
 | Drawing | Parts to animate |
 | --- | --- |
 | Ships | `exhaust-*` (stretch with thrust), `nozzle-glow-*`, `reactor-ring`, `reactor-glow`, `light-*` |
+| Ships, attitude thrusters | `jet-bow-port`, `jet-bow-starboard`, `jet-stern-*`, `jet-retro-*`: hidden, inside `jets`. `thruster-*` are the blocks they come out of |
 | `Hauler` | `cargo-1` to `cargo-10` (hide for an empty hold), `sensor-port`, `sensor-starboard`, `cockpit` |
 | `Miner` | `drill-flutes` (slide by 30 along x to spin the drill), `drill` (all of it; holds `drill-boom`, `drill-motor` and `drill-head`), `drill-sparks`, `drill-heat`, `leg-*` and `leg-*-shin`. Remove `asteroid` and `effects` for the ship alone |
 | Dyson segments | `wing-up`, `wing-down`, `radiator-*`, `*-glints`. Turn the wings of `DysonSegment` by 92.8 and -92.8 degrees to fold them. Remove `sun` for the segment alone |
@@ -50,4 +54,4 @@ On the map, `web/src/sprites.ts` gives each moving part its own texture. A miner
 | `Sun` | `corona`, `granulation`, `fine-granulation`, `prominence`, `sunspots`, `glow` |
 | Asteroids | `asteroid` (turn it to tumble; its shading turns with it) |
 
-Ships head right, so `port` is the upper side and `starboard` the lower one.
+Ships head right, so `port` is the upper side and `starboard` the lower one. Dyson segments head left, towards the star: there `port` is the lower side.

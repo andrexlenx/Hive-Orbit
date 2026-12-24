@@ -1,7 +1,7 @@
 """Orbit style: mineral hauler, top view, heading right, engines aft (left)."""
 import numpy as np
 
-from orbit_parts import END, SIDE, begin, save, wrap
+from orbit_parts import END, SIDE, begin, jets_group, save, thruster, wrap
 
 W, H = 1600, 900
 rng = np.random.default_rng(42)
@@ -169,6 +169,14 @@ for i, c in enumerate(main_cy):
     plume(AFT_X - 52, c, 50, 330 if i == 1 else 290, i, f"main-{MAIN[i]}")
 for i, c in enumerate(nac_cy):
     plume(AFT_X - 10 - 38, c, 34, 240, 10 + i, f"pod-{SIDE[2 * i - 1]}")
+
+# --- attitude thrusters, under the hull and the nacelles ---
+jets = []
+for sg in (-1, 1):
+    for place, at in (("bow", (1173 + OX, CY + sg * 146)), ("stern", (AFT_X + 80 + OX, CY + sg * 222))):
+        block, jet = thruster(f"{place}-{SIDE[sg]}", at, (0, sg), (1, 0), f"retro-{SIDE[sg]}" if place == "bow" else None)
+        ship.append(block)
+        jets.append(jet)
 
 # --- side nacelles on pylons ---
 for k, c in enumerate(nac_cy):
@@ -339,6 +347,7 @@ svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{
   <defs>{"".join(defs)}</defs>
   {"".join(bg)}
   <g data-part="exhaust">{"".join(plumes)}</g>
+  {jets_group(jets)}
   {wrap("ship", "".join(ship), (900, CY))}
 </svg>
 '''

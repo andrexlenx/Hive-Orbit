@@ -4,6 +4,7 @@ import { I18nContext, createI18n, initialLocale } from "./i18n/index.ts";
 import {
   PROTOCOL_VERSION, type Command, type Init, type Message, type RingState, type SetupPage as Page, type Snapshot, type StatRow, type WorldEvent,
 } from "./protocol.ts";
+import { initialAnimations, saveAnimations } from "./settings.ts";
 import { noticeText, type Notice } from "./text.ts";
 import { CrossIcon } from "./ui/icons.tsx";
 import { MapView } from "./ui/MapView.tsx";
@@ -20,6 +21,7 @@ const NOTICE_MS = 12_000;
 export function App() {
   const connection = useRef<Connection | null>(null);
   const [locale, setLocale] = useState(initialLocale);
+  const [animations, setAnimations] = useState(initialAnimations);
   const [connected, setConnected] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   // the setup page or, when there is a world, the simulation
@@ -101,14 +103,15 @@ export function App() {
     <I18nContext value={i18n}>
       {world && init ? (
         <div className="simulator">
-          <TopBar name={i18n.setupName(init.setup)} view={view} {...now} speeds={init.speeds} onView={setView} send={send} onLanguage={setLocale} />
+          <TopBar name={i18n.setupName(init.setup)} view={view} {...now} speeds={init.speeds} onView={setView} send={send} onLanguage={setLocale}
+            animations={animations} onAnimations={(on) => { saveAnimations(on); setAnimations(on); }} />
           {problem && (
             <div className="card toast" role="status">
               <span>{problem}</span>
               {connected && <button className="quiet square" aria-label={i18n.t.dismiss} onClick={() => setNotice(null)}><CrossIcon /></button>}
             </div>
           )}
-          <MapView world={world} ring={ring} visible={view === "map"} />
+          <MapView world={world} ring={ring} visible={view === "map"} animations={animations} />
           {view === "statistics" && <Statistics init={init} history={history} />}
           {view === "ring" && ring && <RingPage init={init} ring={ring} power={now.power} />}
         </div>
