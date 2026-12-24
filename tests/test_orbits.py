@@ -1,11 +1,11 @@
 import numpy as np
 import pytest
 
-from physics import BodySystem
-from physics.guidance import GRID, Ephemeris
-from physics.integrator import advance
-from physics.orbits import eccentric_anomaly, mean_motion, relative_state
-from physics.scenario import Body, Orbit
+from hive_orbit.physics import BodySystem
+from hive_orbit.physics.flight.guidance import GRID, Ephemeris
+from hive_orbit.physics.scenario import Body, Orbit
+from hive_orbit.physics.space.integrator import advance
+from hive_orbit.physics.space.orbits import eccentric_anomaly, mean_motion, relative_state
 
 MU = 0.44
 

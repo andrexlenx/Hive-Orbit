@@ -4,9 +4,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from physics import Engine, load_scenario
-from physics.geometry import polar
-from physics.ships import ShipStatus
+from hive_orbit.physics import Engine, load_scenario
+from hive_orbit.physics.ships import ShipStatus
+from hive_orbit.physics.space.geometry import polar
 
 
 def engine(world_scale=None):

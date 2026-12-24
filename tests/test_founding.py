@@ -5,15 +5,15 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from agents import HiveOrbit
-from agents.ontology import Found, Need, decode
-from agents.rules import load_rules
-from agents.ship import State
-from physics import Engine, load_scenario
-from physics.docking import FREE, ZONE_RADIUS
-from physics.scenario import list_scenarios
-from physics.ships import ShipStatus
-from server.session import SHIP_FIELDS, STATION_HISTORY, Session
+from hive_orbit.agents.messages.ontology import Found, Need, decode
+from hive_orbit.agents.ships.ship import State
+from hive_orbit.physics import Engine, load_scenario
+from hive_orbit.physics.places.docking import FREE, ZONE_RADIUS
+from hive_orbit.physics.scenario import list_scenarios
+from hive_orbit.physics.ships import ShipStatus
+from hive_orbit.server.session import SHIP_FIELDS, STATION_HISTORY, Session
+from hive_orbit.settings.rules import load_rules
+from hive_orbit.simulation import HiveOrbit
 
 from .test_stations import quiet
 
@@ -22,7 +22,7 @@ FOUNDER = 4000  # ticks, more than a founder needs to be built, travel and open
 
 def alone(monkeypatch, stations=1, **rules):
     """Stations without ships, rich enough to build whatever they want."""
-    monkeypatch.setattr("agents.model.load_scenario", lambda *a: replace(load_scenario(*a), ships=()))
+    monkeypatch.setattr("hive_orbit.simulation.model.load_scenario", lambda *a: replace(load_scenario(*a), ships=()))
     model = HiveOrbit(stations=stations, rules=load_rules("base", **rules))
     model.engine.world.tick = model.rules.first_build
     for s in model.stations.values():

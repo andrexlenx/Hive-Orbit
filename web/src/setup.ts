@@ -8,7 +8,7 @@ const LARGEST_SEED = 2 ** 32 - 1;
 const LARGEST_SCALE = 100;
 export const LONGEST_NAME = 80;
 
-/** How many slots stand side by side in the ring. The same as `most_slots` in physics/scenario.py. */
+/** How many slots stand side by side in the ring. The same as `most_slots` in hive_orbit/physics/scenario.py. */
 export function mostSlots(w: WorldInfo, worldScale: number): number {
   return Math.floor((2 * Math.PI * w.ringRadius * worldScale) / w.slotPitch + 1e-6);
 }

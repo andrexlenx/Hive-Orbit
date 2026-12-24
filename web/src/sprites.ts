@@ -34,7 +34,7 @@ interface Folding extends Part {
 }
 
 // the legs reach the rock first, then the drill comes out; the other way round to leave
-const LEGS = { out: [0, 0.5] as Stretch }, DRILL = { out: [0.5, 1] as Stretch }; // LEGS_OUT in physics/motion.py
+const LEGS = { out: [0, 0.5] as Stretch }, DRILL = { out: [0.5, 1] as Stretch }; // LEGS_OUT in hive_orbit/physics/flight/motion.py
 
 const STATION: Drawing = { file: "MegaStation", size: 1140 };
 /** Canvas units in one unit of the world. */

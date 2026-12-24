@@ -3,9 +3,9 @@
 import json
 from pathlib import Path
 
-from physics.scenario import list_scenarios
-from server.session import Session
-from server.setup import default_setup
+from hive_orbit.physics.scenario import list_scenarios
+from hive_orbit.server.session import Session
+from hive_orbit.server.setup import default_setup
 
 TARGET = Path(__file__).resolve().parent.parent / "web" / "test" / "orbits.json"
 
