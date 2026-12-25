@@ -12,7 +12,7 @@ import { clickSound } from "./ui/clicks.ts";
 import { CrossIcon } from "./ui/icons.tsx";
 import { MapView } from "./ui/MapView.tsx";
 import { RingPage } from "./ui/RingPage.tsx";
-import { SetupPage } from "./ui/SetupPage.tsx";
+import { SetupPage } from "./ui/setup/SetupPage.tsx";
 import { Statistics } from "./ui/Statistics.tsx";
 import { TopBar, type View } from "./ui/TopBar.tsx";
 import { World } from "./world.ts";

@@ -2,11 +2,11 @@
 // PixiJS needs pixels: each drawing starts small and is redrawn sharper when it grows on screen.
 
 import { Container, Graphics, ImageSource, Sprite, Texture } from "pixi.js";
+import { readDrawing } from "./art.ts";
 import { MOTIONS, type Cue, type Moving } from "./motion.ts";
 import { OPENING, along, type Stretch } from "./opening.ts";
 import type { Body } from "./protocol.ts";
 
-const FILES = import.meta.glob<string>("./art/*.svg", { query: "?url", import: "default", eager: true });
 const SIZES = [64, 128, 256, 512, 1024, 2048]; // widths in pixels
 const FIRST_SIZE = 3; // of a whole drawing: only parts can be smaller
 /** Where the light comes from in the drawings, as an angle on screen: the upper left. */
@@ -103,14 +103,8 @@ class Files {
   /** A copy, that can be changed. */
   async open(file: string): Promise<SVGSVGElement> {
     let svg = this.read.get(file);
-    if (!svg) this.read.set(file, svg = this.load(file));
+    if (!svg) this.read.set(file, svg = readDrawing(file));
     return (await svg).cloneNode(true) as SVGSVGElement;
-  }
-
-  private async load(file: string): Promise<SVGSVGElement> {
-    const response = await fetch(FILES[`./art/${file}.svg`]!);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return new DOMParser().parseFromString(await response.text(), "image/svg+xml").documentElement as unknown as SVGSVGElement;
   }
 }
 

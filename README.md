@@ -76,9 +76,16 @@ Inside `simulation/`, `model` is the Mesa model, `environment` holds deposits, b
 
 ## In the browser
 
-The setup page comes first. It chooses the world, the initial fleet and resources, the world scale, the seed and how many slots the Dyson ring has.
+The setup page comes first. A scenario starts from a world, and four tabs hold what it can change there. Each tab says how many values are not those of the world, and "Reset all" brings them back.
 
-- **Scenarios**: "Save scenario" keeps the parameters on the server, in `saves/`. "Export file" and "Load from file" move them to another computer. They hold the initial parameters, not a simulation under way.
+| Tab | What it changes |
+| --- | --- |
+| General | ships and resources at the start, world scale, seed, slots of the Dyson ring |
+| Stations | how many there are at the start, their initial and highest level, whether they found others and up to how many |
+| Asteroids | how many they are, how large, how much ore they have and of what. The preview compares it with what the ring takes |
+| Advanced | all the other [parameters](#parameters), by subject, with a search. Each one that has changed can go back to its value |
+
+- **Scenarios**: "Save scenario" keeps the parameters on the server, in `saves/`. "Export file" and "Load from file" move them to another computer. They hold the initial parameters, not a simulation under way. A file with a value out of its limits is not read.
 - **Ships**: each station has room for 40 at the start.
 - **Slots**: from 12 to as many as stand side by side, which depends on the world scale: 120 at 1× in `base`, 960 at 8×.
 
@@ -183,8 +190,9 @@ dig_rate: float = number(0.01, 0.0001, 1, "cargo/tick")
 | `worlds` | the files of `scenarios/` |
 
 - A parameter is known by its path, such as `mining.dig_rate` or `behaviour.miner.poor`. In the code of an agent, that is `self.settings.mining.dig_rate` and `self.behaviour.miner.poor`.
-- A scenario file lists under `"settings"` only what differs from the defaults. A scenario saved from the browser does the same with the world it starts from: the setup page does not show these parameters yet, but keeps the ones that a file has.
+- A scenario file lists under `"settings"` only what differs from the defaults. A scenario saved from the browser does the same with the world it starts from.
 - A value out of its limits is refused, before the simulation starts.
+- A new parameter also needs a place on the setup page, in `web/src/catalog.ts`, and a name in `web/src/i18n/en.ts`. After `python -m tests.generate_web_orbits`, which updates the worlds of the web tests, those tests find what is missing.
 - What comes from the drawings, such as the size of a hull, is not here: another value would break the docking.
 
 ## Proportions

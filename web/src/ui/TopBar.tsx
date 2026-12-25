@@ -5,7 +5,7 @@ import { useI18n } from "../i18n/index.ts";
 import logo from "../logo.svg";
 import type { Command } from "../protocol.ts";
 import type { SoundSettings } from "../settings.ts";
-import { Choice, LanguageMenu, useDismiss } from "./controls.tsx";
+import { Choice, LanguageMenu, Switch, useDismiss } from "./controls.tsx";
 import { GearIcon } from "./icons.tsx";
 
 export type View = "map" | "statistics" | "ring";
@@ -36,11 +36,11 @@ export function TopBar({ name, view, tick, paused, speed, speeds, animations, so
               <LanguageMenu onChange={onLanguage} />
               <label className="switch">
                 {t.animations}
-                <input type="checkbox" role="switch" checked={animations} onChange={(e) => onAnimations(e.target.checked)} />
+                <Switch checked={animations} onChange={onAnimations} />
               </label>
               <label className="switch">
                 {t.sound}
-                <input type="checkbox" role="switch" checked={sound.on} onChange={(e) => onSound({ ...sound, on: e.target.checked })} />
+                <Switch checked={sound.on} onChange={(on) => onSound({ ...sound, on })} />
               </label>
               {(["music", "effects"] as const).map((k) => (
                 <label key={k} className="volume">

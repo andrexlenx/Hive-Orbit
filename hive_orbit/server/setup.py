@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from hive_orbit.physics.scenario import LEAST_SLOTS, SHIPS_PER_STATION, SLOT_PITCH, most_slots
-from hive_orbit.settings import InvalidSetting, differences, list_scenarios, load_settings, read_scenario
+from hive_orbit.settings import InvalidSetting, describe, differences, list_scenarios, load_settings, read_scenario
 
 WORLD_SCALE_RANGE = (0.5, 100.0)
 HULLS = ("miner", "hauler")
@@ -95,7 +95,7 @@ def _settings(d: dict[str, Any]) -> dict[str, Any]:
 
 def describe_world(world: str) -> dict[str, Any]:
     """What the setup page needs to know of a scenario file. Lengths are at world scale 1."""
-    d, asteroids = read_scenario(world), load_settings(world).asteroids
+    d = read_scenario(world)
     return {
         "defaults": default_setup(world).to_dict(),
         "minWorldScale": max(d.get("min_world_scale", 0.0), WORLD_SCALE_RANGE[0]),
@@ -106,10 +106,8 @@ def describe_world(world: str) -> dict[str, Any]:
              "color": b.get("data", {}).get("color"), "orbit": {"e": 0, "omega": 0, "m0": 0, **b["orbit"]} if b.get("orbit") else None}
             for b in [*d["bodies"], *d.get("more_stations", [])]
         ],
-        "belts": [
-            {"a": b["a"], "count": asteroids.count // len(d["belts"]),
-             "radius": [asteroids.smallest, asteroids.largest], "classes": {k: c.share for k, c in asteroids.classes.items()}} for b in d["belts"]
-        ],
+        "belts": [b["a"] for b in d["belts"]],
+        "parameters": describe(load_settings(world)),
     }
 
 

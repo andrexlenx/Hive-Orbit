@@ -21,6 +21,7 @@ const colorOf = ({ state, station }: Slot): string =>
 
 export const RingPage = memo(function RingPage({ init, ring, power }: { init: Init; ring: RingState; power: number }) {
   const { t, number, bodyName, shipName } = useI18n(), r = t.ringPage;
+  const shared = init.setup.settings["ring.shared"] !== false; // or each station has what its own collectors gather
   const [chosen, setChosen] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
   const [only, setOnly] = useState<number | null>(null);
@@ -75,7 +76,7 @@ export const RingPage = memo(function RingPage({ init, ring, power }: { init: In
         <section className="card">
           <h2>{t.ring}</h2>
           <p className="total"><b>{number(lit)}</b> {r.ofSlots(number(count))}</p>
-          <dl><div><dt>{r.power}</dt><dd>{number(power, 3)}</dd></div><div><dt>{r.toEach}</dt><dd>{number(power / stations.length, 3)}</dd></div></dl>
+          <dl><div><dt>{r.power}</dt><dd>{number(power, 3)}</dd></div><div><dt>{r.toEach}</dt><dd>{shared ? number(power / stations.length, 3) : r.own}</dd></div></dl>
         </section>
         <section className="card">
           <h3>{r.stations}</h3>

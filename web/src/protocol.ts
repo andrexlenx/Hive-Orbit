@@ -1,6 +1,6 @@
 // Messages exchanged with hive_orbit/server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -38,13 +38,20 @@ export interface Setup {
 
 export type Setting = number | boolean | number[];
 
+/** A parameter of a world, with its value there: see `describe` in hive_orbit/settings/fields.py. */
+export type Parameter =
+  | { path: string; kind: "switch"; value: boolean }
+  | { path: string; kind: "number"; value: number; min: number; max: number; whole: boolean; unit: string }
+  | { path: string; kind: "numbers"; value: number[]; min: number; max: number; whole: boolean; unit: string };
+
 /** A scenario file of the server, and the values that it allows. Lengths are at world scale 1. */
 export interface WorldInfo {
   defaults: Setup;
   minWorldScale: number; maxStations: number; shipsPerStation: number;
   ringRadius: number; slotPitch: number; minSlots: number; // pitch: between two slots side by side, at any scale
   bodies: { name: string; kind: BodyKind; radius: number; parent: string | null; color: string | null; orbit: Omit<Orbit, "n"> | null }[];
-  belts: { a: [number, number]; radius: [number, number]; count: number; classes: Record<SpectralClass, number> }[];
+  belts: [number, number][]; // from the nearest to the farthest orbit
+  parameters: Parameter[];
 }
 
 export interface Save { id: string; setup: Setup }

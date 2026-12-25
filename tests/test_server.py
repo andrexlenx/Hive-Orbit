@@ -12,7 +12,7 @@ from hive_orbit.server.setup import default_setup, read_setup
 from hive_orbit.settings import list_scenarios
 from hive_orbit.simulation import HiveOrbit
 
-from .generate_web_orbits import TARGET, cases
+from .generate_web_orbits import TARGET, WORLDS, cases, worlds
 
 
 def receive(ws, kind):
@@ -288,3 +288,8 @@ def test_reference_orbits_of_the_client_are_current():
     for s, e in zip(saved, expected, strict=True):
         for a, b in zip(s["times"], e["times"], strict=True):
             assert np.allclose(a["pos"], b["pos"], atol=1e-6)
+
+
+def test_the_worlds_of_the_client_tests_are_current():
+    """If this fails: python -m tests.generate_web_orbits"""
+    assert json.loads(WORLDS.read_text(encoding="utf-8")) == json.loads(json.dumps(worlds()))
