@@ -126,7 +126,9 @@ class Station(Group):
     upgrade_life: int = number(4000, 1, TICKS, "ticks")  # as `goal_life`: it costs more than the ships
     # new stations: each one decides by itself, because it pays by itself
     founding_queue: float = number(2.5, 0, 1000)  # ships in its queue, smoothed, from which it thinks of another station...
-    # ...unless stations can upgrade: then it does so when it has reached the last level
+    # ...unless stations can upgrade: then it does so at the last level, from this share of its terminals in use.
+    # The ships in the queue count too, so it can be more than 1
+    founding_load: float = number(0.75, 0, 100)
     founding_slots: int = number(20, 0, 10_000)  # with fewer free slots in the ring, a new station would come too late
     founding_pause: int = number(3000, 0, TICKS, "ticks")  # after a founding before the next one, to see what changes
     founding_life: int = number(4000, 1, TICKS, "ticks")  # as `goal_life`: a founder costs more than the others
