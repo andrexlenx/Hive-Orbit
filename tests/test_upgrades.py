@@ -78,10 +78,31 @@ def test_near_the_end_of_the_ring_it_is_too_late(model):
 
 
 def test_without_upgrades_a_station_never_thinks_of_them(monkeypatch):
-    model = alone(monkeypatch, changes={"stations.upgrading": False})
+    model = alone(monkeypatch, changes={"stations.last_level": 1})
     station, = model.stations.values()
     station.upgrading.inflow = 1.0
     assert station.production.responses()["upgrade"] == 0
+
+
+@pytest.mark.parametrize(("first", "last", "seen"), [(1, 3, [1, 2, 3]), (2, 3, [2, 3]), (1, 2, [1, 2]), (2, 2, [2]), (3, 3, [3])])
+def test_a_station_goes_from_its_first_level_to_the_last_one(monkeypatch, first, last, seen):
+    model = alone(monkeypatch, stations=2, changes={"stations.first_level": first, "stations.last_level": last})
+    assert [s.harbor.level for s in model.stations.values()] == [first, first]
+    station = next(iter(model.stations.values()))
+    assert station.need().terminals == len(LEVELS[first - 1].terminals)
+    station.upgrading.inflow, levels = 1.0, [first]
+    while station.production.responses()["upgrade"] > 0:
+        raise_to(station, station.harbor.level + 1)
+        levels.append(station.harbor.level)
+    assert levels == seen and station.upgrading.complete
+    assert model.engine.step() == [] or first < last  # to start at a level is not an upgrade
+
+
+def test_a_new_station_begins_at_level_1(monkeypatch):
+    model = alone(monkeypatch, changes={"stations.first_level": 3})
+    site = model.engine.add_site("MegaStation-2", model.engine.find_place())
+    model.engine.world.open_site(site)
+    assert [h.level for h in model.engine.harbors.values()] == [3, 1]
 
 
 def test_it_thinks_of_other_stations_at_the_last_level_with_its_terminals_in_use(model):

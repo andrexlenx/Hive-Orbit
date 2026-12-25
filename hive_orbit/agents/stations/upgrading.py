@@ -8,8 +8,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from hive_orbit.physics.places.docking import LEVELS
-
 if TYPE_CHECKING:
     from .station import Station
 
@@ -20,6 +18,7 @@ class Upgrading:
     def __init__(self, station: Station) -> None:
         self.station = station
         self.last = -station.behaviour.station.upgrade_pause
+        self.done = 0  # upgrades so far
         self.inflow = 0.0  # ore per tick, smoothed
         self.closed = False  # from the end of the work until the new terminals open
         self._empty_since = -1  # tick at which the last ship has left, once closed
@@ -33,7 +32,8 @@ class Upgrading:
     @property
     def complete(self) -> bool:
         """Whether there is nothing left to upgrade."""
-        return self.level == len(LEVELS)
+        rules = self.station.settings.stations
+        return not rules.upgrading or self.level >= rules.last_level
 
     @property
     def progress(self) -> float:
@@ -49,7 +49,7 @@ class Upgrading:
 
     def possible(self) -> bool:
         s = self.station
-        return (s.settings.stations.upgrading and self.level < len(LEVELS) and not self.closed
+        return (not self.complete and not self.closed
                 and s.tick - self.last >= s.behaviour.station.upgrade_pause
                 and all(w.what != "upgrade" for w in s.production.works.values()))
 
@@ -81,3 +81,4 @@ class Upgrading:
             self._empty_since = s.tick
         if s.tick - self._empty_since >= s.settings.stations.refit_time and s.engine.upgrade(s.body):
             self.closed, self._empty_since, self.last = False, -1, s.tick
+            self.done += 1

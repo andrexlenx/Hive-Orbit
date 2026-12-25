@@ -76,9 +76,16 @@ Inside `simulation/`, `model` is the Mesa model, `environment` holds deposits, b
 
 ## In the browser
 
-The setup page comes first. It chooses the world, the initial fleet and resources, the world scale, the seed and how many slots the Dyson ring has.
+The setup page comes first. A scenario starts from a world, and four tabs hold what it can change there. Each tab says how many values are not those of the world, and "Reset all" brings them back.
 
-- **Scenarios**: "Save scenario" keeps the parameters on the server, in `saves/`. "Export file" and "Load from file" move them to another computer. They hold the initial parameters, not a simulation under way.
+| Tab | What it changes |
+| --- | --- |
+| General | ships and resources at the start, world scale, seed, slots of the Dyson ring |
+| Stations | how many there are at the start, their initial and highest level, whether they found others and up to how many |
+| Asteroids | how many they are, how large, how much ore they have and of what. The preview compares it with what the ring takes |
+| Advanced | all the other [parameters](#parameters), by subject, with a search. Each one that has changed can go back to its value |
+
+- **Scenarios**: "Save scenario" keeps the parameters on the server, in `saves/`. "Export file" and "Load from file" move them to another computer. They hold the initial parameters, not a simulation under way. A file with a value out of its limits is not read.
 - **Ships**: each station has room for 40 at the start.
 - **Slots**: from 12 to as many as stand side by side, which depends on the world scale: 120 at 1× in `base`, 960 at 8×.
 
@@ -119,7 +126,7 @@ On the map a line joins those who are talking. The panel of the messages shows t
 
 ## Levels of a station
 
-A MegaStation starts at level 1 and can reach level 3. It decides by itself, and pays with what it owns.
+A MegaStation starts at level 1 (`stations.first_level`) and can reach level 3 (`stations.last_level`). It decides by itself, and pays with what it owns.
 
 | Level | Terminals | Bays | Material from a unit of ore | Cost: metal, silicate, energy |
 | --- | --- | --- | --- | --- |
@@ -132,14 +139,14 @@ A MegaStation starts at level 1 and can reach level 3. It decides by itself, and
 - **How**: the parts take `stations.upgrade_time` ticks in a bay, while the rest of the station works. Then it closes: it calls no ship to its terminals and builds nothing, the last ships leave, and in `stations.refit_time` ticks it has its new shape.
 - **Then**: a ship can be built in each bay, and the news of the station say how many terminals it has, so the ships can tell how long its queue will take. At level 3 it starts to think of other stations.
 
-`--set stations.upgrading=false` keeps every station at level 1.
+If the two levels are the same there are no upgrades: `--set stations.last_level=1` keeps every station at level 1. Stations founded later always begin at level 1.
 
 ## More than one station
 
 The setup page, or `--stations`, sets how many MegaStations there are: up to four, in the places that the scenario lists under `more_stations`. They share the initial ships and stock, so more stations do not start richer.
 
 - **Ships** belong to no station. Each one goes where it expects to be served first: the time of the trip, plus the queue in the latest news it has, shared between the terminals.
-- **Energy** of the ring goes to all the stations in equal parts. Each one has its own warehouse for the rest.
+- **Energy** of the ring goes to all the stations in equal parts. With `ring.shared=false`, each one only has what its own collectors gather: until it has one, a station builds nothing else and keeps the energy for it from the recharges. Each station has its own warehouse for the rest.
 - **Slots**: before it builds a collector, a station proposes an arc of `behaviour.arcs.slots` slots to the others, who refuse if it overlaps with their own. If two propose the same slots in the same tick, the one that has built fewer collectors comes first, then the name decides. An arc is for one collector, because the ring turns faster than the stations and no part of it stays near any of them.
 - With one station there is nobody to agree with, and the collector chooses in the whole ring.
 
@@ -147,9 +154,9 @@ The setup page, or `--stations`, sets how many MegaStations there are: up to fou
 
 A station can found another during the simulation, up to `stations.most_stations`, four with the first ones. It decides by itself, because it pays by itself.
 
-- **When**: first it becomes as large as it can. Once it is at level 3 and has the energy, a founder competes with the ships it could build while the terminals are busy: on average, the ships at the terminals or in the queue must be at least `behaviour.station.founding_load` of the terminals, 75%. Without upgrades, it does so when its queue stays above `behaviour.station.founding_queue` ships, and wins more often as the queue grows. It costs 12 of metal, 12 of silicate and 37 of energy in `base`, 20 of which are for the new station.
+- **When**: first it becomes as large as it can. Once it is at the last level and has the energy, a founder competes with the ships it could build while the terminals are busy: on average, the ships at the terminals or in the queue must be at least `behaviour.station.founding_load` of the terminals, 75%. Where all the stations stay at level 1, it does so when its queue stays above `behaviour.station.founding_queue` ships, and wins more often as the queue grows. It costs 13 of metal, 15 of silicate and 37 of energy in `base`: 1, 3 and 20 of them are for the new station.
 - **Where**: on the inner edge of the asteroid belt, as far as possible from the other stations. Asteroids cross every orbit inside the belt. If a planet is too near to that edge, the place is on the other side of the planet. If nothing is free, as in a small world, no station is founded. The place is reserved as soon as the work starts, and the routes of the ships avoid it.
-- **How**: the founder goes there, opens in `stations.unfolding` ticks and becomes a station: on the map, the station grows around its core. Its warehouse is empty but for the energy it has brought, and from then on it is like the others.
+- **How**: the founder goes there, opens in `stations.unfolding` ticks and becomes a station: on the map, the station grows around its core. Its warehouse has only what the founder has brought: energy, and the materials for `stations.founding_collectors` collectors, at least one. It starts by building a collector, and from then on it is like the others.
 - **Who knows**: the other stations hear of it at once and wait `behaviour.station.founding_pause` ticks before they think of another one. Ships only learn of it from the news of its needs, which they pass on.
 
 `--set stations.founding=false` keeps the initial stations only.
@@ -183,8 +190,9 @@ dig_rate: float = number(0.01, 0.0001, 1, "cargo/tick")
 | `worlds` | the files of `scenarios/` |
 
 - A parameter is known by its path, such as `mining.dig_rate` or `behaviour.miner.poor`. In the code of an agent, that is `self.settings.mining.dig_rate` and `self.behaviour.miner.poor`.
-- A scenario file lists under `"settings"` only what differs from the defaults. A scenario saved from the browser does the same with the world it starts from: the setup page does not show these parameters yet, but keeps the ones that a file has.
+- A scenario file lists under `"settings"` only what differs from the defaults. A scenario saved from the browser does the same with the world it starts from.
 - A value out of its limits is refused, before the simulation starts.
+- A new parameter also needs a place on the setup page, in `web/src/catalog.ts`, and a name in `web/src/i18n/en.ts`. After `python -m tests.generate_web_orbits`, which updates the worlds of the web tests, those tests find what is missing.
 - What comes from the drawings, such as the size of a hull, is not here: another value would break the docking.
 
 ## Proportions

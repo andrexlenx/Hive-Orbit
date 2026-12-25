@@ -4,13 +4,25 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from hive_orbit.agents.messages.acl import Performative
 from hive_orbit.agents.messages.ontology import Found
+from hive_orbit.settings import Settings
 
 if TYPE_CHECKING:
     from .station import Station
 
 STATION_NAME = "MegaStation"  # followed by a number, from the second one on
+
+
+def supplies(settings: Settings, battery: float) -> tuple[np.ndarray, float]:
+    """Materials and energy that a founder carries for the new station, whatever is left in its own battery:
+    enough for its first collectors. `battery` is the one of a collector."""
+    rules = settings.stations
+    n, collector = rules.founding_collectors, rules.costs.collector
+    needed = n * (collector.energy + rules.collector_charge * battery)
+    return n * np.array([collector.metal, collector.silicate]), max(rules.founding_energy, needed)
 
 
 class Founding:
@@ -30,10 +42,10 @@ class Founding:
 
     def stimulus(self) -> float:
         """A station first becomes as large as it can. Then it thinks of others while its terminals are almost
-        all in use, if it has the energy: with six of them, a queue is too rare to tell. Where stations have
-        no levels, it thinks of others while its queue is long."""
+        all in use, if it has the energy: with six of them, a queue is too rare to tell. Where all the stations
+        stay at level 1, it thinks of others while its queue is long."""
         s, b, terminals = self.station, self.station.behaviour.station, self.station.terminals
-        if s.settings.stations.upgrading:
+        if s.settings.stations.last_level > 1:
             needed = s.upgrading.complete and terminals.load >= b.founding_load
             wish = b.thresholds.founder if needed and s.production.has_energy("founder") else 0.0
         else:

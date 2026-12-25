@@ -2,7 +2,8 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { locales, saveLocale, useI18n } from "../i18n/index.ts";
-import { clamp, type Range } from "../setup.ts";
+import type { Range } from "../parameters.ts";
+import { clamp } from "../setup.ts";
 
 /** A choice among a few values, as buttons in a row. */
 export function Choice<T extends string | number | null>({ label, options, value, onChange }: {
@@ -15,22 +16,28 @@ export function Choice<T extends string | number | null>({ label, options, value
   );
 }
 
-/** A number that can be written freely: it reaches the range when the person leaves the field. */
-export function NumberField({ id, label, value, range, whole = true, onChange }: {
-  id?: string; label?: string; value: number; range: Range; whole?: boolean; onChange: (value: number) => void;
+/** A number that can be written freely: it reaches the range when the person leaves the field.
+ * With a factor of 100, a share is written as a percentage. */
+export function NumberField({ id, label, value, range, whole = true, factor = 1, onChange }: {
+  id?: string; label?: string; value: number; range: Range; whole?: boolean; factor?: number; onChange: (value: number) => void;
 }) {
   const [text, setText] = useState<string | null>(null); // while it is being written
-  const read = (s: string) => (whole ? Math.round(Number(s)) : Number(s));
+  const read = (s: string) => (whole ? Math.round(Number(s)) : Number(s) / factor);
+  const shown = (x: number) => (factor === 1 ? x : Number((x * factor).toPrecision(6))); // 33.3333, not 33.33333333333333
   const good = (s: string) => s.trim() !== "" && read(s) === clamp(read(s), range);
   const leave = () => {
     if (text !== null && text.trim() !== "" && !Number.isNaN(read(text))) onChange(clamp(read(text), range));
     setText(null);
   };
   return (
-    <input id={id} aria-label={label} type="number" min={range.min} max={range.max} step={whole ? 1 : "any"} value={text ?? value}
+    <input id={id} aria-label={label} type="number" min={shown(range.min)} max={shown(range.max)} step={whole ? 1 : "any"} value={text ?? shown(value)}
       onChange={(e) => { setText(e.target.value); if (good(e.target.value)) onChange(read(e.target.value)); }}
       onBlur={leave} onKeyDown={(e) => { if (e.key === "Enter") leave(); }} />
   );
+}
+
+export function Switch({ id, checked, onChange }: { id?: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return <input id={id} type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />;
 }
 
 /** Appears by itself once there are two languages. */

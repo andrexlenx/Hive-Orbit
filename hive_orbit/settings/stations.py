@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .fields import Group, number, numbers, switch
+from .fields import Group, number, numbers, ordered, switch
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,8 @@ class Stations(Group):
     costs: Costs = Costs()
     build_time: int = number(40, 0, 10_000, "ticks")  # in the bay, which is free again when the ship has left
     collector_charge: float = number(0.25, 0.01, 1)  # share of the battery with which a collector leaves
-    upgrading: bool = switch(True)  # a station can reach the next levels, with more terminals and bays
+    first_level: int = number(1, 1, 3)  # of the stations at the start: those founded later begin at 1
+    last_level: int = number(3, 1, 3)  # that a station can reach, with more terminals and bays
     upgrades: Upgrades = Upgrades()
     upgrade_time: int = number(200, 0, 10_000, "ticks")  # in a bay, while the rest of the station works
     refit_time: int = number(120, 0, 10_000, "ticks")  # then the station is closed, once the ships have left
@@ -45,4 +46,13 @@ class Stations(Group):
     founding: bool = switch(True)  # a station can found another one
     most_stations: int = number(4, 1, 4)
     founding_energy: float = number(20.0, 0, 1000, "energy")  # that the founder carries for the new station
+    founding_collectors: int = number(1, 1, 100)  # whose materials it carries too, so that the new station can start
     unfolding: int = number(120, 0, 10_000, "ticks")  # that it needs to open
+
+    def __post_init__(self) -> None:
+        ordered(self, "first_level", "last_level")
+
+    @property
+    def upgrading(self) -> bool:
+        """Whether there are upgrades at all."""
+        return self.last_level > self.first_level

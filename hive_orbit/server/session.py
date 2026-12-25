@@ -20,7 +20,7 @@ from hive_orbit.simulation import HiveOrbit
 
 from .setup import Setup, default_setup
 
-PROTOCOL_VERSION = 13
+PROTOCOL_VERSION = 14
 SPEEDS = (0.5, 1, 5, 20, 50)  # ticks per snapshot: below 1, some snapshots are skipped
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner",
                "state")

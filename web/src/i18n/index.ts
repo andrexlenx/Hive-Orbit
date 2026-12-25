@@ -12,6 +12,8 @@ export interface I18n {
   locale: string;
   t: Messages;
   number: (x: number, digits?: number) => string;
+  /** With as many digits as it needs. */
+  exact: (x: number) => string;
   percent: (x: number) => string;
   /** Of a simulation or a scenario: without a name of its own, it has the one of its world. */
   setupName: (setup: { name: string; world: string }) => string;
@@ -32,6 +34,7 @@ export function createI18n(locale: string): I18n {
     number: (x, digits = 0) => x.toLocaleString(code, {
       minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: "always",
     }),
+    exact: (x) => x.toLocaleString(code, { maximumSignificantDigits: 6 }),
     percent: (x) => x.toLocaleString(code, { style: "percent" }),
     setupName: ({ name, world }) => name || (t.worlds[world]?.name ?? world),
     bodyName,

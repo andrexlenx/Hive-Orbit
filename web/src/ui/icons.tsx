@@ -77,3 +77,7 @@ export function PinIcon({ filled }: { filled: boolean }) {
 export function CrossIcon() {
   return <svg className="icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" strokeWidth="1.6"><path d="M2 2l8 8M10 2l-8 8" /></svg>;
 }
+
+export function UndoIcon() {
+  return <svg className="icon" aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" strokeWidth="1.5"><path d="M4.6 1.8 2 4.4 4.6 7M2 4.4h6a3.7 3.7 0 0 1 0 7.4H4.5" /></svg>;
+}
