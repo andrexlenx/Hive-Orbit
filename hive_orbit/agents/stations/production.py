@@ -64,7 +64,8 @@ class Production:
 
     def responses(self) -> dict[str, float]:
         """How likely each goal is, before they are compared: a response threshold for each.
-        The queue holds back the other ships: one more would only make it longer."""
+        The queue holds back the other ships: one more would only make it longer. Without the energy for
+        a goal, it is not considered: only a collector always is, because it costs little and brings more."""
         b, crowd = self.behaviour, self.station.terminals.crowd
         ring = self.station.engine.ring
         stimuli = {"collector": 0.0, **self.stimuli}
@@ -78,6 +79,8 @@ class Production:
             out[kind] /= 1 + (crowd / b.crowd) ** 2
             if self.income < self.expense:
                 out[kind] *= b.energy_short
+            if not self.has_energy(kind):
+                out[kind] = 0.0
         return out
 
     def cost(self, goal: str) -> tuple[np.ndarray, float, float]:
@@ -94,7 +97,7 @@ class Production:
         return np.array([product.metal, product.silicate]), energy, charge
 
     def has_energy(self, goal: str) -> bool:
-        """Whether it could pay the energy now. While a station saves for something large it builds no
+        """Whether it could pay the energy now. While a station saves for something else it builds no
         collectors, so it cannot count on more: without this check, it would wait for thousands of ticks."""
         return self.station.warehouse.energy >= self.cost(goal)[1] + self.behaviour.energy_reserve
 
@@ -112,6 +115,8 @@ class Production:
                 self._launch(bay, work)
         if station.tick < b.first_build or station.upgrading.closed:
             return
+        if self.goal not in (None, "collector") and not self.has_energy(self.goal):
+            self.goal = None  # the recharges have used it in the meantime
         if self.goal is None:
             self._choose()
             return
