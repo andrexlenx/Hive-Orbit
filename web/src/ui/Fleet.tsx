@@ -38,7 +38,7 @@ export function Fleet({ world, frame, ring, selection, open, onOpen, onSelect, o
   if (!open) {
     return (
       <section className="card fleet closed" aria-label={t.fleet}>
-        <button className="quiet square" aria-label={t.openFleet} title={t.openFleet} onClick={() => onOpen(true)}><Arrow to="right" /></button>
+        <button className="quiet square" aria-label={t.openFleet} title={t.openFleet} aria-expanded={false} onClick={() => onOpen(true)}><Arrow to="right" /></button>
         {groups.map((g) => (
           <button key={g} className="quiet" aria-label={`${t.groups[g]}, ${number(items[g].length)}`} title={t.groups[g]}
             onClick={() => { setExpanded({ ...expanded, [g]: true }); onOpen(true); }}>
@@ -53,7 +53,7 @@ export function Fleet({ world, frame, ring, selection, open, onOpen, onSelect, o
       <header>
         <h2>{t.fleet}</h2>
         <button className="small" onClick={onShowAll}>{t.showAll}</button>
-        <button className="quiet square" aria-label={t.closeFleet} title={t.closeFleet} onClick={() => onOpen(false)}><Arrow to="left" /></button>
+        <button className="quiet square" aria-label={t.closeFleet} title={t.closeFleet} aria-expanded={true} onClick={() => onOpen(false)}><Arrow to="left" /></button>
       </header>
       <div className="groups">
         {groups.map((g) => {

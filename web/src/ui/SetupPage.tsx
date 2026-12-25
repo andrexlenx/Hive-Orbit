@@ -144,7 +144,7 @@ export function SetupPage({ page, starting, notice, send, onLanguage }: {
         </button>
         <button onClick={download}>{s.export}</button>
         <div className="notice" role="status">{notice}</div>
-        <button className="primary" disabled={starting} onClick={() => send({ command: "start", setup: named })}>{starting ? s.starting : s.start}</button>
+        <button className="primary" data-sound="none" disabled={starting} onClick={() => send({ command: "start", setup: named })}>{starting ? s.starting : s.start}</button>
       </footer>
     </div>
   );

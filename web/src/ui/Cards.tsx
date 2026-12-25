@@ -74,7 +74,7 @@ function Card({ thing, world, frame, ring, pinned, selected, following, place, o
         {about.icon && <FleetIcon group={about.icon} />}
         <h2>{about.title}</h2>
         <button className="quiet square" aria-label={pinned ? t.unpin : t.pin} title={pinned ? t.unpin : t.pin} aria-pressed={pinned} onClick={onPin}><PinIcon filled={pinned} /></button>
-        <button className="quiet square" aria-label={t.close} title={t.close} onClick={onClose}><CrossIcon /></button>
+        <button className="quiet square" aria-label={t.close} title={t.close} data-sound="close" onClick={onClose}><CrossIcon /></button>
       </header>
       <dl>{about.rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       {about.bars.map(([k, share, color]) => (

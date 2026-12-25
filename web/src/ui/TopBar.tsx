@@ -4,17 +4,18 @@ import { useRef, useState } from "react";
 import { useI18n } from "../i18n/index.ts";
 import logo from "../logo.svg";
 import type { Command } from "../protocol.ts";
+import type { SoundSettings } from "../settings.ts";
 import { Choice, LanguageMenu, useDismiss } from "./controls.tsx";
 import { GearIcon } from "./icons.tsx";
 
 export type View = "map" | "statistics" | "ring";
 const VIEWS: View[] = ["map", "statistics", "ring"];
 
-export function TopBar({ name, view, tick, paused, speed, speeds, animations, onView, onAnimations, send, onLanguage }: {
+export function TopBar({ name, view, tick, paused, speed, speeds, animations, sound, onView, onAnimations, onSound, send, onLanguage }: {
   name: string; view: View; tick: number; paused: boolean; speed: number; speeds: number[];
-  animations: boolean; onAnimations: (on: boolean) => void; onView: (v: View) => void; send: (c: Command) => void; onLanguage: (locale: string) => void;
+  animations: boolean; onAnimations: (on: boolean) => void; sound: SoundSettings; onSound: (s: SoundSettings) => void; onView: (v: View) => void; send: (c: Command) => void; onLanguage: (locale: string) => void;
 }) {
-  const { t, number } = useI18n();
+  const { t, number, percent } = useI18n();
   const [menu, setMenu] = useState(false), gear = useRef<HTMLDivElement>(null);
   useDismiss(menu, gear, () => setMenu(false));
   return (
@@ -25,7 +26,7 @@ export function TopBar({ name, view, tick, paused, speed, speeds, animations, on
       </nav>
       <div className="island time">
         <span className="muted">{t.tick} <b>{number(tick)}</b></span>
-        <button className="pause" onClick={() => send({ command: "pause", value: !paused })}>{paused ? t.resume : t.pause}</button>
+        <button className="pause" data-sound="none" onClick={() => send({ command: "pause", value: !paused })}>{paused ? t.resume : t.pause}</button>
         <Choice label={t.speed} value={speed} onChange={(value) => send({ command: "speed", value })}
           options={speeds.map((v) => ({ value: v, label: `${number(v, Number.isInteger(v) ? 0 : 1)}×` }))} />
         <div ref={gear} className="gear">
@@ -37,7 +38,17 @@ export function TopBar({ name, view, tick, paused, speed, speeds, animations, on
                 {t.animations}
                 <input type="checkbox" role="switch" checked={animations} onChange={(e) => onAnimations(e.target.checked)} />
               </label>
-              <button className="quiet" onClick={() => send({ command: "exit" })}>{t.exit}</button>
+              <label className="switch">
+                {t.sound}
+                <input type="checkbox" role="switch" checked={sound.on} onChange={(e) => onSound({ ...sound, on: e.target.checked })} />
+              </label>
+              {(["music", "effects"] as const).map((k) => (
+                <label key={k} className="volume">
+                  {t[k]}<span>{percent(sound[k] / 100)}</span>
+                  <input type="range" min="0" max="100" step="5" disabled={!sound.on} value={sound[k]} onChange={(e) => onSound({ ...sound, [k]: Number(e.target.value) })} />
+                </label>
+              ))}
+              <button className="quiet" data-sound="none" onClick={() => send({ command: "exit" })}>{t.exit}</button>
             </div>
           )}
         </div>

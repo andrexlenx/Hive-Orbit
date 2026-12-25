@@ -2,6 +2,7 @@ import { Application, Container, FillGradient, Graphics, Text } from "pixi.js";
 import { NO_JETS, attitudeJets, enginePower, type Cue, type Jets } from "./motion.ts";
 import { anomalyTowards, orbitPoint, type Point } from "./orbits.ts";
 import { SHIP_STATUS, type Body, type BodyKind, type Init, type Performative, type Ring, type Route } from "./protocol.ts";
+import type { Soundscape } from "./soundscape.ts";
 import { Gallery, type Look, type Picture } from "./sprites.ts";
 import { World, type DrawnShip, type Frame, type Selection } from "./world.ts";
 
@@ -160,6 +161,7 @@ export class Scene {
   pinned: NonNullable<Selection>[] = []; // marked too, less than the selection
   following = false;
   world: World | null = null;
+  private sound: Soundscape | null = null;
   private center: Point = { x: 0, y: 0 };
   private zoom = 1; // pixels per unit
   private readonly app: Application;
@@ -206,8 +208,9 @@ export class Scene {
     this.gallery.destroy();
   }
 
-  load(world: World): void {
+  load(world: World, sound: Soundscape): void {
     this.world = world;
+    this.sound = sound;
     this.lastFrame = null;
     for (const layer of [this.bodyLayer, this.shipLayer, this.labelLayer]) {
       for (const child of layer.removeChildren()) child.destroy({ children: true });
@@ -248,10 +251,13 @@ export class Scene {
     });
   }
 
-  /** Nothing is drawn while another view covers the map. */
+  /** Nothing is drawn, nor heard from nearby, while another view covers the map. */
   setRunning(running: boolean): void {
     if (running) this.app.ticker.start();
-    else this.app.ticker.stop();
+    else {
+      this.app.ticker.stop();
+      this.sound?.hide();
+    }
   }
 
   /** The whole world on screen. */
@@ -430,6 +436,7 @@ export class Scene {
       const p = this.toScreen(selected);
       this.marker.circle(p.x, p.y, this.radiusPx(this.selection!) + 7).stroke({ color: COLOR.brightCyan, width: 1.5 });
     }
+    this.sound?.frame(f, { center: this.center, zoom: this.zoom, width: this.app.screen.width, height: this.app.screen.height }, this.shipNodes, performance.now());
     this.onFrame(f);
   }
 
