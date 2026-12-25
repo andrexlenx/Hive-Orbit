@@ -69,18 +69,50 @@ def dense(x: np.ndarray, much: float) -> np.ndarray:
     return np.tanh(much * x / np.abs(x).max()) / np.tanh(much)
 
 
-def winch(seconds: float, name: str, f: float = 52, pull: float = 1) -> np.ndarray:
-    """A winch, electric and hydraulic: a motor under load, its gears, the oil in the pump. It starts slowly and stops slowly."""
+# The winch: an electric motor that drives a hydraulic pump, as measured on a real one. The motor turns
+# 60.7 times a second, and the pump has many pistons, so what sings is not the motor but its multiples.
+WINCH_ORDERS = {1: -42, 2: -56, 3: -57, 4: -39, 5: -38, 6: -38, 7: -32, 8: -41, 9: -32, 10: -25.5, 11: -31, 12: -23.5, 13: -38, 14: -47, 15: -43, 16: -46,
+                18: -45, 19: -45, 20: -44, 21: -45, 23: -44, 24: -45, 25: -46, 26: -40, 27: -46, 28: -46, 29: -43, 30: -46, 47: -47}
+WINCH_OIL = {30: -64, 60: -58, 125: -55, 200: -51, 315: -46, 500: -45, 630: -44, 800: -43, 1000: -42, 1250: -39, 1600: -37, 2000: -38, 2500: -39,
+             3150: -35.5, 4000: -30, 5000: -29.5, 6300: -30, 8000: -31, 10000: -37, 12500: -39, 16000: -80}
+WINCH_CLICK = {500: -40, 1600: -30, 4000: -22, 8000: -14, 12500: -18}
+_t = clock(1.6)
+SHED = s.wide_noise(1.6, s.seeded("shed")) * (10 ** (-32 * _t / 20))[:, None] * np.minimum(_t / 0.004, 1)[:, None]
+SHED /= np.sqrt((SHED ** 2).sum(0)).mean()
+
+
+def winch(seconds: float, name: str, speed: float = 60.7) -> np.ndarray:
+    """It clicks, picks up speed in a third of a second, keeps it, and stops at once. The echo comes after `seconds`."""
     rng, t = s.seeded(name), clock(seconds)
-    speed = curve(seconds, (0, 0.25), (0.3, 1), (seconds - 0.35, 1.04), (seconds, 0.3)) * (1 + 0.012 * np.sin(s.TAU * 3.3 * t))
-    turn = s.TAU * np.cumsum(f * speed) / RATE
-    load = 0.8 + 0.2 * np.sin(turn / 8)  # each turn of the drum weighs on the motor
-    motor = s.sweep(s.saw(f * speed, seconds) + 0.7 * s.saw(2.01 * f * speed, seconds), 300 + 900 * speed, 1.2)
-    gears = (np.sin(9 * turn + 0.8 * np.sin(turn)) + 0.5 * np.sin(18.1 * turn)) * (0.6 + 0.4 * np.sin(turn))
-    oil = s.sweep(s.noise(seconds, rng, 0.8), 380 + 420 * speed, 1.6, "band") * (0.75 + 0.25 * np.sin(turn / 2))
-    teeth = s.band(s.noise(seconds, rng), 900, 3200) * np.clip(np.sin(turn / 3), 0, 1) ** 24
-    x = (0.42 * pull * s.high(motor, 75) + 0.16 * gears + 0.7 * oil + 0.6 * teeth) * load * swell(seconds, 0.12, 0.22)
-    return s.stereo(x, 0.12)
+    f = speed * (1 - 0.2 * np.exp(-np.maximum(t - 0.1, 0) / 0.12)) * (1 + 0.001 * t)
+    turn = s.TAU * np.cumsum(f) / RATE
+
+    def wander(depth: float) -> np.ndarray:
+        """No tone keeps the same loudness for long."""
+        knots = np.arange(0, seconds + 0.5, 0.25)
+        return 10 ** (depth * np.interp(t, knots, rng.uniform(-1, 1, len(knots))) / 20)
+
+    orders = dict(WINCH_ORDERS)
+    for k in range(58, 96):  # the pump rings here, a crowd of thin tones
+        orders[k] = -41 - rng.uniform(0, 7) + (3 if k in (61, 63, 64, 77, 85, 91) else 0)
+    tones = np.zeros((len(t), 2))
+    for k, loud in orders.items():
+        start = 4 * np.exp(-np.maximum(t - 0.25, 0) / 0.25) if k == 10 else 0  # the loudest while it starts
+        a = 10 ** ((loud + start) / 20) * wander(2.5)
+        x = a * np.sin(k * turn + rng.uniform(0, 6))
+        if k >= 58:  # two pumps, not quite together
+            x = 0.7 * x + 0.7 * a * np.sin((k + 0.14) * turn + rng.uniform(0, 6))
+        tones += s.stereo(x, rng.uniform(-0.45, 0.45))
+    beat = 1 + 0.1 * np.sin(turn) + 0.09 * np.sin(3 * turn + 1) + 0.05 * np.sin(2 * turn + 2)
+    both = s.coloured(seconds, rng, WINCH_OIL)
+    oil = np.stack([0.87 * both + 0.5 * s.coloured(seconds, rng, WINCH_OIL) for _ in range(2)], 1) * beat[:, None]
+    going = np.interp(t, (0.06, 0.13, 0.28, seconds - 0.6, seconds - 0.02, seconds), (0, 0.75, 1, 1, 1.2, 0))
+    x = (tones + oil) * going[:, None]
+    for at, k in ((0, 1), (0.022, 0.8)):  # the relay
+        s.put(x, k * s.coloured(0.03, rng, WINCH_CLICK) * decay(0.03, 0.006, 0.0005) * 0.4, at)
+    out = np.concatenate([x, np.zeros((RATE // 5, 2))])
+    s.put(out, 0.3 * s.band(s.noise(0.15, rng, 1), 90, 1400) * decay(0.15, 0.014, 0.001), seconds - 0.03)  # the valve that closes
+    return s.reverb(out, SHED, 0.75) * 3
 
 
 def stone(f: float, seconds: float, half: float, name: str) -> np.ndarray:
@@ -238,7 +270,7 @@ def cargo():
         slip = f * (1 + 0.1 * np.interp(clock(seconds), np.linspace(0, seconds, 9), rng.uniform(-1, 1, 9)))
         x = s.saw(slip, seconds) * (0.6 + 0.4 * s.low(s.noise(seconds, rng), 14) / 0.02).clip(0, 1.6)
         return sum(k * s.band(x, 0.93 * c, 1.07 * c, 1) for c, k in ((173, 1), (291, 0.8), (467, 0.6), (760, 0.35))) * swell(seconds, 0.25, 0.3)
-    parts = [(0, 0.8 * s.stereo(metal(118, 0.9, 0.08, "grab", 0.6), -0.3)), (0, 0.7 * thud(56, 0.6, "grab", 0.07)), (0.12, 0.5 * winch(1.35, "load", 41)), (0.3, 0.9 * groan(1.1, 43, "groan"))]
+    parts = [(0, 0.8 * s.stereo(metal(118, 0.9, 0.08, "grab", 0.6), -0.3)), (0, 0.7 * thud(56, 0.6, "grab", 0.07)), (0.12, 0.32 * winch(1.35, "load", 48)), (0.3, 0.9 * groan(1.1, 43, "groan"))]
     for k, (at, f) in enumerate(((1.45, 74), (2.35, 66))):
         parts += [(at, 1.2 * thud(41 - 3 * k, 1.3, f"down{k}", 0.2)), (at, 0.75 * s.stereo(metal(f, 1.6, 0.24, f"down{k}", 0.72), 0.3 * (-1) ** k)), (at + 0.09, 0.35 * s.stereo(metal(1.9 * f, 0.8, 0.08, f"rest{k}", 0.6), 0.4 * (-1) ** k))]
     parts += [(1.75, 0.45 * groan(0.6, 38, "groan2"))]
@@ -250,9 +282,9 @@ def docking():
     seconds, rng = 1.9, s.seeded("pressure")
     full = curve(seconds, (0, 0), (seconds, 1))
     air = s.sweep(s.wide_noise(seconds, rng, 0.4), 700 + 3600 * full ** 0.7, 1.1, "band") * (swell(seconds, 0.05, 0.12) * (1 - 0.72 * full))[:, None]
-    parts = [(0, 0.6 * winch(1.5, "pull", 50)), (1.46, 0.9 * thud(48, 1, "clamp", 0.13)), (1.46, 0.6 * metal(121, 1.2, 0.12, "clamp", 0.6)), (1.62, 0.4 * metal(163, 0.7, 0.06, "clamp2", 0.55)),
-             (1.85, 0.75 * air), (3.72, 0.55 * thud(84, 0.4, "sealed", 0.05)), (3.72, 0.3 * metal(240, 0.4, 0.03, "sealed", 0.5))]
-    return s.reverb(s.mix(4.4, *parts), ROOM, 0.3)
+    parts = [(0, 0.5 * winch(1.9, "pull")), (1.88, 0.9 * thud(48, 1, "clamp", 0.13)), (1.88, 0.6 * metal(121, 1.2, 0.12, "clamp", 0.6)), (2.04, 0.4 * metal(163, 0.7, 0.06, "clamp2", 0.55)),
+             (2.35, 0.75 * air), (4.22, 0.55 * thud(84, 0.4, "sealed", 0.05)), (4.22, 0.3 * metal(240, 0.4, 0.03, "sealed", 0.5))]
+    return s.reverb(s.mix(4.9, *parts), ROOM, 0.25)
 
 
 def undocking():
@@ -261,8 +293,8 @@ def undocking():
     left = 0.5 ** (clock(seconds) / 0.42)
     air = s.sweep(s.wide_noise(seconds, rng, 0.4), 260 + 4200 * left, 0.9, "band") * (left ** 0.8 * swell(seconds, 0.012, 0.4))[:, None]
     parts = [(0, 0.5 * thud(90, 0.4, "valve", 0.04)), (0, 0.3 * metal(260, 0.3, 0.03, "valve", 0.5)), (0.03, 1.0 * air), (1.35, 0.8 * thud(52, 0.9, "free", 0.11)), (1.35, 0.55 * metal(137, 1, 0.1, "free", 0.6)),
-             (1.45, 0.5 * winch(1.3, "release", 58, 0.8))]
-    return s.reverb(s.mix(3.4, *parts), ROOM, 0.3)
+             (1.5, 0.42 * winch(1.8, "release"))]
+    return s.reverb(s.mix(4.6, *parts), ROOM, 0.25)
 
 
 def energy():
@@ -370,7 +402,7 @@ def built():
 
 def collector():
     """The wings open: the winch, and nothing else."""
-    return s.reverb(s.mix(3.4, (0, winch(2.9, "wings", 46))), ROOM, 0.22)
+    return winch(3.6, "wings")
 
 
 def upgraded():

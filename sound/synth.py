@@ -103,6 +103,16 @@ def wide_noise(seconds: float, rng: np.random.Generator, slope: float = 0) -> np
     return np.stack([noise(seconds, rng, slope), noise(seconds, rng, slope)], 1)
 
 
+def coloured(seconds: float, rng: np.random.Generator, bands: dict[float, float]) -> np.ndarray:
+    """Noise with a given loudness, in dB, in the third of an octave around each frequency."""
+    n = round(seconds * RATE)
+    f = np.maximum(np.fft.rfftfreq(n, 1 / RATE), 1)
+    centres = np.array(list(bands))
+    density = np.array(list(bands.values())) - 10 * np.log10(centres * (2 ** (1 / 6) - 2 ** (-1 / 6)))
+    shape = 10 ** (np.interp(np.log(f), np.log(centres), density, -150, -150) / 20)
+    return np.fft.irfft(np.fft.rfft(rng.standard_normal(n)) * shape, n) * (RATE / 2) ** 0.5
+
+
 # --- filters ---
 
 def _order(kind: str, f: float | tuple[float, float], order: int) -> np.ndarray:
