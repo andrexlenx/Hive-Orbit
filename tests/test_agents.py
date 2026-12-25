@@ -279,6 +279,33 @@ def test_the_energy_for_a_collector_comes_before_the_recharges(model):
     assert model.engine.ships.energy[docked] > 1.0
 
 
+def test_without_energy_a_station_only_thinks_of_collectors(model):
+    station = the_station(model)
+    station.production.stimuli = {"miner": 1.0, "hauler": 1.0}
+    station.warehouse.energy = 22.0  # with the reserve, a miner takes 20 and a hauler 26
+    response = station.production.responses()
+    assert response["miner"] > 0 and response["hauler"] == 0 and response["collector"] > 0
+    station.warehouse.energy = 0.0
+    assert [k for k, r in station.production.responses().items() if r > 0] == ["collector"]
+
+
+@pytest.mark.parametrize("goal", ["miner", "hauler", "upgrade", "founder"])
+def test_a_goal_is_dropped_when_its_energy_goes_elsewhere(model, goal):
+    station = the_station(model)
+    production, warehouse = station.production, station.warehouse
+    model.engine.world.tick = model.settings.behaviour.station.first_build
+    production.goal, production.goal_since = goal, station.tick
+    warehouse.stock[:] = 0.0
+    production.step()
+    assert production.goal == goal  # the materials can still arrive
+    warehouse.energy = 5.0
+    production.step()
+    assert production.goal == "collector"
+    warehouse.stock[:] = 50.0
+    production.step()
+    assert [w.what for w in production.works.values()] == ["collector"]
+
+
 def test_a_miner_leaves_the_terminal_even_if_all_known_sites_are_taken(model):
     ship = model.engine.build(the_station(model).body, "miner")
     model.add_ship(ship)
