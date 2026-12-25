@@ -57,14 +57,6 @@ def gas(seconds: float, f1: float, f2: float, name: str, attack: float = 0.01, h
     return s.band(s.wide_noise(seconds, s.seeded(name), 0.6), f1, f2) * decay(seconds, half, attack)[:, None]
 
 
-def servo(f1: float, f2: float, seconds: float, name: str) -> np.ndarray:
-    """A small motor that starts, runs and stops."""
-    t = clock(seconds) / seconds
-    f = f1 + (f2 - f1) * np.sin(np.pi * np.clip(t, 0, 1)) ** 0.6
-    x = 0.6 * s.saw(f, seconds) + 0.4 * s.saw(2.02 * f, seconds) + 0.25 * s.noise(seconds, s.seeded(name), 1)
-    return s.band(x, 250, 2600) * swell(seconds, 0.04, 0.08)
-
-
 def dense(x: np.ndarray, much: float) -> np.ndarray:
     """Rounds the peaks and adds harmonics, so that low sounds are heard on small speakers too."""
     return np.tanh(much * x / np.abs(x).max()) / np.tanh(much)
@@ -457,12 +449,12 @@ def upgraded():
 
 
 def founded():
-    """A station more: all of the first phrase of the theme."""
-    notes = [(1.0, "A4"), (1.45, "D5"), (1.9, "E5"), (2.2, "F5"), (3.1, "A5")]
-    mechanics = [(0, 0.25 * servo(150, 230, 1.1, "arms")), (1.05, 0.8 * thud(50, 1, "arms", 0.18)), (1.05, 0.5 * metal(131, 1.3, 0.16, "arms")),
-                 (2.2, 0.6 * thud(46, 1.2, "arms2", 0.22))]
-    chords = [(0.3, 0.42 * warm("Bb1 F2 D3 A3", 2.6, 1.2, 1.0, "f1", 1800)), (2.1, 0.6 * warm("D2 A2 F3 C4 E4", 4.4, 0.5, 3.2, "f2", 3000))]
-    return s.reverb(s.mix(6.6, *mechanics, *chords, *[(t, 0.42 * chime(n, 2.6, 0.9, 0.3 * (-1) ** k)) for k, (t, n) in enumerate(notes)]), SPACE, 0.5)
+    """A station more: the winch opens its arms, then all of the first phrase of the theme."""
+    notes = [(1.5, "A4"), (1.95, "D5"), (2.4, "E5"), (2.7, "F5"), (3.6, "A5")]
+    mechanics = [(0, 0.3 * winch(1.6, "arms")), (1.55, 0.8 * thud(50, 1, "arms", 0.18)), (1.55, 0.5 * metal(131, 1.3, 0.16, "arms")),
+                 (2.7, 0.6 * thud(46, 1.2, "arms2", 0.22))]
+    chords = [(0.8, 0.42 * warm("Bb1 F2 D3 A3", 2.6, 1.2, 1.0, "f1", 1800)), (2.6, 0.6 * warm("D2 A2 F3 C4 E4", 4.4, 0.5, 3.2, "f2", 3000))]
+    return s.reverb(s.mix(7.1, *mechanics, *chords, *[(t, 0.42 * chime(n, 2.6, 0.9, 0.3 * (-1) ** k)) for k, (t, n) in enumerate(notes)]), SPACE, 0.5)
 
 
 # --- messages between the agents ---
