@@ -1,13 +1,24 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from hive_orbit.physics import Engine, load_scenario
+from hive_orbit.physics.scenario import InitialShip, Orbit
 from hive_orbit.physics.ships import ShipStatus
 from hive_orbit.settings import list_scenarios
 
 
 def engine(name, seed=1, world_scale=None):
     return Engine(load_scenario(name, np.random.default_rng(seed), world_scale))
+
+
+def with_orbiting(name, *ships, world_scale=None):
+    """In the scenarios all the ships start at the station: here some haulers orbit a body, and come first.
+    Each one is the name of the body and the orbit, at world scale 1."""
+    s = load_scenario(name, np.random.default_rng(1), world_scale)
+    orbiting = tuple(InitialShip("hauler", parent, orbit.scaled(s.world_scale)) for parent, orbit in ships)
+    return Engine(replace(s, ships=orbiting + s.ships))
 
 
 @pytest.mark.parametrize("name", list_scenarios())
@@ -23,14 +34,16 @@ def test_same_seed_same_state(name):
 def test_world_scale_enlarges_the_world_but_not_its_timing(name):
     """Same motion, k times larger, around ships and stations of unchanged size."""
     k, base = 8.0, 6.0
-    small, large = engine(name, world_scale=base), engine(name, world_scale=base * k)
-    push = [0.6 * small.scenario.hulls["hauler"].thrust, 0.0]
+    a = 0.3 * engine(name, world_scale=base).scenario.boundary / base  # inside the belt: contacts depend on the size of a ship
+    ships = [("Sun", Orbit(a, 0.2, 0.5, m0)) for m0 in (3.0, 0.0)]
+    small, large = (with_orbiting(name, *ships, world_scale=x) for x in (base, base * k))
+    push = [0.05 * small.scenario.hulls["hauler"].thrust, 0.0]
     small.ships.thrust[0] = push
     large.ships.thrust[0] = np.multiply(push, k)
     for _ in range(300):
         small.step(), large.step()
     flying = small.ships.status == ShipStatus.IN_FLIGHT  # berths have a fixed size, like stations
-    assert flying.any()
+    assert flying[:2].all()
     assert np.allclose(large.ships.pos[flying], k * small.ships.pos[flying], rtol=1e-9)
     assert np.allclose(large.bodies.state(300.0)[0], k * small.bodies.state(300.0)[0], rtol=1e-9)
     assert np.array_equal(large.ships.radius, small.ships.radius)
@@ -95,15 +108,15 @@ def test_dominant_body():
 
 def test_ship_around_a_planet_stays_bound():
     """Mars moves by many radii, the ship follows it only through gravity."""
-    e = engine("planetary")
+    e = with_orbiting("planetary", ("Mars", Orbit(8, 0.05, m0=1.0)))
     mars = e.bodies.index["Mars"]
     start = e.bodies.state(0.0, mars)[0][0]
     distances = []
     for _ in range(4000):
         e.step()
-        distances.append(np.linalg.norm(e.ships.pos[1] - e.bodies.state(float(e.tick), mars)[0][0]))
+        distances.append(np.linalg.norm(e.ships.pos[0] - e.bodies.state(float(e.tick), mars)[0][0]))
     assert np.linalg.norm(e.bodies.state(4000.0, mars)[0][0] - start) > 30 * e.bodies.radius[mars]
-    assert e.ships.status[1] == ShipStatus.IN_FLIGHT
+    assert e.ships.status[0] == ShipStatus.IN_FLIGHT
     assert max(distances) < e.bodies.influence_radius[mars]
 
 

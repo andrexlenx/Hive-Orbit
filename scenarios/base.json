@@ -70,43 +70,19 @@
   "ships": [
     {
       "hull": "hauler",
-      "parent": "Sun",
-      "orbit": {
-        "a": 55,
-        "e": 0.2,
-        "omega": 0.5,
-        "m0": 1.0
-      }
+      "parent": "MegaStation"
     },
     {
       "hull": "hauler",
-      "parent": "Sun",
-      "orbit": {
-        "a": 60,
-        "e": 0.35,
-        "omega": 2.6,
-        "m0": 3.0
-      }
+      "parent": "MegaStation"
     },
     {
       "hull": "miner",
-      "parent": "Sun",
-      "orbit": {
-        "a": 75,
-        "e": 0.4,
-        "omega": 4.0,
-        "m0": 0.4
-      }
+      "parent": "MegaStation"
     },
     {
       "hull": "miner",
-      "parent": "Sun",
-      "orbit": {
-        "a": 85,
-        "e": 0.1,
-        "omega": 5.3,
-        "m0": 5.0
-      }
+      "parent": "MegaStation"
     },
     {
       "hull": "hauler",
