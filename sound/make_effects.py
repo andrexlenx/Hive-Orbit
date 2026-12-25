@@ -64,6 +64,37 @@ def servo(f1: float, f2: float, seconds: float, name: str) -> np.ndarray:
     return s.band(x, 250, 2600) * swell(seconds, 0.04, 0.08)
 
 
+def dense(x: np.ndarray, much: float) -> np.ndarray:
+    """Rounds the peaks and adds harmonics, so that low sounds are heard on small speakers too."""
+    return np.tanh(much * x / np.abs(x).max()) / np.tanh(much)
+
+
+def winch(seconds: float, name: str, f: float = 52, pull: float = 1) -> np.ndarray:
+    """A winch, electric and hydraulic: a motor under load, its gears, the oil in the pump. It starts slowly and stops slowly."""
+    rng, t = s.seeded(name), clock(seconds)
+    speed = curve(seconds, (0, 0.25), (0.3, 1), (seconds - 0.35, 1.04), (seconds, 0.3)) * (1 + 0.012 * np.sin(s.TAU * 3.3 * t))
+    turn = s.TAU * np.cumsum(f * speed) / RATE
+    load = 0.8 + 0.2 * np.sin(turn / 8)  # each turn of the drum weighs on the motor
+    motor = s.sweep(s.saw(f * speed, seconds) + 0.7 * s.saw(2.01 * f * speed, seconds), 300 + 900 * speed, 1.2)
+    gears = (np.sin(9 * turn + 0.8 * np.sin(turn)) + 0.5 * np.sin(18.1 * turn)) * (0.6 + 0.4 * np.sin(turn))
+    oil = s.sweep(s.noise(seconds, rng, 0.8), 380 + 420 * speed, 1.6, "band") * (0.75 + 0.25 * np.sin(turn / 2))
+    teeth = s.band(s.noise(seconds, rng), 900, 3200) * np.clip(np.sin(turn / 3), 0, 1) ** 24
+    x = (0.42 * pull * s.high(motor, 75) + 0.16 * gears + 0.7 * oil + 0.6 * teeth) * load * swell(seconds, 0.12, 0.22)
+    return s.stereo(x, 0.12)
+
+
+def stone(f: float, seconds: float, half: float, name: str) -> np.ndarray:
+    """A blow on rock: noise that rings in a few places, and dies at once."""
+    rng = s.seeded(name)
+    hit = s.noise(seconds, rng) * decay(seconds, half, 0.0008)
+    return sum(k * s.band(hit, 0.86 * f * q, 1.16 * f * q, 1) for q, k in ((1, 1.4), (rng.uniform(1.7, 2), 0.9), (rng.uniform(2.8, 3.4), 0.6), (rng.uniform(5, 6), 0.35)))
+
+
+def switch(f: float, name: str, pan: float = 0) -> np.ndarray:
+    """A large breaker that goes on or off."""
+    return s.mix(0.8, (0, 0.9 * s.stereo(metal(f, 0.7, 0.05, name, 0.55), pan)), (0, 0.8 * s.stereo(thud(f / 2.6, 0.5, name, 0.05), pan)), (0.035, 0.3 * s.stereo(metal(2.3 * f, 0.3, 0.02, name + "b"), pan)))
+
+
 def loop(x: np.ndarray, fade: float = 0.5) -> np.ndarray:
     return s.closed(x, fade)
 
@@ -148,14 +179,25 @@ def engine(root: str, dark: float, name: str, whine: float):
 
 
 def thruster():
-    """The attitude jets, plasma: short and airy."""
-    return s.mix(0.34, (0, gas(0.34, 700, 3600, "jet", 0.012, 0.05)), (0, 0.25 * s.stereo(thud(95, 0.2, "jet", 0.03))))
+    """The attitude jets: two short bursts that push, each with a hollow start and a cut at its end."""
+    def burst(seconds: float, name: str, pan: float) -> np.ndarray:
+        rng = s.seeded(name)
+        shape = swell(seconds, 0.008, 0.035)
+        blast = s.sweep(s.noise(seconds, rng, 0.7), 500 + 2300 * decay(seconds, 0.03, 0.002), 0.9) * shape
+        push = s.band(s.noise(seconds, rng, 1), 70, 240) * shape
+        return s.stereo(np.tanh(0.9 * blast + 1.3 * push), pan)
+    tail = 0.12 * gas(0.5, 1200, 5000, "jet tail", 0.01, 0.07)
+    return s.reverb(s.mix(0.8, (0, burst(0.13, "jet1", -0.25)), (0.19, 0.85 * burst(0.2, "jet2", 0.25)), (0.36, tail)), ROOM, 0.12)
 
 
 def landing():
-    legs = [(0, 0.16 * servo(330, 520, 0.42, "leg1")), (0.5, 0.75 * thud(62, 0.8, "land", 0.1)), (0.56, 0.45 * thud(74, 0.5, "land2", 0.06)),
-            (0.5, 0.22 * metal(210, 0.6, 0.07, "leg")), (0.52, 0.5 * gas(1.3, 200, 1500, "dust", 0.05, 0.22))]
-    return s.reverb(s.mix(1.9, *legs), ROOM, 0.2)
+    """The engines hold the ship, then let go: its legs sink into the dust and take the weight."""
+    seconds, rng = 1.15, s.seeded("landing")
+    hold = s.sweep(s.wide_noise(seconds, rng, 1.3), curve(seconds, (0, 260), (0.8, 620), (seconds, 120)), 0.8) * swell(seconds, 0.45, 0.16)[:, None]
+    parts = [(0, 0.42 * hold), (1.05, 1.1 * thud(47, 1.2, "land", 0.16)), (1.05, 0.5 * stone(170, 0.5, 0.04, "land")), (1.17, 0.6 * thud(58, 0.8, "land2", 0.09)),
+             (1.17, 0.35 * stone(230, 0.4, 0.03, "land2")), (1.08, 0.4 * gas(1.5, 130, 1100, "dust", 0.05, 0.26)), (1.3, 0.16 * gas(0.8, 500, 2400, "legs", 0.08, 0.14))]
+    parts += [(1.25 + rng.uniform(0, 0.8), rng.uniform(0.03, 0.12) * s.stereo(stone(rng.uniform(500, 1400), 0.12, 0.008, f"grain{k}"), rng.uniform(-0.7, 0.7))) for k in range(14)]
+    return s.reverb(dense(s.mix(2.8, *parts), 2.5), ROOM, 0.18)
 
 
 def takeoff():
@@ -167,48 +209,75 @@ def takeoff():
 
 
 def drill():
-    """A loop, 64 steps of 65 ms: the same pace as the grooves in the drawing."""
+    """A loop, 64 steps of 65 ms, the pace of the grooves in the drawing: a hammer drill that breaks rock."""
     step, steps, fade = 0.065, 64, 0.52  # the fade is of 8 steps, so that the pace goes on
     seconds, rng = step * steps + fade, s.seeded("drill")
     t = clock(seconds)
-    turn = 0.55 + 0.45 * np.cos(s.TAU * t / step) * (0.8 + 0.2 * np.cos(s.TAU * t / (4 * step)))
-    motor = s.band(s.saw(pitch("D2"), seconds) + 0.6 * s.saw(pitch("A2") * 1.003, seconds), 60, 900) * (0.7 + 0.3 * turn)
-    grind = s.band(s.wide_noise(seconds, rng, 0.8), 350, 1900) * (turn ** 2)[:, None]
-    chips = np.zeros((len(t), 2))
-    for _ in range(170):
-        f = rng.uniform(700, 2600)
-        s.put(chips, s.stereo(rng.uniform(0.1, 1) ** 2 * s.sine(f, 0.05) * decay(0.05, 0.006, 0.0005), rng.uniform(-0.7, 0.7)), rng.uniform(0, seconds - 0.1))
-    return loop(0.22 * s.stereo(motor) + 0.42 * grind + 0.5 * chips, fade)
+    bite = 0.7 + 0.3 * np.sin(s.TAU * t / (16 * step)) * np.sin(s.TAU * t / (64 * step) + 1)  # how hard the rock is, there
+    out = np.zeros((len(t), 2))
+    for k in range(steps + 8):  # the hammer
+        hard = 1 if k % 4 == 0 else rng.uniform(0.55, 0.85)
+        s.put(out, 0.8 * hard * s.stereo(stone(rng.uniform(150, 210), 0.12, 0.014, f"blow{k % steps}"), rng.uniform(-0.15, 0.15)), k * step)
+        s.put(out, 0.22 * hard * thud(66, 0.1, f"blow{k % steps}", 0.02), k * step)
+    for k in range(420):  # what breaks off, and grinds between the bit and the wall
+        f = rng.uniform(280, 2400)
+        s.put(out, rng.uniform(0.1, 1) ** 2 * 0.75 * s.stereo(stone(f, 0.08, rng.uniform(0.003, 0.012), f"chip{k}"), rng.uniform(-0.8, 0.8)), rng.uniform(0, seconds - 0.1))
+    for k, at in enumerate((0.9, 2.35, 3.5)):  # a larger piece gives way
+        s.put(out, 0.9 * s.stereo(stone(95 + 20 * k, 0.5, 0.05, f"crack{k}"), 0.4 * (-1) ** k), at)
+    turn = 0.6 + 0.4 * np.cos(s.TAU * t / step)
+    gravel = s.band(s.wide_noise(seconds, rng, 1.2), 160, 1300) * (bite * turn)[:, None]
+    f = 48 * (1.12 - 0.16 * bite)  # the motor slows down where the rock is hard
+    motor = np.tanh(1.8 * s.sweep(s.saw(f, seconds) + 0.8 * s.saw(1.5 * f, seconds), 420, 1.1)) * (0.75 + 0.25 * turn)
+    return dense(loop(out + 0.45 * gravel + 0.13 * s.stereo(motor), fade), 2.2)
 
 
 def cargo():
-    """Containers that change hands."""
-    parts = [(0, 0.3 * servo(200, 300, 0.5, "arm"))]
-    for k, f in enumerate((230, 258, 205, 274)):
-        parts += [(0.32 + 0.24 * k, 0.55 * s.stereo(metal(f, 0.5, 0.05, f"box{k}", 0.55), 0.4 * (-1) ** k)), (0.32 + 0.24 * k, 0.5 * thud(78, 0.3, f"box{k}", 0.04))]
-    return s.reverb(s.mix(1.9, *parts), ROOM, 0.3)
+    """A heavy load that changes hands: clamps, iron that bends under the weight, two containers put down."""
+    def groan(seconds: float, f: float, name: str) -> np.ndarray:
+        rng = s.seeded(name)
+        slip = f * (1 + 0.1 * np.interp(clock(seconds), np.linspace(0, seconds, 9), rng.uniform(-1, 1, 9)))
+        x = s.saw(slip, seconds) * (0.6 + 0.4 * s.low(s.noise(seconds, rng), 14) / 0.02).clip(0, 1.6)
+        return sum(k * s.band(x, 0.93 * c, 1.07 * c, 1) for c, k in ((173, 1), (291, 0.8), (467, 0.6), (760, 0.35))) * swell(seconds, 0.25, 0.3)
+    parts = [(0, 0.8 * s.stereo(metal(118, 0.9, 0.08, "grab", 0.6), -0.3)), (0, 0.7 * thud(56, 0.6, "grab", 0.07)), (0.12, 0.5 * winch(1.35, "load", 41)), (0.3, 0.9 * groan(1.1, 43, "groan"))]
+    for k, (at, f) in enumerate(((1.45, 74), (2.35, 66))):
+        parts += [(at, 1.2 * thud(41 - 3 * k, 1.3, f"down{k}", 0.2)), (at, 0.75 * s.stereo(metal(f, 1.6, 0.24, f"down{k}", 0.72), 0.3 * (-1) ** k)), (at + 0.09, 0.35 * s.stereo(metal(1.9 * f, 0.8, 0.08, f"rest{k}", 0.6), 0.4 * (-1) ** k))]
+    parts += [(1.75, 0.45 * groan(0.6, 38, "groan2"))]
+    return s.reverb(dense(s.mix(4, *parts), 2.5), ROOM, 0.35)
 
 
 def docking():
-    parts = [(0, 0.28 * servo(240, 380, 0.65, "clamp")), (0.68, 0.9 * metal(147, 1.2, 0.14, "clamp", 0.62)), (0.68, thud(55, 0.8, "clamp", 0.12)),
-             (0.86, 0.5 * metal(196, 0.8, 0.08, "lock")), (1.0, 0.45 * gas(1.4, 600, 4200, "air", 0.06, 0.24))]
-    return s.reverb(s.mix(2.5, *parts), ROOM, 0.4)
+    """The winch pulls the ship in, the clamps close, and air fills the tunnel."""
+    seconds, rng = 1.9, s.seeded("pressure")
+    full = curve(seconds, (0, 0), (seconds, 1))
+    air = s.sweep(s.wide_noise(seconds, rng, 0.4), 700 + 3600 * full ** 0.7, 1.1, "band") * (swell(seconds, 0.05, 0.12) * (1 - 0.72 * full))[:, None]
+    parts = [(0, 0.6 * winch(1.5, "pull", 50)), (1.46, 0.9 * thud(48, 1, "clamp", 0.13)), (1.46, 0.6 * metal(121, 1.2, 0.12, "clamp", 0.6)), (1.62, 0.4 * metal(163, 0.7, 0.06, "clamp2", 0.55)),
+             (1.85, 0.75 * air), (3.72, 0.55 * thud(84, 0.4, "sealed", 0.05)), (3.72, 0.3 * metal(240, 0.4, 0.03, "sealed", 0.5))]
+    return s.reverb(s.mix(4.4, *parts), ROOM, 0.3)
 
 
 def undocking():
-    parts = [(0, 0.6 * gas(0.8, 700, 4500, "vent", 0.02, 0.12)), (0.34, 0.75 * metal(165, 0.9, 0.09, "free")), (0.34, 0.8 * thud(60, 0.6, "free")),
-             (0.5, 0.25 * servo(360, 210, 0.6, "free"))]
-    return s.reverb(s.mix(1.6, *parts), ROOM, 0.4)
+    """The air leaves all at once, then less and less; the clamps open and the winch lets the ship go."""
+    seconds, rng = 1.9, s.seeded("vent")
+    left = 0.5 ** (clock(seconds) / 0.42)
+    air = s.sweep(s.wide_noise(seconds, rng, 0.4), 260 + 4200 * left, 0.9, "band") * (left ** 0.8 * swell(seconds, 0.012, 0.4))[:, None]
+    parts = [(0, 0.5 * thud(90, 0.4, "valve", 0.04)), (0, 0.3 * metal(260, 0.3, 0.03, "valve", 0.5)), (0.03, 1.0 * air), (1.35, 0.8 * thud(52, 0.9, "free", 0.11)), (1.35, 0.55 * metal(137, 1, 0.1, "free", 0.6)),
+             (1.45, 0.5 * winch(1.3, "release", 58, 0.8))]
+    return s.reverb(s.mix(3.4, *parts), ROOM, 0.3)
 
 
 def energy():
-    """Energy given to a ship that had none."""
-    seconds = 1.5
-    f = pitch("D3") * 2 ** curve(seconds, (0, 0), (1.1, 1), (seconds, 1))
-    hum = s.sweep(s.saws(f, seconds, s.seeded("energy"), 6), curve(seconds, (0, 300), (1.1, 2600), (seconds, 900)), 1.6)
-    pulse = 0.65 + 0.35 * np.sin(s.TAU * np.cumsum(curve(seconds, (0, 7), (1.1, 22), (seconds, 22))) / RATE)
-    x = s.mix(2.4, (0, 0.5 * hum * (pulse * swell(seconds, 0.2, 0.4))[:, None]), (1.05, 0.45 * chime("D5")), (1.17, 0.45 * chime("A5")))
-    return s.reverb(x, ROOM, 0.3)
+    """All the systems come back on: breakers, a turbine that gathers speed, screens, and a steady hum."""
+    seconds = 4
+    rise = 1 / (1 + np.exp(-(clock(seconds) - 1.5) * 2.6))
+    f = 38 + 72 * rise
+    core = s.sweep(s.saws(f, seconds, s.seeded("core"), 7), 110 + 1300 * rise ** 2, 1.1)
+    whine = s.stereo(s.sine(7 * f * (1 + 0.6 * rise), seconds) + 0.5 * s.sine(7.04 * f * (1 + 0.6 * rise), seconds)) * 0.06
+    fans = s.sweep(s.wide_noise(seconds, s.seeded("fans"), 1), 160 + 1500 * rise, 1, "band") * 0.25
+    alive = (core + whine + fans) * (swell(seconds, 0.5, 1.1) * (0.35 + 0.65 * rise))[:, None]
+    parts = [(0.12, 0.6 * alive), (0, switch(150, "on0")), (0.75, 0.7 * switch(182, "on1", -0.5)), (1.15, 0.75 * switch(208, "on2", 0.5)), (1.45, 0.8 * switch(240, "on3"))]
+    parts += [(1.75 + 0.075 * k, 0.1 * s.stereo(beep(n, 0.12, 0.025), 0.5 * (-1) ** k)) for k, n in enumerate("D6 A5 F6 D6 C6 A6".split())]
+    parts += [(2.35, 0.4 * chime("D5", 1.6, 0.6, -0.2)), (2.5, 0.45 * chime("A5", 1.8, 0.6, 0.2))]
+    return s.reverb(s.mix(4.4, *parts), ROOM, 0.3)
 
 
 def warning():
@@ -217,13 +286,18 @@ def warning():
 
 
 def derelict():
-    """A ship goes dark."""
-    seconds = 2.6
-    f = pitch("A2") * 2 ** curve(seconds, (0, 0), (0.35, 0), (seconds, -2.2))
-    x = s.sweep(s.saws(f, seconds, s.seeded("derelict"), 12), curve(seconds, (0, 1700), (seconds, 90)), 1.1)
-    stumble = 1 - 0.55 * (np.sin(s.TAU * np.cumsum(curve(seconds, (0, 13), (seconds, 3))) / RATE) > 0.4)
-    x = x * (s.low(stumble, 60, 1) * swell(seconds, 0.03, 1.4))[:, None]
-    return s.reverb(s.mix(3, (0, x), (0.2, 0.22 * chime("D4", 1.5, 0.5)), (0.75, 0.2 * chime("A3", 1.8, 0.5))), SPACE, 0.4)
+    """All the systems go off, one after the other: the turbine loses speed, the breakers fall, then nothing."""
+    seconds = 3.9
+    fall = 0.5 ** (np.clip(clock(seconds) - 0.35, 0, None) / 0.95)
+    f = 24 + 88 * fall
+    core = s.sweep(s.saws(f, seconds, s.seeded("core"), 7), 60 + 1300 * fall ** 1.5, 1.1)
+    whine = s.stereo(s.sine(11 * f, seconds) + 0.5 * s.sine(11.06 * f, seconds)) * (0.07 * fall)[:, None]
+    fans = s.sweep(s.wide_noise(seconds, s.seeded("fans"), 1), 90 + 1500 * fall, 1, "band") * 0.25
+    alive = (core + whine + fans) * (swell(seconds, 0.08, 1.2) * (0.25 + 0.75 * fall))[:, None]
+    parts = [(0, 0.6 * alive), (0.35, 0.8 * switch(240, "on3")), (0.95, 0.75 * switch(208, "on2", 0.5)), (1.45, 0.7 * switch(182, "on1", -0.5)), (2.45, 1.1 * switch(120, "on0"))]
+    parts += [(0.5 + 0.14 * k + 0.05 * k * k, (0.13 - 0.02 * k) * beep(n, 0.2, 0.03)) for k, n in enumerate("A5 F5 D5 C5 A4".split())]
+    parts += [(2.75, 0.14 * s.stereo(metal(92, 1.4, 0.2, "cold", 0.75), 0.3))]
+    return s.reverb(s.mix(4.6, *parts), SPACE, 0.3)
 
 
 def contact():
@@ -231,29 +305,60 @@ def contact():
 
 
 def impact():
-    seconds, rng = 3, s.seeded("impact")
-    fire = s.sweep(s.wide_noise(seconds, rng, 1.4), 110 + 2600 * decay(seconds, 0.12, 0.003), 0.7) * decay(seconds, 0.36, 0.004)[:, None]
-    debris = [(rng.uniform(0.15, 1.3), rng.uniform(0.05, 0.2) * s.stereo(metal(rng.uniform(180, 700), 0.4, 0.04, f"bit{k}"), rng.uniform(-0.8, 0.8))) for k in range(9)]
-    return s.reverb(np.tanh(1.4 * s.mix(seconds, (0, 0.9 * fire), (0, 1.1 * thud(42, 1.6, "impact", 0.28)), *debris)), SPACE, 0.35)
+    """Only the blow."""
+    seconds, rng = 0.9, s.seeded("impact")
+    blast = s.sweep(s.wide_noise(seconds, rng, 1.2), 90 + 5200 * decay(seconds, 0.035, 0.001), 0.7) * decay(seconds, 0.075, 0.001)[:, None]
+    return s.reverb(np.tanh(1.9 * s.mix(seconds, (0, 0.9 * blast), (0, 1.2 * thud(44, 0.9, "impact", 0.12)), (0, 0.4 * stone(120, 0.5, 0.04, "impact")))), ROOM, 0.1)
 
 
 # --- stations and ring ---
 
 def welding():
-    """A loop: robots at work in the bay."""
-    seconds, rng = 8.8, s.seeded("welding")
-    out = 0.06 * s.stereo(s.low(s.saw(pitch("D2"), seconds), 260))
-    for at, length in ((0.3, 1.1), (2.0, 0.6), (3.0, 1.5), (5.6, 0.9), (6.9, 1.0)):
-        n = round(length * RATE)
-        sparks = np.interp(np.arange(n), np.arange(0, n + 400, 400), rng.random(len(np.arange(0, n + 400, 400))) ** 3)
-        arc = s.band(s.noise(length, rng), 900, 3800) * sparks + 0.35 * s.band(s.saw(100, length), 300, 2400) * (0.4 + sparks)
-        s.put(out, s.stereo(0.45 * arc * swell(length, 0.02, 0.1), rng.uniform(-0.6, 0.6)), at)
-    for k, at in enumerate((1.35, 2.55, 4.7, 6.45)):
-        s.put(out, 0.16 * s.stereo(servo(rng.uniform(180, 300), rng.uniform(320, 480), 0.5, f"robot{k}"), 0.5 * (-1) ** k), at)
-        s.put(out, 0.2 * s.stereo(metal(rng.uniform(190, 330), 0.5, 0.06, f"part{k}"), 0.5 * (-1) ** k), at + 0.5)
+    """A loop, the yard at work: welding on plates, bolts driven home, a laser that cuts."""
+    seconds, rng = 12.8, s.seeded("welding")
+    out = 0.05 * s.stereo(s.low(s.saw(pitch("D2"), seconds), 260))
+
+    def weld(length: float, name: str) -> np.ndarray:
+        """An arc that spits: a hundred small bursts a second, none like the others, on a plate that rings."""
+        own, n = s.seeded(name), round(length * RATE)
+        x = np.zeros(n + RATE)
+        at = 0.0
+        while at < length:
+            i, m = round(at * RATE), round(own.uniform(0.002, 0.006) * RATE)
+            x[i:i + m] += own.normal(0, own.uniform(0.3, 1) ** 2, m) * np.linspace(1, 0, m)
+            at += own.exponential(0.007) + 0.002 + (own.random() < 0.015) * own.uniform(0.05, 0.16)
+        x = x[:n]
+        plate = sum(k * s.band(x, 0.985 * c, 1.015 * c, 1) for c, k in ((420, 2), (1130, 2), (2310, 1.6)))
+        return (s.band(x, 1100, 7500) + 0.5 * plate + 0.1 * s.band(s.saw(100, length), 200, 1500)) * swell(length, 0.01, 0.05)
+
+    def bolt(name: str, turns: int) -> np.ndarray:
+        """An impact wrench: steel on steel, slower and harder as the bolt gets tight."""
+        own, x, at, f = s.seeded(name), np.zeros((round(1.9 * RATE), 2)), 0.0, 0.0
+        f = own.uniform(420, 560)
+        for k in range(turns):
+            hard = 0.5 + 0.5 * k / turns
+            s.put(x, hard * metal(f * (1 + 0.1 * k / turns), 0.22, 0.02 + 0.018 * hard, name, 0.78), at)
+            at += 0.036 + 0.028 * (k / turns) ** 2
+        s.put(x, 0.9 * metal(0.62 * f, 0.8, 0.09, name + "end", 0.7), at + 0.02)
+        return x
+
+    def laser(length: float, name: str) -> np.ndarray:
+        """A beam that lights up with a snap and hisses through the metal."""
+        own, t = s.seeded(name), clock(length)
+        f = 880 * (1 + 1.6 * decay(length, 0.02, 0.0005)) * (1 + 0.004 * np.sin(s.TAU * 31 * t))
+        beam = s.saw(f, length) + 0.8 * s.saw(1.006 * f, length) + 0.5 * s.saw(0.5 * f, length)
+        beam = s.band(beam, 700, 4200) * (0.8 + 0.2 * np.sin(s.TAU * 100 * t))
+        melt = s.band(s.noise(length, own), 2600, 7800) * (0.6 + 0.4 * s.low(s.noise(length, own), 25) / 0.03).clip(0.1, 1.6)
+        return (0.3 * beam + 0.4 * melt) * swell(length, 0.004, 0.09)
+
+    for at, x, pan in ((0.2, 1.1 * weld(1.5, "arc1"), -0.4), (5.0, 1.0 * weld(1.0, "arc2"), 0.5), (6.3, 1.1 * weld(0.6, "arc3"), 0.5), (10.1, 1.0 * weld(1.4, "arc4"), -0.2),
+                       (3.2, 0.42 * laser(1.4, "beam1"), 0.35), (8.5, 0.4 * laser(1.1, "beam2"), -0.5)):
+        s.put(out, s.stereo(x, pan), at)
+    for k, (at, turns) in enumerate(((2.0, 13), (7.2, 15), (9.7, 9), (11.6, 11))):
+        s.put(out, 0.28 * bolt(f"bolt{k}", turns), at)
     around = np.zeros_like(out)
-    s.put(around, s.reverb(out, ROOM, 0.35), 0)
-    return loop(around, 0.8)
+    s.put(around, s.reverb(out, ROOM, 0.3), 0, around=True)
+    return dense(loop(around, 0.8), 1.8)
 
 
 def built():
@@ -264,12 +369,8 @@ def built():
 
 
 def collector():
-    """The wings open, and the sun reaches them."""
-    seconds = 3.4
-    light = warm("D4 A4 C5 E5", seconds, 1.5, 1.6, "collector", 4200)
-    glints = [(0.75 + 0.13 * k, 0.26 * chime(n, 1.8, 1, 0.6 * (-1) ** k)) for k, n in enumerate("D5 F5 A5 C6 E6 A6".split())]
-    wings = [(0, 0.16 * servo(190, 270, 1.0, "wing")), (0.98, 0.3 * metal(240, 0.5, 0.05, "wing"))]
-    return s.reverb(s.mix(3.8, (0.1, 0.3 * light), *glints, *wings), SPACE, 0.5)
+    """The wings open: the winch, and nothing else."""
+    return s.reverb(s.mix(3.4, (0, winch(2.9, "wings", 46))), ROOM, 0.22)
 
 
 def upgraded():
@@ -328,10 +429,10 @@ EFFECTS = {  # name: (maker, peak in dB, loop)
     "pause": (pause, -11, False), "resume": (resume, -11, False), "start": (start, -5, False), "exit": (leave, -8, False), "offline": (offline, -10, False),
     "engine-miner": (lambda: engine("D2", 700, "miner", 1175), -9, True), "engine-hauler": (lambda: engine("A1", 500, "hauler", 880), -8, True),
     "engine-collector": (lambda: engine("A2", 1100, "ion", 1760), -11, True),
-    "thruster": (thruster, -14, False), "landing": (landing, -7, False), "takeoff": (takeoff, -8, False), "drill": (drill, -10, True),
-    "cargo": (cargo, -9, False), "docking": (docking, -7, False), "undocking": (undocking, -8, False), "energy": (energy, -9, False),
-    "warning": (warning, -10, False), "derelict": (derelict, -7, False), "contact": (contact, -8, False), "impact": (impact, -4, False),
-    "welding": (welding, -11, True), "built": (built, -8, False), "collector": (collector, -8, False), "upgraded": (upgraded, -5, False), "founded": (founded, -4, False),
+    "thruster": (thruster, -10, False), "landing": (landing, -7, False), "takeoff": (takeoff, -8, False), "drill": (drill, -7, True),
+    "cargo": (cargo, -6, False), "docking": (docking, -7, False), "undocking": (undocking, -8, False), "energy": (energy, -7, False),
+    "warning": (warning, -10, False), "derelict": (derelict, -7, False), "contact": (contact, -8, False), "impact": (impact, -3, False),
+    "welding": (welding, -7, True), "built": (built, -8, False), "collector": (collector, -9, False), "upgraded": (upgraded, -5, False), "founded": (founded, -4, False),
     "say-call": (lambda: said((0, "A4", 0.05), (0.1, "D5", 0.05), (0.2, "D5", 0.05)), -15, False),
     "say-propose": (lambda: said((0, "D5", 0.04), (0.09, "F5", 0.07)), -15, False),
     "say-accept": (lambda: said((0, "F5", 0.04), (0.08, "A5", 0.04), (0.16, "C6", 0.08)), -15, False),
@@ -343,7 +444,8 @@ EFFECTS = {  # name: (maker, peak in dB, loop)
 
 if __name__ == "__main__":
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else OUT
-    for name, (make, peak, repeats) in EFFECTS.items():
+    for name in sys.argv[2:] or EFFECTS:
+        make, peak, repeats = EFFECTS[name]
         x = make()
         x = x if x.ndim == 2 else s.stereo(x)
         if repeats:

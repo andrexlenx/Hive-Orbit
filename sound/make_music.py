@@ -1,7 +1,9 @@
-"""The music: three minutes and a half in D minor that repeat without a seam, in two layers.
+"""The music: three minutes and a half in D minor that repeat without a seam, in six layers.
 
-`calm` is always there: pads, bass, bells and the theme on a soft piano. `swarm` adds strings, arpeggio
-and pulse, and the simulator raises it as the swarm grows. They have the same length and share the beat."""
+The first is calm, and is there from the start: pads, bass, bells and the theme on a soft piano. The
+others come in one after the other as the swarm grows, each with more instruments and more notes. The
+beat never changes, so that they can join at any moment, but it is divided more and more finely: the
+music starts at 75 beats per minute and ends up sounding like 150."""
 
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -15,17 +17,18 @@ from synth import RATE, pitch
 BEAT = 60 / 75
 BAR = 4 * BEAT
 BARS = 64
+LOOP_BARS = 16  # of the drums, which do not follow the chords
 OUT = Path(__file__).parent.parent / "web" / "src" / "sound"
 
 # (bass, notes of the pad, from the lowest). Each chord lasts two bars, and moves little from the one before.
 CHORDS = {
     "Dm9": ("D2", "A3 C4 E4 F4 A4"), "Bbmaj9": ("Bb1", "A3 C4 D4 F4 A4"), "Fadd9": ("F2", "A3 C4 F4 G4 C5"),
     "C6": ("C2", "G3 C4 E4 A4 D5"), "Gm9": ("G1", "Bb3 D4 F4 A4 D5"), "Am7": ("A1", "G3 C4 E4 G4 C5"),
-    "Bblyd": ("Bb1", "Bb3 D4 E4 A4 D5"), "Csus": ("C2", "G3 C4 D4 G4 C5"), "F/A": ("A1", "A3 C4 F4 C5"),
+    "Bbmaj7": ("Bb1", "Bb3 D4 F4 A4 D5"), "Csus": ("C2", "G3 C4 D4 G4 C5"), "F/A": ("A1", "A3 C4 F4 C5"),
     "Asus": ("A1", "G3 A3 D4 E4 A4"), "A7": ("A1", "G3 A3 C#4 E4 A4"),
 }
 A = "Dm9 Bbmaj9 Fadd9 C6".split()
-B = "Gm9 Am7 Bblyd Csus".split()
+B = "Gm9 Am7 Bbmaj7 Csus".split()
 C = "Bbmaj9 F/A Gm9 Asus".split()
 SONG = [A, A, A, B, C, B, A, ["Dm9", "Bbmaj9", "Gm9", "Asus"]]  # eight bars each
 
@@ -117,13 +120,13 @@ def riser(seconds: float, rng: np.random.Generator) -> np.ndarray:
     return s.sweep(s.wide_noise(seconds, rng, 1), 200 * 14 ** up, 1.2, "band") * (up ** 2.5 * s.swell(seconds, 0.1, 0.12))[:, None]
 
 
-def track() -> np.ndarray:
-    return np.zeros((round(BARS * BAR * RATE), 2))
+def track(bars: int = BARS) -> np.ndarray:
+    return np.zeros((round(bars * BAR * RATE), 2))
 
 
 def wet(x: np.ndarray, room: np.ndarray, much: float) -> np.ndarray:
     """With the echo of the room, whose end comes back at the start."""
-    out = track()
+    out = np.zeros_like(x)
     s.put(out, s.reverb(x, room, much), 0, around=True)
     return out
 
@@ -165,84 +168,206 @@ def calm(room: np.ndarray) -> np.ndarray:
     return wet(pads, room, 0.5) + low + wet(keys, room, 0.55) + wet(stars + 0.8 * far, room, 0.9) + 0.006 * air[:len(pads)]
 
 
-def swarm(room: np.ndarray) -> np.ndarray:
-    rng = s.seeded("swarm")
-    bows, plucks, drums, winds = track(), track(), track(), track()
+def harmony(bar: int) -> tuple[str, list[str]]:
+    """The bass and the notes of the chord in a bar."""
+    name = SONG[bar // 8][bar % 8 // 2]
+    root, notes = CHORDS["A7" if name == "Asus" and bar % 2 else name]
+    return root, notes.split()
 
-    def sing(tune: list, part: int, loud: float, bright: float, octave: int = 0) -> None:
-        for beat, n, beats in tune:
-            n = n[:-1] + str(int(n[-1]) + octave)
-            s.put(bows, 0.22 * loud * strings(n, beats * BEAT, rng, bright), 8 * part * BAR + beat * BEAT - 0.06, around=True)
 
-    sing(UNDER, 1, 0.7, 0.5)
-    sing(UNDER, 2, 0.9, 0.7)
-    sing(ANSWER, 3, 0.85, 0.9)
-    sing(ANSWER, 5, 0.9, 1.1)
-    sing(ANSWER, 5, 0.55, 0.9, -1)
-    sing(UNDER, 6, 1, 0.8)
-    sing(THEME, 6, 0.8, 1.2)
-    sing([(0, "D4", 8), (8, "D4", 8), (16, "D4", 8), (24, "E4", 7)], 7, 0.6, 0.5)
+def up(note: str, octaves: int = 1) -> str:
+    return note[:-1] + str(int(note[-1]) + octaves)
 
-    # sixteenths, with the accents every three, three and two
+
+def flow(room: np.ndarray) -> np.ndarray:
+    """Second layer: the arpeggio, in eighths and then in sixteenths, and the cellos."""
+    rng = s.seeded("flow")
+    bows, plucks = track(), track()
+    for part, loud in enumerate((0.5, 0.7, 0.9, 0, 0.6, 0, 1, 0)):
+        for beat, n, beats in UNDER if loud else ():
+            if part in (0, 4):  # chords that are not those of the theme: only their bass
+                n = up(harmony(8 * part + int(beat // 4))[0], 1)
+            s.put(bows, 0.2 * loud * strings(n, beats * BEAT, rng, 0.7), (8 * part + beat / 4) * BAR - 0.06, around=True)
+    for part, octave in ((3, 0), (5, 0), (5, -1)):
+        for beat, n, beats in ANSWER:
+            s.put(bows, 0.18 * strings(up(n, octave), beats * BEAT, rng, 1), (8 * part + beat / 4) * BAR - 0.06, around=True)
+
+    # the accents come every three, three and two
     order = [0, 2, 4, 1, 3, 5, 2, 4, 3, 5, 1, 4, 2, 5, 3, 1]
-    force = [0, 0.35, 0.6, 0.8, 0.3, 0.8, 1, 0.45]
-    for part, chords in enumerate(SONG):
-        for k in range(8 * 16):
-            loud = force[part]
-            if part == 1:
-                loud *= k / 128  # it comes in slowly
-            if part == 7:
-                loud *= 1 - k / 128
-            if part == 4:
-                loud *= 1 if k % 4 == 0 else 0
-            if loud < 0.02 or (part < 3 and k % 2):  # eighths, at first
-                continue
-            notes = CHORDS[chords[k // 32]][1].split()
-            notes.append(notes[0][:-1] + str(int(notes[0][-1]) + 1))
-            n = notes[order[k % 16] % len(notes)]
-            if part in (5, 6) and k % 16 in (6, 14):
-                n = n[:-1] + str(int(n[-1]) + 1)
-            accent = 1 if k % 8 in (0, 3, 6) else 0.62
-            at = 8 * part * BAR + k * BEAT / 4 + rng.uniform(0, 0.006)
-            s.put(plucks, 0.21 * pluck(n, loud * accent * rng.uniform(0.85, 1), 0.5 + 0.5 * force[part], rng, 0.5 * np.sin(k * 0.7)), at, around=True)
+    force = [0.6, 0.65, 0.75, 0.85, 0.55, 0.85, 1, 0.6]
+    for k in range(BARS * 16):
+        part = k // 128
+        if part < 3 and k % 2:
+            continue
+        notes = harmony(k // 16)[1]
+        n = (notes + [up(notes[0])])[order[k % 16] % (len(notes) + 1)]
+        accent = 1 if k % 8 in (0, 3, 6) else 0.62
+        s.put(plucks, 0.2 * pluck(n, force[part] * accent * rng.uniform(0.85, 1), 0.8 + 0.5 * force[part], rng, 0.5 * np.sin(k * 0.7)),
+              k * BEAT / 4 + rng.uniform(0, 0.006), around=True)
     far = track()
     s.put(far, s.echoes(plucks, 3 * BEAT / 4, 0.5, 5), 0, around=True)
-
-    for part, loud in ((2, 0.55), (3, 0.8), (5, 0.8), (6, 1), (7, 0.45)):
-        for bar in range(8):
-            at = (8 * part + bar) * BAR
-            for beat, k in ((0, 1), (0.75, 0.45), (2, 0.8), *(((3.5, 0.5),) if bar % 2 else ())):
-                s.put(drums, 0.4 * heart(loud * k, rng), at + beat * BEAT, around=True)
-            for j in range(16 if part in (5, 6) else 8 if part == 3 else 0):
-                step = 4 / (16 if part in (5, 6) else 8)
-                weight = (0.5, 0.25, 0.9, 0.3)[j % 4] if step == 0.25 else (0.35, 0.9)[j % 2]
-                s.put(drums, 0.12 * tick(loud * weight * rng.uniform(0.7, 1), rng, 0.35 * (-1) ** j), at + j * step * BEAT, around=True)
-    for part in (3, 5, 6):
-        s.put(winds, 0.1 * riser(2 * BAR, rng), 8 * part * BAR - 2 * BAR, around=True)
-        s.put(winds, 0.3 * heart(1, rng), 8 * part * BAR, around=True)
-    return wet(bows, room, 0.55) + wet(0.9 * plucks + 0.75 * far, room, 0.3) + wet(drums, room, 0.12) + wet(winds, room, 0.6)
+    return wet(bows, room, 0.55) + wet(0.9 * plucks + 0.75 * far, room, 0.3)
 
 
-def together(*layers: np.ndarray) -> list[np.ndarray]:
-    """The same volume for both, and the same hand on it when their sum is too loud."""
-    layers = [s.steady(np.concatenate([x[-RATE:], x, x[:RATE]]))[RATE:-RATE] for x in layers]
-    whole = sum(layers)
-    gain = 0.14 / np.sqrt((whole ** 2).mean())
-    top = np.abs(whole).max(1) * gain
-    n = RATE // 100
-    blocks = np.maximum.reduceat(top, np.arange(0, len(top), n))
-    around = np.max([np.roll(blocks, k) for k in range(-6, 7)], 0)
-    hand = np.minimum(1, 0.8 / around)
-    smooth = np.convolve(np.concatenate([hand[-9:], hand, hand[:9]]), np.hanning(11)[1:-1] / np.hanning(11).sum(), "same")[9:-9]
-    hand = np.interp(np.arange(len(top)), (np.arange(len(blocks)) + 0.5) * n, smooth, period=len(top))
-    return [x * gain * hand[:, None] for x in layers]
+def drum(f: float, strength: float, rng: np.random.Generator, pan: float = 0) -> np.ndarray:
+    """A large drum, struck with a stick wrapped in felt."""
+    seconds = 0.8
+    skin = np.tanh(1.6 * s.sine(f * (1 + 0.9 * s.decay(seconds, 0.02, 0.0005)), seconds)) * s.decay(seconds, 0.09, 0.002)
+    skin += 0.35 * s.sine(1.6 * f, seconds) * s.decay(seconds, 0.05, 0.002) + 1.1 * s.band(s.noise(seconds, rng), 150, 2600) * s.decay(seconds, 0.013, 0.001)
+    return s.stereo(strength * skin, pan)
+
+
+def pulse(room: np.ndarray) -> np.ndarray:
+    """Third layer: a heartbeat, drums and a shaker. The bars that repeat are few."""
+    rng, out = s.seeded("pulse"), track(LOOP_BARS)
+    for bar in range(LOOP_BARS):
+        at = bar * BAR
+        for beat, k in ((0, 1), (0.75, 0.45), (2, 0.85), *(((3.5, 0.5),) if bar % 2 else ())):
+            s.put(out, 0.42 * heart(k, rng), at + beat * BEAT, around=True)
+        hits = [(0, 82, 0.8), (3, 98, 0.5), (6, 82, 0.6), (8, 82, 0.7), (11, 123, 0.5), (14, 98, 0.55)]
+        if bar % 4 == 3:
+            hits += [(12, 147, 0.5), (13, 123, 0.55), (15, 82, 0.7)]
+        for j, f, k in hits:
+            s.put(out, 0.2 * drum(f, k * rng.uniform(0.9, 1.05), rng, (f - 105) / 80), at + j * BEAT / 4, around=True)
+        for j in range(16):
+            s.put(out, 0.22 * tick((0.55, 0.3, 1, 0.35)[j % 4] * rng.uniform(0.8, 1), rng, 0.4 * (-1) ** j), at + j * BEAT / 4, around=True)
+    return wet(out, room, 0.14)
+
+
+def spiccato(note: str, strength: float, rng: np.random.Generator, pan: float) -> np.ndarray:
+    """Many bows that bounce on the strings."""
+    f, seconds = pitch(note), 0.34
+    x = s.saws(f, seconds, rng, 11, 5) + 0.12 * s.wide_noise(seconds, rng, 1) * s.decay(seconds, 0.012)[:, None]
+    x = s.sweep(x, 500 + 1.4 * f + 6500 * strength * s.decay(seconds, 0.05, 0.008), 0.8)
+    return strength * s.high(x, 0.7 * f) * s.decay(seconds, 0.075, 0.009)[:, None] * [1 - 0.5 * max(pan, 0), 1 + 0.5 * min(pan, 0)]
+
+
+def drive(room: np.ndarray) -> np.ndarray:
+    """Fourth layer: the bass runs in sixteenths, and short strings over it."""
+    rng = s.seeded("drive")
+    low, bows = track(), track()
+    force = [0.7, 0.8, 0.9, 1, 0.7, 1, 1, 0.8]
+    for k in range(BARS * 16):
+        root, notes = harmony(k // 16)
+        loud, at = force[k // 128], k * BEAT / 4
+        accent = 1 if k % 8 in (0, 3, 6) else 0.6
+        f = pitch(root) * (2 if pitch(root) < 60 else 1) * (2 if k % 16 in (7, 14) else 1)
+        x = s.saw(f, 0.24, rng.random()) + 0.5 * s.saw(1.006 * f, 0.24, rng.random()) + 0.7 * s.sine(f, 0.24)
+        x = np.tanh(1.3 * s.sweep(x, 150 + (500 + 900 * loud) * accent * s.decay(0.24, 0.045, 0.004), 1.3)) * s.swell(0.24, 0.004, 0.07)
+        s.put(low, 0.15 * loud * accent * s.stereo(x), at, around=True)
+        line = (notes[0], notes[2], notes[0], notes[3], notes[1], notes[0], notes[-1], notes[2])[k % 8]
+        s.put(bows, 0.34 * loud * accent * rng.uniform(0.9, 1) * spiccato(line, loud * accent, rng, -0.5), at, around=True)
+        if accent == 1 or k // 128 in (3, 5, 6):
+            s.put(bows, 0.21 * loud * accent * spiccato(up(line), loud * accent, rng, 0.6), at + 0.004, around=True)
+    return low + wet(bows, room, 0.35)
+
+
+def snare(strength: float, rng: np.random.Generator) -> np.ndarray:
+    seconds = 0.4
+    body = s.sine(188 * (1 + 0.5 * s.decay(seconds, 0.01, 0.0005)), seconds) * s.decay(seconds, 0.045, 0.001)
+    wires = s.band(s.wide_noise(seconds, rng), 900, 8500) * s.decay(seconds, 0.05, 0.001)[:, None]
+    return strength * (0.8 * s.stereo(body) + 0.45 * wires)
+
+
+def crash(rng: np.random.Generator) -> np.ndarray:
+    return s.band(s.wide_noise(3, rng), 2500, 11000) * s.decay(3, 0.4, 0.004)[:, None]
+
+
+def beat(room: np.ndarray) -> np.ndarray:
+    """Fifth layer: a drum kit twice as fast as the rest, 150 beats per minute."""
+    rng, out = s.seeded("beat"), track(LOOP_BARS)
+    wood = track(LOOP_BARS)
+    step = BEAT / 8  # a sixteenth, at 150
+    for bar in range(LOOP_BARS):
+        at, fill = bar * BAR, bar % 8 == 7
+        for j in (0, 6, 10, 16, 22, 26, *((30,) if bar % 2 else ())):
+            if not (fill and j > 22):
+                s.put(out, 0.52 * heart(1 if j % 16 == 0 else 0.8, rng), at + j * step, around=True)
+                s.put(out, 0.2 * s.stereo(s.band(s.noise(0.03, rng), 1500, 5000) * s.decay(0.03, 0.004, 0.0005)), at + j * step, around=True)
+        for j in (4, 12, 20, 28):
+            s.put(wood, 0.42 * snare(1, rng), at + j * step, around=True)
+        for j in (7, 15, 23) if bar % 2 else (9, 25):
+            s.put(wood, 0.1 * snare(1, rng), at + j * step, around=True)
+        if fill:
+            for i, j in enumerate((22, 24, 25, 26, 27, 29, 30, 31)):
+                s.put(wood, 0.3 * drum((196, 175, 175, 147, 147, 123, 110, 98)[i], 0.6 + 0.05 * i, rng, 0.6 - 0.17 * i), at + j * step, around=True)
+        for j in range(32):
+            s.put(out, 0.32 * tick((0.6, 0.28, 1, 0.34)[j % 4] * rng.uniform(0.8, 1), rng, 0.3), at + j * step, around=True)
+    for bar, k in ((0, 1), (8, 0.7)):
+        s.put(out, 0.2 * k * crash(rng), bar * BAR, around=True)
+    return out + wet(wood, room, 0.22)
+
+
+def brass(note: str, seconds: float, rng: np.random.Generator, strength: float) -> np.ndarray:
+    f, length = pitch(note), seconds + 0.35
+    t = s.clock(length)
+    shape = s.swell(length, 0.07, 0.4) * (0.75 + 0.25 * np.clip(t / max(seconds, 0.6), 0, 1))
+    lip = 2 ** ((5 * np.sin(s.TAU * 4.8 * t) * np.clip(t - 0.4, 0, 1) - 25 * s.decay(length, 0.02)) / 1200)
+    x = s.sweep(s.saws(f * lip, length, rng, 6, 5), 0.8 * f + (1500 + 4.5 * f) * strength * shape, 0.85)
+    return np.tanh(1.2 * x) * shape[:, None]
+
+
+def choir(note: str, seconds: float, rng: np.random.Generator) -> np.ndarray:
+    """An open vowel: three bands of a rich sound."""
+    f, t = pitch(note), s.clock(seconds)
+    x = s.saws(f * 2 ** (8 * np.sin(s.TAU * 4.6 * t + rng.random() * 6) / 1200), seconds, rng, 14, 6)
+    vowel = sum(k * s.band(x, 0.88 * c, 1.12 * c, 1) for c, k in ((720, 1), (1180, 0.6), (2750, 0.6)))
+    return (vowel + 0.25 * s.low(x, 1.5 * f)) * s.swell(seconds, 0.5, 0.9)[:, None]
+
+
+def glory(room: np.ndarray) -> np.ndarray:
+    """Last layer: the theme on the brass, a choir, and an arpeggio twice as fast as the first one."""
+    rng = s.seeded("glory")
+    horns, voices, sparks = track(), track(), track()
+
+    def sound(tune: list, part: int, loud: float, octave: int = 0) -> None:
+        for at, n, beats in tune:
+            s.put(horns, 0.15 * loud * brass(up(n, octave), beats * BEAT * 0.96, rng, loud), (8 * part + at / 4) * BAR, around=True)
+
+    for part in (1, 2, 6):
+        sound(THEME, part, 0.9 if part < 6 else 1)
+        sound(THEME, part, 0.8, -1)
+    for part in (3, 5):
+        sound(ANSWER, part, 1)
+        sound(ANSWER, part, 0.7, -1)
+    sound(LAST, 7, 0.8)
+    sound(LAST, 7, 0.6, -1)
+    for part in (0, 4):  # long notes, that grow
+        for k in range(4):
+            root, notes = harmony(8 * part + 2 * k)
+            for n in (up(root), notes[1], notes[3]):
+                s.put(horns, 0.1 * brass(n, 2 * BAR * 0.94, rng, 0.45 + 0.12 * k), (8 * part + 2 * k) * BAR, around=True)
+    for bar in range(BARS):
+        for n in harmony(bar)[1][1:]:
+            if n == "E4" and "F4" in harmony(bar)[1]:  # too close to sing together
+                continue
+            s.put(voices, 0.075 * choir(up(n), BAR + 0.8, rng), bar * BAR - 0.2, around=True)
+        notes = harmony(bar)[1]
+        ladder = notes + [up(n) for n in notes if pitch(n) < 500]
+        for j in range(32):
+            n = up(ladder[(j if j < 16 else 31 - j) * 3 % len(ladder)])
+            loud = (1 if j % 8 in (0, 3, 6) else 0.6) * rng.uniform(0.8, 1)
+            s.put(sparks, 0.14 * pluck(n, loud, 1.4, rng, 0.75 * np.sin(j * 0.9)), bar * BAR + j * BEAT / 8, around=True)
+    winds = track()
+    for part in (1, 3, 5, 6, 8):
+        s.put(winds, 0.14 * riser(2 * BAR, rng), (8 * part - 2) * BAR, around=True)
+        s.put(winds, 0.06 * crash(rng), 8 * part * BAR, around=True)
+    return wet(horns, room, 0.45) + wet(voices, room, 0.7) + wet(sparks, room, 0.4) + wet(winds, room, 0.5)
+
+
+LAYERS = {"calm": calm, "flow": flow, "pulse": pulse, "drive": drive, "beat": beat, "glory": glory}
+GAIN = {"calm": 0.47, "flow": 0.62, "pulse": 1.1, "drive": 0.9, "beat": 0.95, "glory": 0.75}
+
+
+def make(name: str, out: Path) -> str:
+    x = LAYERS[name](s.hall(4.2, 5200, 0.03)) * GAIN[name]
+    x = s.steady(np.concatenate([x[-RATE:], x, x[:RATE]]))[RATE:-RATE]
+    s.save(out / f"music-{name}.mp3", x, loop=True, bitrate="96k" if len(x) == len(track()) else "160k")
+    return f"{name}: {20 * np.log10(np.sqrt((x ** 2).mean())):.1f} dB, peak {np.abs(x).max():.2f}"
 
 
 if __name__ == "__main__":
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else OUT
-    room = s.hall(4.2, 5200, 0.03)
-    with ProcessPoolExecutor(2) as pool:
-        layers = [pool.submit(f, room) for f in (calm, swarm)]
-        layers = together(*(x.result() for x in layers))
-    for name, x in zip(("calm", "swarm"), layers):
-        s.save(out / f"music-{name}.mp3", x, loop=True)
+    names = sys.argv[2:] or LAYERS
+    with ProcessPoolExecutor() as pool:
+        print(*pool.map(make, names, [out] * len(names)), sep="\n")
