@@ -84,17 +84,34 @@ def test_without_upgrades_a_station_never_thinks_of_them(monkeypatch):
     assert station.production.responses()["upgrade"] == 0
 
 
-def test_it_thinks_of_other_stations_at_the_last_level(model):
+def test_it_thinks_of_other_stations_at_the_last_level_with_its_terminals_in_use(model):
     station, = model.stations.values()
-    station.terminals.crowd = 10.0
+    station.terminals.crowd, station.terminals.load = 10.0, 2.0
     for level in (1, 2):
         raise_to(station, level)
         assert station.founding.stimulus() == 0
     raise_to(station, 3)
-    station.terminals.crowd = 0.0
+    needed = model.settings.behaviour.station.founding_load
+    station.terminals.load = needed - 0.01
+    assert station.founding.stimulus() == 0
+    station.terminals.crowd, station.terminals.load = 0.0, needed
     assert station.founding.stimulus() > 0 and station.upgrading.stimulus() == 0
     station.warehouse.energy = 40.0  # less than 37 and the reserve: it would build nothing while it waits
     assert station.founding.stimulus() == 0
+
+
+def test_the_load_counts_the_ships_at_the_terminals_and_in_the_queue(model):
+    station, = model.stations.values()
+    raise_to(station, 3)
+    terminals = station.terminals
+    terminals.load, terminals.queue, terminals.assigned = 0.0, [], {}
+    station.harbor.terminals[:] = FREE
+    station.harbor.terminals[0] = 1
+    terminals.assigned = {0: None, 1: None}  # the first ship has just arrived, the second is on its way
+    terminals.queue = [None]
+    for _ in range(200):
+        terminals.measure_queue()
+    assert terminals.load == pytest.approx(3 / 6, abs=0.001)
 
 
 # --- the work --------------------------------------------------------------------------------------
