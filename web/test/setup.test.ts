@@ -98,8 +98,8 @@ test("some asteroids always have a class", () => {
 
 test("the page counts the changes of each tab", () => {
   assert.deepEqual(Object.values(changesOf(world, world.defaults)).flat(), []);
-  const changes = changesOf(world, { ...world.defaults, name: "Mine", seed: 7, stations: 2, settings: { "stations.founding": false, "asteroids.count": 9, "ring.shared": false } });
-  assert.deepEqual(changes, { general: ["seed"], stations: ["stations", "stations.founding"], asteroids: ["asteroids.count"], advanced: ["ring.shared"] });
+  const changes = changesOf(world, { ...world.defaults, name: "Mine", seed: 7, stations: 2, settings: { "stations.founding": false, "asteroids.count": 9, "ring.shared": false, "stations.shared_stock": true } });
+  assert.deepEqual(changes, { general: ["seed", "stations.shared_stock"], stations: ["stations", "stations.founding"], asteroids: ["asteroids.count"], advanced: ["ring.shared"] });
 });
 
 test("a file with parameters that the server would refuse is not read", () => {

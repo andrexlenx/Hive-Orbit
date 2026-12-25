@@ -31,8 +31,8 @@ class Setup:
     seed: int
     world_scale: float
     stations: int
-    ships: dict[str, int]  # by hull, shared by all the stations like the stock
-    stock: dict[str, float]
+    ships: dict[str, int]  # by hull, shared by all the stations
+    stock: dict[str, float]  # of each station, or of all with `stations.shared_stock`
     slots: int  # of the Dyson ring
     settings: dict[str, Any] = field(default_factory=dict)  # what it changes in those of the world, by path
 

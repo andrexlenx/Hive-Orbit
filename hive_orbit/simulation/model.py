@@ -31,7 +31,8 @@ class HiveOrbit(mesa.Model):
     """`seed` decides everything: the same one always gives the same simulation.
 
     `settings` are the parameters, those of the scenario if not given. The others say how the simulation
-    starts, and override the scenario too: see `load_scenario`. All the stations share `stock`."""
+    starts, and override the scenario too: see `load_scenario`. Each initial station has the whole
+    `stock`, or a part of it with `stations.shared_stock`."""
 
     def __init__(
         self, scenario: str = "base", seed: int = 1, world_scale: float | None = None,

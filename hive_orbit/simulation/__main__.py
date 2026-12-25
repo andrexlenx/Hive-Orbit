@@ -4,7 +4,7 @@ python -m hive_orbit.simulation [--scenario base] [--seeds 1-6] [--ticks 10000] 
     [--set asteroids.count=200] [--stock energy=300] [--csv out.csv]
 python -m hive_orbit.simulation --list
 
-`--set` changes a parameter, `--stock` what the stations own at the start. Both can be repeated. `--list`
+`--set` changes a parameter, `--stock` what each station owns at the start. Both can be repeated. `--list`
 shows all the parameters. The CSV holds the metrics of every simulation, one row every 50 ticks.
 """
 
@@ -71,7 +71,7 @@ def main() -> None:
     p.add_argument("--set", type=change, action="append", default=[], metavar="PATH=VALUE", dest="changes",
                    help="change a parameter: the value is in JSON, as in stations.founding=false")
     p.add_argument("--stock", type=amount, action="append", default=[], metavar="KIND=AMOUNT",
-                   help="metal, silicate or energy that the stations share at the start")
+                   help="metal, silicate or energy that each station has at the start, or all of them with stations.shared_stock=true")
     p.add_argument("--list", action="store_true", help="show the parameters, and do nothing else")
     p.add_argument("--csv", help="file for the metrics of all the simulations")
     a = p.parse_args()

@@ -43,6 +43,7 @@ class Stations(Group):
     upgrade_time: int = number(200, 0, 10_000, "ticks")  # in a bay, while the rest of the station works
     refit_time: int = number(120, 0, 10_000, "ticks")  # then the station is closed, once the ships have left
     yields: tuple[float, ...] = numbers((1.0, 1.25, 1.5), 0.01, 100)  # material that each level makes out of a unit of ore
+    shared_stock: bool = switch(False)  # those at the start divide the initial stock, instead of having all of it each
     founding: bool = switch(True)  # a station can found another one
     most_stations: int = number(4, 1, 4)
     founding_energy: float = number(20.0, 0, 1000, "energy")  # that the founder carries for the new station

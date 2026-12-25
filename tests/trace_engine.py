@@ -75,7 +75,7 @@ def agents(name: str, seed: int) -> Trace:
 
 def stations(name: str, seed: int) -> Trace:
     """Two rich stations that share the ring. The first one starts by founding a third."""
-    stock = {"metal": 60.0, "silicate": 120.0, "energy": 400.0}
+    stock = {"metal": 30.0, "silicate": 60.0, "energy": 200.0}  # of each one
     model = HiveOrbit(name, seed, stations=2, stock=stock)
     next(iter(model.stations.values())).production.goal = "founder"
     return follow(model, 3500)

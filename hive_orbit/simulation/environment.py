@@ -56,7 +56,7 @@ class Environment:
         self.first_stations = tuple(self.stations)  # everybody knows these: news of the others has to spread
         self.founders: dict[int, int] = {}  # by site of a station that is not there yet, -1 until it is built
         self.builders: dict[int, int] = {}  # the station that built each collector
-        n = len(self.stations)  # they share the initial stock: more stations do not start richer
+        n = len(self.stations) if settings.stations.shared_stock else 1
         self.warehouses = {
             b: Warehouse(np.array([float(stock[m]) / n for m in MATERIALS]), float(stock["energy"]) / n)
             for b in self.stations

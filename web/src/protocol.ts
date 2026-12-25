@@ -30,8 +30,8 @@ export interface ShipInfo { id: number; hull: string; radius: number }
 export interface Setup {
   name: string; // empty = the one of the world
   world: string; seed: number; worldScale: number;
-  stations: number; ships: { miner: number; hauler: number }; // shared by all the stations, like the stock
-  stock: { metal: number; silicate: number; energy: number };
+  stations: number; ships: { miner: number; hauler: number }; // shared by all the stations
+  stock: { metal: number; silicate: number; energy: number }; // of each station, or of all with `stations.shared_stock`
   slots: number; // of the Dyson ring
   settings: Record<string, Setting>; // what it changes in the parameters of the world, by path: see hive_orbit/settings
 }

@@ -12,7 +12,7 @@ from hive_orbit.agents.stations.production import Work
 from hive_orbit.physics import Engine, load_scenario
 from hive_orbit.physics.scenario import InvalidStations
 from hive_orbit.physics.ships import ShipStatus
-from hive_orbit.settings import list_scenarios, load_settings
+from hive_orbit.settings import list_scenarios, load_settings, read_scenario
 from hive_orbit.simulation import HiveOrbit
 
 
@@ -60,18 +60,28 @@ def run(model, ticks):
 
 
 @pytest.mark.parametrize("name", list_scenarios())
-def test_the_stations_share_ships_and_stock(name):
+def test_the_stations_share_the_ships_and_each_has_the_whole_stock(name):
     one, many = HiveOrbit(name), HiveOrbit(name, stations=4)
     assert len(many.stations) == 4 == many.engine.scenario.max_stations
     assert len(one.ships) == len(many.ships)
     at = [np.count_nonzero(many.engine.ships.body == s.body) for s in many.stations.values()]
     assert max(at) - min(at) <= 2 and sum(at) == np.count_nonzero(one.engine.ships.body >= 0)
 
-    def total(model, what):
-        return sum(what(w) for w in model.environment.warehouses.values())
+    stock = read_scenario(name)["stock"]
+    for model in (one, many):
+        for w in model.environment.warehouses.values():
+            assert [*w.stock, w.energy] == [stock["metal"], stock["silicate"], stock["energy"]]
+    first, second, *_ = many.environment.warehouses.values()
+    first.stock[0] += 1.0  # each one has its own
+    assert second.stock[0] == stock["metal"]
 
-    for what in (lambda w: w.energy, lambda w: w.stock.sum()):
-        assert total(many, what) == pytest.approx(total(one, what))
+
+@pytest.mark.parametrize("name", list_scenarios())
+def test_the_stations_can_divide_the_stock(name):
+    settings, stock = load_settings(name, {"stations.shared_stock": True}), read_scenario(name)["stock"]
+    for n in (1, 4):
+        for w in HiveOrbit(name, stations=n, settings=settings).environment.warehouses.values():
+            assert [*w.stock, w.energy] == [stock["metal"] / n, stock["silicate"] / n, stock["energy"] / n]
 
 
 @pytest.mark.parametrize("name", list_scenarios())

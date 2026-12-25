@@ -73,9 +73,10 @@ export const isShare = (p: Parameter): boolean => p.kind !== "switch" && !p.unit
 
 export type Tab = "general" | "stations" | "asteroids" | "advanced";
 export const TABS: Tab[] = ["general", "stations", "asteroids", "advanced"];
+export const SHARED_STOCK = "stations.shared_stock"; // next to the initial resources
 const ON_STATIONS = ["stations.first_level", "stations.last_level", "stations.founding", "stations.most_stations"];
 
-export const tabOf = (path: string): Tab => (path.startsWith("asteroids.") ? "asteroids" : ON_STATIONS.includes(path) ? "stations" : "advanced");
+export const tabOf = (path: string): Tab => (path === SHARED_STOCK ? "general" : path.startsWith("asteroids.") ? "asteroids" : ON_STATIONS.includes(path) ? "stations" : "advanced");
 
 /** The ore of a whole belt, on average: `Asteroids` in hive_orbit/settings and `_belt` in hive_orbit/physics/scenario.py. */
 export function beltMaterial(w: WorldInfo, settings: Settings): { metal: number; silicate: number } {

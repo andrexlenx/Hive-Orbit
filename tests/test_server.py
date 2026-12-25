@@ -159,7 +159,7 @@ def test_a_simulation_starts_with_what_the_setup_asks():
     hulls = [ship["hull"] for ship in s.init()["ships"]]
     assert (hulls.count("miner"), hulls.count("hauler")) == (3, 30)
     assert s.init()["ring"]["slotCount"] == 300 == len(s.ring()["slots"])
-    assert [(x["metal"], x["silicate"], x["energy"]) for x in s.snapshot()["stations"]] == [(20, 25, 30)] * 2
+    assert [(x["metal"], x["silicate"], x["energy"]) for x in s.snapshot()["stations"]] == [(40, 50, 60)] * 2
 
 
 def test_a_scenario_can_change_the_other_parameters(lobby):

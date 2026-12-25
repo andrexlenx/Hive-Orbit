@@ -1,12 +1,13 @@
 // The first tab: ships, resources and world.
 
 import { useI18n } from "../../i18n/index.ts";
+import { SHARED_STOCK, settingOf } from "../../parameters.ts";
 import { WORLD_SCALES, limits } from "../../setup.ts";
-import { Choice, NumberField } from "../controls.tsx";
+import { Choice, NumberField, Switch } from "../controls.tsx";
 import { Slider, Stepper, type Editor } from "./fields.tsx";
 
-export function General({ edit: { world, setup, change } }: { edit: Editor }) {
-  const { t, number, exact } = useI18n(), s = t.setup, range = limits(world, setup);
+export function General({ edit: { world, setup, change, set } }: { edit: Editor }) {
+  const { t, number, exact } = useI18n(), s = t.setup, range = limits(world, setup), shared = settingOf(world, setup.settings, SHARED_STOCK) === true;
   const scales = [...new Set([...WORLD_SCALES.filter((k) => k > world.minWorldScale), world.minWorldScale, world.defaults.worldScale, setup.worldScale])]
     .filter((k) => k >= 1).sort((a, b) => a - b);
   return (
@@ -21,10 +22,15 @@ export function General({ edit: { world, setup, change } }: { edit: Editor }) {
       </section>
       <section>
         <h2>{s.resources}</h2>
+        <p className="muted small">{shared ? s.resourcesShared : s.resourcesNote}</p>
         <div className="fields">
           {([["metal", t.metal], ["silicate", t.silicate], ["energy", s.energy]] as const).map(([k, label]) => (
             <label key={k} className="field">{label}<NumberField whole={false} value={setup.stock[k]} range={range.stock} onChange={(x) => change({ stock: { ...setup.stock, [k]: x } })} /></label>
           ))}
+        </div>
+        <div className="stepper">
+          <div><label htmlFor="shared-stock">{s.share}</label><small>{s.shareNote}</small></div>
+          <Switch id="shared-stock" checked={shared} onChange={(on) => set({ [SHARED_STOCK]: on })} />
         </div>
       </section>
       <section>

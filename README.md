@@ -143,7 +143,7 @@ If the two levels are the same there are no upgrades: `--set stations.last_level
 
 ## More than one station
 
-The setup page, or `--stations`, sets how many MegaStations there are: up to four, in the places that the scenario lists under `more_stations`. They share the initial ships and stock, so more stations do not start richer.
+The setup page, or `--stations`, sets how many MegaStations there are: up to four, in the places that the scenario lists under `more_stations`. They share the initial ships, while each one starts with the whole initial stock: with more stations there is more of it in all. With `stations.shared_stock=true`, the switch under the initial resources, they divide it in equal parts: a simulation with more stations does not start richer, so the two can be compared.
 
 - **Ships** belong to no station. Each one goes where it expects to be served first: the time of the trip, plus the queue in the latest news it has, shared between the terminals.
 - **Energy** of the ring goes to all the stations in equal parts. With `ring.shared=false`, each one only has what its own collectors gather: until it has one, a station builds nothing else and keeps the energy for it from the recharges. Each station has its own warehouse for the rest.
@@ -167,9 +167,10 @@ A station can found another during the simulation, up to `stations.most_stations
 python -m hive_orbit.simulation --seeds 1-6 --ticks 10000                       # one line for each seed, and the mean
 python -m hive_orbit.simulation --set behaviour.contracts.transport=false --csv no-transport.csv    # the same without the Contract Net
 python -m hive_orbit.simulation --stations 3                                    # with three stations
+python -m hive_orbit.simulation --stations 3 --set stations.shared_stock=true   # the same, with the initial stock of one
 ```
 
-`--set` changes a parameter, and `--list` shows them all with their limits. `--stock energy=300` changes what the stations own at the start. The CSV holds the metrics every 50 ticks. The same seed always gives the same simulation.
+`--set` changes a parameter, and `--list` shows them all with their limits. `--stock energy=300` changes what each station owns at the start, or all of them together with `stations.shared_stock=true`. The CSV holds the metrics every 50 ticks. The same seed always gives the same simulation.
 
 ## Parameters
 
