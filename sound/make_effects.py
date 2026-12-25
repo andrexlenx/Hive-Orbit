@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from numba import njit
 
 import synth as s
 from synth import RATE, clock, curve, decay, pitch, swell
@@ -113,6 +114,59 @@ def winch(seconds: float, name: str, speed: float = 60.7) -> np.ndarray:
     out = np.concatenate([x, np.zeros((RATE // 5, 2))])
     s.put(out, 0.3 * s.band(s.noise(0.15, rng, 1), 90, 1400) * decay(0.15, 0.014, 0.001), seconds - 0.03)  # the valve that closes
     return s.reverb(out, SHED, 0.75) * 3
+
+
+# The impact wrench: compressed air that turns a rotor with six blades, as measured on a real one. Each
+# blade that passes the port makes a puff, about 600 a second: that is the note one hears.
+WRENCH_ORDERS = (-16.5, -20.5, -18.5, -28, -34, -38, -44, -44, -43, -45)
+WRENCH_AIR = {50: -62, 200: -58, 800: -50, 1600: -44, 2500: -38, 3150: -35, 4000: -37, 5000: -35, 6300: -32, 8000: -31, 10000: -28.5, 12500: -31, 16000: -38, 20000: -44}
+WRENCH_REST = {50: -60, 200: -48, 800: -43, 1600: -41, 2500: -40, 4000: -38, 6300: -38, 10000: -39, 12500: -42, 16000: -52, 20000: -62}
+WRENCH_VALVE = {100: -38, 400: -30, 1000: -24, 2500: -20, 5000: -18, 10000: -18, 16000: -26}
+
+
+@njit(cache=True)
+def _rotor(on: np.ndarray) -> np.ndarray:
+    """Puffs per second: up in a moment with the air, down slowly without it."""
+    f, out, since = 0.0, np.empty(len(on)), 0.0
+    for i in range(len(on)):
+        since = 0.0 if i and on[i] != on[i - 1] else since + 1 / RATE
+        if on[i]:  # it goes a little too fast, then settles
+            f += (578 + 29 * min(1.0, np.exp(-(since - 0.45) / 0.25)) - f) / (0.07 * RATE)
+        else:
+            f -= f / ((0.17 + 0.2 * since) * RATE)
+        out[i] = f
+    return out
+
+
+def wrench(bursts: tuple[tuple[float, float], ...], name: str) -> np.ndarray:
+    """Pulls of the trigger, as (time, seconds). Between them the rotor slows down, and one hears the blades one by one."""
+    seconds = max(a + n for a, n in bursts) + 0.9
+    rng, t = s.seeded(name), clock(seconds)
+    on = np.zeros(len(t))
+    for a, n in bursts:
+        on[round(a * RATE):round((a + n) * RATE)] = 1
+    f = _rotor(on)
+    turn = np.cumsum(f) / RATE
+    air = s.low(np.concatenate([on, on[-1:]]), 45, 1)[:-1]  # the valve does not jump
+    full = np.clip(f / 590, 0, 1)
+    note = -sum(10 ** (k / 20) * np.cos(s.TAU * (j + 1) * turn) for j, k in enumerate(WRENCH_ORDERS))
+    note *= (0.4 + 0.6 * full ** 1.5) * (1 + 0.03 * np.sin(s.TAU * turn / 6) + 0.03 * np.sin(s.TAU * turn / 3 + 1))
+    puffs = np.zeros(len(t))
+    passes = np.flatnonzero(np.diff(np.floor(turn)) > 0)
+    blade = rng.uniform(0.75, 1.1, 6)  # none is worn like the others
+    puffs[passes] = blade[np.arange(len(passes)) % 6] * rng.uniform(0.75, 1.1, len(passes))
+    w = clock(0.006)
+    ring = np.sin(s.TAU * 830 * w + 0.4) * np.exp(-w / 0.0011) - 0.3 * np.sin(s.TAU * 1650 * w) * np.exp(-w / 0.0006)
+    slow = np.minimum((300 / np.maximum(f, 60)) ** 0.45, 1.4)  # the slower, the more each one is heard, until they stop
+    blades = -0.66 * s.high(np.convolve(puffs, ring)[:len(t)], 90) * slow * np.clip(f / 45 - 0.7, 0, 1)
+    x = s.stereo(note * air + blades * (1 - air) + 0.25 * blades * air * (1 - full))
+    for bands, k in ((WRENCH_AIR, air * (0.65 + 0.35 * np.clip(turn / 900, 0, 1))), (WRENCH_REST, (1 - air) * np.clip(f / 110, 0, 1))):
+        both = s.coloured(seconds, rng, bands)
+        x += np.stack([0.95 * both + 0.3 * s.coloured(seconds, rng, bands) for _ in range(2)], 1) * k[:, None]
+    for a, _ in bursts:
+        puff = s.coloured(0.05, rng, WRENCH_VALVE) * np.interp(clock(0.05), (0, 0.004, 0.02, 0.028, 0.05), (0, 0.42, 0.42, 0.12, 0))
+        s.put(x, puff, a - 0.004)
+    return x * 2
 
 
 def stone(f: float, seconds: float, half: float, name: str) -> np.ndarray:
@@ -363,17 +417,6 @@ def welding():
         plate = sum(k * s.band(x, 0.985 * c, 1.015 * c, 1) for c, k in ((420, 2), (1130, 2), (2310, 1.6)))
         return (s.band(x, 1100, 7500) + 0.5 * plate + 0.1 * s.band(s.saw(100, length), 200, 1500)) * swell(length, 0.01, 0.05)
 
-    def bolt(name: str, turns: int) -> np.ndarray:
-        """An impact wrench: steel on steel, slower and harder as the bolt gets tight."""
-        own, x, at, f = s.seeded(name), np.zeros((round(1.9 * RATE), 2)), 0.0, 0.0
-        f = own.uniform(420, 560)
-        for k in range(turns):
-            hard = 0.5 + 0.5 * k / turns
-            s.put(x, hard * metal(f * (1 + 0.1 * k / turns), 0.22, 0.02 + 0.018 * hard, name, 0.78), at)
-            at += 0.036 + 0.028 * (k / turns) ** 2
-        s.put(x, 0.9 * metal(0.62 * f, 0.8, 0.09, name + "end", 0.7), at + 0.02)
-        return x
-
     def laser(length: float, name: str) -> np.ndarray:
         """A beam that lights up with a snap and hisses through the metal."""
         own, t = s.seeded(name), clock(length)
@@ -386,8 +429,8 @@ def welding():
     for at, x, pan in ((0.2, 1.1 * weld(1.5, "arc1"), -0.4), (5.0, 1.0 * weld(1.0, "arc2"), 0.5), (6.3, 1.1 * weld(0.6, "arc3"), 0.5), (10.1, 1.0 * weld(1.4, "arc4"), -0.2),
                        (3.2, 0.42 * laser(1.4, "beam1"), 0.35), (8.5, 0.4 * laser(1.1, "beam2"), -0.5)):
         s.put(out, s.stereo(x, pan), at)
-    for k, (at, turns) in enumerate(((2.0, 13), (7.2, 15), (9.7, 9), (11.6, 11))):
-        s.put(out, 0.28 * bolt(f"bolt{k}", turns), at)
+    for at, bursts, pan in ((1.8, ((0.01, 0.3), (0.72, 0.34)), 0.1), (6.9, ((0.01, 0.28), (0.62, 0.9)), -0.35), (11.55, ((0.01, 0.32),), 0.45)):
+        s.put(out, 0.3 * wrench(bursts, f"bolt{at}") * [1 - max(pan, 0), 1 + min(pan, 0)], at)
     around = np.zeros_like(out)
     s.put(around, s.reverb(out, ROOM, 0.3), 0, around=True)
     return dense(loop(around, 0.8), 1.8)
