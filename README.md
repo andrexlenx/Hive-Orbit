@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="web/src/logo.svg" alt="Hive-Orbit logo" width="160">
+</p>
+
 # Hive-Orbit
 
 Project for the teaching "Artifical And Swarm Intelligence"
