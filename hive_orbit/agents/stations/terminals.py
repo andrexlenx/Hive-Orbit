@@ -33,6 +33,7 @@ class Terminals:
         self.assigned: dict[int, Assignment] = {}  # by terminal
         self.waited = 0  # length of the queue, added up tick after tick
         self.crowd = 0.0  # ships in the queue, smoothed
+        self.load = 0.0  # ships at the terminals or waiting for one, for each terminal, smoothed
 
     def handle(self, m: Message, action: Dock) -> None:
         s = self.station
@@ -75,4 +76,8 @@ class Terminals:
         self.waited += len(self.queue)
 
     def measure_queue(self) -> None:
-        self.crowd += 0.05 * (len(self.queue) - self.crowd)
+        gain = 0.05
+        holders = self.station.harbor.terminals.tolist()
+        busy = {terminal for terminal, ship in enumerate(holders) if ship >= 0} | set(self.assigned)
+        self.crowd += gain * (len(self.queue) - self.crowd)
+        self.load += gain * ((len(busy) + len(self.queue)) / len(holders) - self.load)
