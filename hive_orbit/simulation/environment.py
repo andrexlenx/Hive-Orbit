@@ -11,11 +11,12 @@ from numpy.typing import NDArray
 
 from hive_orbit.agents.messages.ontology import Cargo, Site
 from hive_orbit.physics import Engine
+from hive_orbit.physics.ships import ShipStatus
 from hive_orbit.physics.space.orbits import Vectors
 from hive_orbit.settings import Settings
 from hive_orbit.settings.asteroids import MATERIALS, SpectralClass
 
-from .energy import equal_parts
+from .energy import equal_parts, to_builders
 
 
 class Warehouse:
@@ -112,11 +113,16 @@ class Environment:
 
     # --- new stations ----------------------------------------------------------------------
 
-    def add_station(self, body: int, energy: float) -> None:
-        """The founder has opened: its warehouse has only the energy that it brought."""
+    def add_station(self, body: int, stock: NDArray[np.float64], energy: float) -> None:
+        """The founder has opened: its warehouse has only what it brought."""
         del self.founders[body]
         self.stations.append(body)
-        self.warehouses[body] = Warehouse(np.zeros(len(MATERIALS)), energy)
+        self.warehouses[body] = Warehouse(stock, energy)
+
+    def has_collectors(self, station: int) -> bool:
+        """Whether it has built one that is in the ring, or on its way."""
+        status = self.engine.ships.status
+        return any(builder == station and status[ship] != ShipStatus.LOST for ship, builder in self.builders.items())
 
     # --- at a terminal --------------------------------------------------------------------
 
@@ -148,7 +154,8 @@ class Environment:
 
     def collect(self, energy: float) -> None:
         """The energy that the ring has gathered in a tick reaches the stations."""
-        for station, part in equal_parts(self, energy).items():
+        rule = equal_parts if self.settings.ring.shared else to_builders
+        for station, part in rule(self, energy).items():
             self.warehouses[station].energy += part
             self.warehouses[station].received += part
 

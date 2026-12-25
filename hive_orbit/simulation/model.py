@@ -14,6 +14,7 @@ from hive_orbit.agents.ships.founder import Founder
 from hive_orbit.agents.ships.hauler import Hauler
 from hive_orbit.agents.ships.miner import Miner
 from hive_orbit.agents.ships.ship import ShipAgent
+from hive_orbit.agents.stations.founding import supplies
 from hive_orbit.agents.stations.station import Station
 from hive_orbit.physics import Engine, Event, load_scenario
 from hive_orbit.physics.ships import ShipStatus
@@ -61,13 +62,13 @@ class HiveOrbit(mesa.Model):
         self.ships[ship] = kinds[self.engine.ships.hull[ship]](self, ship)
 
     def open_station(self, founder: Founder) -> None:
-        """A founder becomes a station, with the energy that it has on board."""
-        energy = founder.energy + self.settings.stations.founding_energy
+        """A founder becomes a station, with what it has on board."""
+        stock, energy = supplies(self.settings, self.engine.scenario.hulls["collector"].energy_capacity)
         body = self.engine.open_site(founder.ship)
         if body is None:
             return
         self.ships.pop(founder.ship).remove()
-        self.environment.add_station(body, energy)
+        self.environment.add_station(body, stock, founder.energy + energy)
         name = self.engine.bodies.bodies[body].name
         self.network.bridges.add(name)
         self.stations[name] = Station(self, body)

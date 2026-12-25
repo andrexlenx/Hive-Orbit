@@ -86,10 +86,10 @@ class Harbor:
     """Who holds each slot and each terminal of a station. A place is held from the moment
     a ship leaves for it."""
 
-    def __init__(self) -> None:
+    def __init__(self, level: int = 1) -> None:
         self.slots = np.full((len(COLUMNS), len(RINGS)), FREE)
         self.inbound: dict[int, int] = {}  # arrival tick of the ships on their way to a slot
-        self.reshape(1)
+        self.reshape(level)
 
     def reshape(self, level: int) -> None:
         """Only when it is `quiet`. The waiting slots stay as they are."""

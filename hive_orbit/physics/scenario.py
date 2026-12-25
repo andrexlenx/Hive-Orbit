@@ -169,6 +169,7 @@ class Scenario:
     ships: tuple[InitialShip, ...] = ()
     ring: Ring | None = None
     max_stations: int = 1  # places that it has for them
+    first_level: int = 1  # of the stations at the start
 
 
 def _belt(d: dict[str, Any], count: int, asteroids: Asteroids, rng: np.random.Generator) -> list[Body]:
@@ -273,6 +274,7 @@ def build_scenario(
         ),
         ring=ring,
         max_stations=1 + len(more),
+        first_level=s.stations.first_level,
     )
 
 

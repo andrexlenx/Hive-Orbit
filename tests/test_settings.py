@@ -37,11 +37,18 @@ def test_a_list_of_numbers():
     ("mining.dig_cost", 0), ("mining.dig_rate", -1), ("mining.dig_rate", "1"), ("mining.dig_rate", float("nan")),
     ("mining.dig_rate", None), ("stations.founding", 1), ("stations.founding", "no"),
     ("mining", {}), ("mining.speed", 1), ("dig_rate", 1), ("ships.miner", 1), ("", 1),
+    ("stations.first_level", 4), ("stations.last_level", 0), ("stations.founding_collectors", 0),
     ("asteroids.smallest", 3), ("asteroids.c.poorest", 0.9),  # larger than the largest, or the richest
 ])
 def test_invalid_values_are_refused(path, value):
     with pytest.raises(InvalidSetting):
         load_settings("base", {path: value})
+
+
+def test_the_first_level_is_not_above_the_last():
+    with pytest.raises(InvalidSetting, match="first_level"):
+        load_settings("base", {"stations.first_level": 3, "stations.last_level": 2})
+    assert not load_settings("base", {"stations.first_level": 3}).stations.upgrading
 
 
 def test_somebody_must_be_in_the_belt():

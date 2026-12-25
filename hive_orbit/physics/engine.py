@@ -130,16 +130,20 @@ class Engine:
         return self._planning.estimate_slot(ship, slot, pace)
 
     def power(self) -> float:
-        """Energy that the collectors gather in a tick. Each one yields more with neighbours in
-        the slots beside its own."""
+        """Energy that the collectors gather in a tick."""
+        return float(self.yields()[1].sum()) * self.scenario.parameters.collector_power
+
+    def yields(self) -> tuple[np.ndarray, np.ndarray]:
+        """The collectors in the ring, and the share of `collector_power` that each one gathers. It is
+        larger with neighbours in the slots beside its own."""
         if self.ring is None:
-            return 0.0
+            return np.zeros(0, np.int64), np.zeros(0)
         s, p, slots = self.ships, self.scenario.parameters, self.ring.slots
         installed = np.zeros(len(slots), bool)
         held = slots >= 0  # some by collectors that are still on their way
         installed[held] = s.status[slots[held]] == ShipStatus.INSTALLED
         share = p.isolated_yield + (1 - p.isolated_yield) / 2 * self.ring.neighbors(installed)
-        return float((s.opening[slots[installed]] * share[installed]).sum()) * p.collector_power
+        return slots[installed], s.opening[slots[installed]] * share[installed]
 
     # --- what agents can ask ----------------------------------------------------------
 

@@ -44,7 +44,7 @@ class World:
         self.ground = Ground(self.bodies)
         self.ships = Ships()
         self.trips: dict[int, Trip] = {}  # by ship
-        self.harbors = {i: Harbor() for i, b in enumerate(scenario.bodies) if b.kind == "station"}
+        self.harbors = {i: Harbor(scenario.first_level) for i, b in enumerate(scenario.bodies) if b.kind == "station"}
         self.ring = DysonRing(scenario.ring, self.bodies) if scenario.ring else None
         self.asteroids = self._rocks()
         self.harvested = 0.0  # energy gathered by the collectors so far

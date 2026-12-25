@@ -121,7 +121,8 @@ def test_a_station_founds_another_by_itself_and_pays_for_it(monkeypatch):
     step_until(model, lambda: first.production.works, 3)
     first.warehouse.energy, energy = 0.0, first.warehouse.energy  # it builds nothing else
     product = model.settings.stations.costs["founder"]
-    assert first.warehouse.stock == pytest.approx([50 - product.metal, 50 - product.silicate])
+    collector = model.settings.stations.costs["collector"]  # the materials for one go to the new station
+    assert first.warehouse.stock == pytest.approx([50 - product.metal - collector.metal, 50 - product.silicate - collector.silicate])
     assert before - energy >= product.energy + model.settings.stations.founding_energy
     site = first.production.works[0].site
     assert model.engine.bodies.bodies[site].kind == "site"
@@ -136,19 +137,62 @@ def test_a_station_founds_another_by_itself_and_pays_for_it(monkeypatch):
 
     second = model.stations["MegaStation-2"]
     assert second.body == site in model.engine.harbors
-    assert second.warehouse.stock.sum() == 0 and second.warehouse.energy > model.settings.stations.founding_energy
+    assert second.warehouse.stock == pytest.approx([collector.metal, collector.silicate])
+    assert second.warehouse.energy > model.settings.stations.founding_energy
     assert model.engine.ships.status[founder.ship] == ShipStatus.FOUNDED and founder.ship not in model.ships
     assert second.name in model.network.bridges
 
 
+@pytest.mark.parametrize("shared", [True, False])
+def test_a_new_station_can_always_build_its_first_collectors(monkeypatch, shared):
+    """Even if the founder arrives without energy, and whoever comes first wants to recharge."""
+    model = alone(monkeypatch, changes={"ring.shared": shared, "stations.founding_energy": 0, "stations.founding_collectors": 2})
+    first, = model.stations.values()
+    if not shared:
+        step_until(model, lambda: first.production.built["collector"] == 1, 100)  # it comes first here too
+    before = first.warehouse.stock.copy()
+    want(first, "founder")
+    step_until(model, lambda: founder_of(model) is not None, 200)
+    costs = model.settings.stations.costs
+    assert (before - first.warehouse.stock).sum() >= sum(c.metal + c.silicate for c in (costs.founder, costs.collector, costs.collector))
+    first.production.step = lambda: None  # it builds nothing else
+    founder = founder_of(model)
+    step_until(model, lambda: founder.state == State.OPENING)
+    model.engine.ships.energy[founder.ship] = 0.0
+    step_until(model, lambda: len(model.stations) == 2, model.settings.stations.unfolding + 5)
+    second = model.stations["MegaStation-2"]
+    assert second.warehouse.stock == pytest.approx([2 * costs.collector.metal, 2 * costs.collector.silicate])
+    step_until(model, lambda: second.production.built["collector"] == 1, 100)
+    assert second.production.built.total() == 1 and not second.production.starting
+
+
+def test_with_its_own_energy_only_a_station_starts_from_a_collector(monkeypatch):
+    model = alone(monkeypatch, stations=2, changes={"ring.shared": False})
+    station, _ = model.stations.values()
+    quiet(model, station)
+    station.warehouse.stock[:], station.warehouse.energy = 0.0, 3.0
+    want(station, "miner")
+    hauler = model.engine.build(station.body, "hauler", energy=1.0, bay=0)
+    for _ in range(20):
+        model.step()
+        model.environment.recharge(hauler)
+    _, needed, _ = station.production.cost("collector")
+    assert station.production.goal == "collector" and station.warehouse.energy == pytest.approx(needed)
+    model.engine.world.abandon(hauler)
+    station.harbor.release(hauler)
+    station.warehouse.stock[:] = 1.0, 3.0  # just enough, and no reserve of energy
+    step_until(model, lambda: station.production.works, 30)
+    assert station.warehouse.energy == pytest.approx(0) and not station.production.starting
+
+
 def test_a_station_thinks_of_it_only_when_its_queue_is_long(monkeypatch):
-    model = alone(monkeypatch, changes={"stations.upgrading": False})
+    model = alone(monkeypatch, changes={"stations.last_level": 1})
     station, = model.stations.values()
     station.terminals.crowd = model.settings.behaviour.station.founding_queue - 0.1
     assert station.production.responses()["founder"] == 0
     station.terminals.crowd = model.settings.behaviour.station.founding_queue
     assert station.production.responses()["founder"] > 0
-    station.settings = load_settings("base", {"stations.upgrading": False, "stations.founding": False})
+    station.settings = load_settings("base", {"stations.last_level": 1, "stations.founding": False})
     assert station.production.responses()["founder"] == 0
 
 
@@ -197,7 +241,7 @@ def test_ships_go_to_a_new_station_only_after_news_of_it(monkeypatch):
     model.add_ship(ship)
     model.environment.founders[site] = ship
     model.engine.world.open_site(site)
-    model.environment.add_station(site, 10.0)
+    model.environment.add_station(site, np.zeros(2), 10.0)
     hauler = model.ships[ship]
     assert hauler.stations_by_wait() == [first.body]
     hauler.hear(Need("MegaStation-2", 1.0, 1.0, 0, 2, model.engine.tick))

@@ -11,6 +11,8 @@ import numpy as np
 
 from hive_orbit.physics.places.docking import FREE
 
+from .founding import supplies
+
 if TYPE_CHECKING:
     from .station import Station
 
@@ -62,6 +64,14 @@ class Production:
 
     # --- what to build -------------------------------------------------------------------------
 
+    @property
+    def starting(self) -> bool:
+        """Whether it still needs a first collector before anything else. A new station brings the materials
+        for it, and where each one only has the energy of its own collectors, it would have no other source."""
+        env, body = self.station.environment, self.station.body
+        return ((not self.station.settings.ring.shared or body not in env.first_stations)
+                and all(w.what != "collector" for w in self.works.values()) and not env.has_collectors(body))
+
     def responses(self) -> dict[str, float]:
         """How likely each goal is, before they are compared: a response threshold for each.
         The queue holds back the other ships: one more would only make it longer. Without the energy for
@@ -72,6 +82,8 @@ class Production:
         coming = sum(w.what == "collector" for w in self.works.values())  # they have no slot yet
         if ring is None or len(ring.free()) <= coming:
             return {k: 0.0 for k in stimuli}  # nothing left to build for
+        if self.starting:
+            return {**{k: 0.0 for k in stimuli}, "collector": 1.0}
         stimuli["upgrade"], stimuli["founder"] = self.station.upgrading.stimulus(), self.station.founding.stimulus()
         stimuli["collector"] = max(b.least_collector_stimulus, 1 - self.income / max(self.expense, 1e-6))
         out = {k: s**2 / (s**2 + b.thresholds[k] ** 2) for k, s in stimuli.items()}
@@ -93,8 +105,11 @@ class Production:
         charge = self.station.engine.scenario.hulls[goal].energy_capacity
         if goal == "collector":
             charge *= s.collector_charge
-        energy = product.energy + charge + (s.founding_energy if goal == "founder" else 0.0)
-        return np.array([product.metal, product.silicate]), energy, charge
+        materials, energy = np.array([product.metal, product.silicate]), product.energy + charge
+        if goal == "founder":
+            more, power = supplies(self.station.settings, self.station.engine.scenario.hulls["collector"].energy_capacity)
+            materials, energy = materials + more, energy + power
+        return materials, energy, charge
 
     def has_energy(self, goal: str) -> bool:
         """Whether it could pay the energy now. While a station saves for something else it builds no
@@ -113,17 +128,21 @@ class Production:
                 station.upgrading.close()
             else:
                 self._launch(bay, work)
+        warehouse, starting = station.warehouse, self.starting
+        kept = self.cost("collector")[1] if starting else 0.0  # from the recharges, even before it has the materials
+        if starting:
+            warehouse.saved = kept
         if station.tick < b.first_build or station.upgrading.closed:
             return
-        if self.goal not in (None, "collector") and not self.has_energy(self.goal):
+        if self.goal not in (None, "collector") and (starting or not self.has_energy(self.goal)):
             self.goal = None  # the recharges have used it in the meantime
         if self.goal is None:
             self._choose()
             return
-        warehouse, founder, upgrade = station.warehouse, self.goal == "founder", self.goal == "upgrade"
+        founder, upgrade = self.goal == "founder", self.goal == "upgrade"
         materials, energy, charge = self.cost(self.goal)
-        ready, first = bool(np.all(warehouse.stock >= materials)), b.invest and self.goal == "collector"
-        warehouse.saved = energy if ready and first else 0.0
+        ready, first = bool(np.all(warehouse.stock >= materials)), (b.invest or starting) and self.goal == "collector"
+        warehouse.saved = energy if ready and first else kept
         affordable = warehouse.energy >= energy + (0.0 if first else b.energy_reserve)
         bay = next((k for k, ship in enumerate(station.harbor.bays.tolist()) if ship == FREE and k not in self.works), None)
         if ready and affordable and bay is not None:
@@ -142,7 +161,7 @@ class Production:
                 self.stimuli[self.goal] *= b.stimulus_drop
             self.goal = None
         elif station.tick - self.goal_since > (b.founding_life if founder else b.upgrade_life if upgrade else b.goal_life):
-            self.goal, warehouse.saved = None, 0.0
+            self.goal, warehouse.saved = None, kept
             if all(w.what != "collector" for w in self.works.values()):  # it would need the arc
                 station.arcs.withdraw()
 

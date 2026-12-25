@@ -55,7 +55,7 @@ REPORTERS = {
     "energy": _stored(lambda w: w.energy),
     "recharged": _stored(lambda w: w.recharged),
     "stations": lambda m: len(m.stations),
-    "upgrades": lambda m: sum(s.upgrading.level - 1 for s in m.stations.values()),
+    "upgrades": lambda m: sum(s.upgrading.done for s in m.stations.values()),
     "miners": _hull("miner"),
     "haulers": _hull("hauler"),
     "exploring": _in_state(State.EXPLORING),

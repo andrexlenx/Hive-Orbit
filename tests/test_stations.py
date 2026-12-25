@@ -11,7 +11,8 @@ from hive_orbit.agents.stations.arcs import Arcs
 from hive_orbit.agents.stations.production import Work
 from hive_orbit.physics import Engine, load_scenario
 from hive_orbit.physics.scenario import InvalidStations
-from hive_orbit.settings import list_scenarios
+from hive_orbit.physics.ships import ShipStatus
+from hive_orbit.settings import list_scenarios, load_settings
 from hive_orbit.simulation import HiveOrbit
 
 
@@ -94,6 +95,29 @@ def test_the_energy_of_the_ring_is_shared_equally(model):
     before = [w.energy for w in model.environment.warehouses.values()]
     model.environment.collect(6.0)
     assert [w.energy - b for w, b in zip(model.environment.warehouses.values(), before)] == pytest.approx([2.0] * 3)
+
+
+def install(model, station, slot):
+    """An open collector of a station, already in the ring."""
+    e = model.engine
+    ship = e.build(station.body, "collector")
+    e.world.abandon(ship)
+    e.ships.pos[ship] += 50.0  # out of the bay
+    e.ships.status[ship], e.ships.opening[ship], e.ring.slots[slot] = ShipStatus.INSTALLED, 1.0, ship
+    model.environment.builders[ship] = station.body
+
+
+def test_the_energy_can_go_to_those_that_built_the_collectors(model):
+    first, second, third = model.stations.values()
+    model.environment.settings = load_settings("base", {"ring.shared": False})
+    model.environment.collect(0.0)  # an empty ring
+    for station, slot in ((first, 0), (first, 1), (second, 2), (second, 50)):  # with 1, 2, 1 and no neighbours
+        install(model, station, slot)
+    before = [s.warehouse.energy for s in (first, second, third)]
+    model.environment.collect(model.engine.power())
+    gained = [s.warehouse.energy - b for s, b in zip((first, second, third), before, strict=True)]
+    power = model.engine.scenario.parameters.collector_power
+    assert gained == pytest.approx([1.85 * power, 1.55 * power, 0.0])
 
 
 def test_the_simulation_knows_who_built_each_collector(model):
