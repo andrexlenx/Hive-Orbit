@@ -161,6 +161,30 @@ def wrench(bursts: tuple[tuple[float, float], ...], name: str) -> np.ndarray:
     return x * 2
 
 
+# The puff of a fire extinguisher, as measured on a real one: loudness in dB of each third of an octave when
+# the valve opens, while the gas flows, and once the valve is closed.
+PUFF_OPENING = {80: -60, 200: -45, 400: -45, 630: -38, 1000: -36, 1600: -34, 2000: -28, 2500: -25, 4000: -24, 6300: -25, 8000: -25, 10000: -27, 12500: -34, 16000: -47}
+PUFF_FLOW = {31: -73, 80: -65, 125: -51, 250: -51, 315: -38, 400: -40, 500: -43, 630: -36, 800: -39, 1000: -33, 1600: -29, 2000: -27, 4000: -29, 6300: -32, 8000: -37, 10000: -42, 12500: -50, 16000: -66}
+PUFF_REST = {80: -75, 125: -72, 200: -63, 315: -56, 500: -52, 800: -47, 1250: -51, 2000: -55, 4000: -58, 6300: -61, 8000: -66, 10000: -72, 12500: -85}
+
+
+def puff(seconds: float, name: str) -> np.ndarray:
+    """It opens in 25 ms with a burst, flows for `seconds`, then fades by half every 45 ms."""
+    rng, whole = s.seeded(name), seconds + 0.5
+    t = clock(whole)
+
+    def shape(*points: tuple[float, float]) -> np.ndarray:
+        """Loudness in dB at some moments."""
+        return 10 ** (np.interp(t, *zip(*points)) / 20)
+
+    knots = np.arange(0, whole + 0.1, 0.06)
+    gusts = 10 ** (np.interp(t, knots, rng.uniform(-1.5, 1.5, len(knots))) / 20)
+    opening = s.coloured(whole, rng, PUFF_OPENING) * shape((0, -36), (0.025, 2), (0.045, 0), (0.075, -12), (0.12, -40))
+    flow = s.coloured(whole, rng, PUFF_FLOW) * gusts * shape((0, -40), (0.03, -6), (0.06, 0), (seconds, 0), (seconds + 0.03, -12), (seconds + 0.08, -40))
+    rest = s.coloured(whole, rng, PUFF_REST) * shape((seconds - 0.02, -60), (seconds + 0.03, 3), (whole, -61))
+    return opening + flow + rest
+
+
 def stone(f: float, seconds: float, half: float, name: str) -> np.ndarray:
     """A blow on rock: noise that rings in a few places, and dies at once."""
     rng = s.seeded(name)
@@ -257,15 +281,8 @@ def engine(root: str, dark: float, name: str, whine: float):
 
 
 def thruster():
-    """The attitude jets: two short bursts that push, each with a hollow start and a cut at its end."""
-    def burst(seconds: float, name: str, pan: float) -> np.ndarray:
-        rng = s.seeded(name)
-        shape = swell(seconds, 0.008, 0.035)
-        blast = s.sweep(s.noise(seconds, rng, 0.7), 500 + 2300 * decay(seconds, 0.03, 0.002), 0.9) * shape
-        push = s.band(s.noise(seconds, rng, 1), 70, 240) * shape
-        return s.stereo(np.tanh(0.9 * blast + 1.3 * push), pan)
-    tail = 0.12 * gas(0.5, 1200, 5000, "jet tail", 0.01, 0.07)
-    return s.reverb(s.mix(0.8, (0, burst(0.13, "jet1", -0.25)), (0.19, 0.85 * burst(0.2, "jet2", 0.25)), (0.36, tail)), ROOM, 0.12)
+    """The attitude jets: two short puffs, the second one longer."""
+    return s.reverb(s.mix(1.5, (0, s.stereo(puff(0.2, "jet1"), -0.2)), (0.34, 0.9 * s.stereo(puff(0.36, "jet2"), 0.2))), ROOM, 0.05)
 
 
 def landing():
@@ -324,23 +341,17 @@ def cargo():
 
 
 def docking():
-    """The winch pulls the ship in, the clamps close, and air fills the tunnel."""
-    seconds, rng = 1.9, s.seeded("pressure")
-    full = curve(seconds, (0, 0), (seconds, 1))
-    air = s.sweep(s.wide_noise(seconds, rng, 0.4), 700 + 3600 * full ** 0.7, 1.1, "band") * (swell(seconds, 0.05, 0.12) * (1 - 0.72 * full))[:, None]
-    parts = [(0, 0.5 * winch(1.9, "pull")), (1.88, 0.9 * thud(48, 1, "clamp", 0.13)), (1.88, 0.6 * metal(121, 1.2, 0.12, "clamp", 0.6)), (2.04, 0.4 * metal(163, 0.7, 0.06, "clamp2", 0.55)),
-             (2.35, 0.75 * air), (4.22, 0.55 * thud(84, 0.4, "sealed", 0.05)), (4.22, 0.3 * metal(240, 0.4, 0.03, "sealed", 0.5))]
-    return s.reverb(s.mix(4.9, *parts), ROOM, 0.25)
+    """The winch pulls the ship in, and the clamps close."""
+    parts = [(0, 0.5 * winch(1.9, "pull")), (1.88, 0.9 * thud(48, 1, "clamp", 0.13)), (1.88, 0.6 * metal(121, 1.2, 0.12, "clamp", 0.6)), (2.04, 0.4 * metal(163, 0.7, 0.06, "clamp2", 0.55))]
+    return s.reverb(s.mix(3.3, *parts), ROOM, 0.25)
 
 
 def undocking():
-    """The air leaves all at once, then less and less; the clamps open and the winch lets the ship go."""
+    """The air leaves all at once, then less and less."""
     seconds, rng = 1.9, s.seeded("vent")
     left = 0.5 ** (clock(seconds) / 0.42)
     air = s.sweep(s.wide_noise(seconds, rng, 0.4), 260 + 4200 * left, 0.9, "band") * (left ** 0.8 * swell(seconds, 0.012, 0.4))[:, None]
-    parts = [(0, 0.5 * thud(90, 0.4, "valve", 0.04)), (0, 0.3 * metal(260, 0.3, 0.03, "valve", 0.5)), (0.03, 1.0 * air), (1.35, 0.8 * thud(52, 0.9, "free", 0.11)), (1.35, 0.55 * metal(137, 1, 0.1, "free", 0.6)),
-             (1.5, 0.42 * winch(1.8, "release"))]
-    return s.reverb(s.mix(4.6, *parts), ROOM, 0.25)
+    return s.reverb(s.mix(2.6, (0, air)), ROOM, 0.25)
 
 
 def energy():
@@ -496,7 +507,7 @@ EFFECTS = {  # name: (maker, peak in dB, loop)
     "pause": (pause, -11, False), "resume": (resume, -11, False), "start": (start, -5, False), "exit": (leave, -8, False), "offline": (offline, -10, False),
     "engine-miner": (lambda: engine("D2", 700, "miner", 1175), -9, True), "engine-hauler": (lambda: engine("A1", 500, "hauler", 880), -8, True),
     "engine-collector": (lambda: engine("A2", 1100, "ion", 1760), -11, True),
-    "thruster": (thruster, -10, False), "landing": (landing, -7, False), "takeoff": (takeoff, -8, False), "drill": (drill, -7, True),
+    "thruster": (thruster, -6, False), "landing": (landing, -7, False), "takeoff": (takeoff, -8, False), "drill": (drill, -7, True),
     "cargo": (cargo, -6, False), "docking": (docking, -7, False), "undocking": (undocking, -8, False), "energy": (energy, -7, False),
     "warning": (warning, -10, False), "derelict": (derelict, -7, False), "contact": (contact, -8, False), "impact": (impact, -3, False),
     "welding": (welding, -7, True), "built": (built, -8, False), "collector": (collector, -9, False), "upgraded": (upgraded, -5, False), "founded": (founded, -4, False),
