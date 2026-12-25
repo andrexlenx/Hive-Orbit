@@ -74,11 +74,12 @@ const ASTEROIDS: Record<string, Drawing> = {
   M: { file: "AsteroidMetallic", size: 655 },
 };
 const PLANETS = new Set(["Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"]);
+const MOONS = new Set(["Moon", "Io", "Europa", "Ganymede", "Callisto"]);
 
 function drawingOf(b: Body): Drawing | null {
   switch (b.kind) {
     case "star": return { file: "Sun", size: 400 };
-    case "moon": return { file: "Moon", size: 400 };
+    case "moon": return { file: MOONS.has(b.name) ? b.name : "Moon", size: 400 };
     case "planet": return PLANETS.has(b.name) ? { file: b.name, size: b.name === "Saturn" ? 250 : 400 } : null;
     case "station": return STATIONS[(b.level ?? 1) - 1] ?? null;
     case "asteroid": return ASTEROIDS[b.spectralClass ?? "C"]!;
