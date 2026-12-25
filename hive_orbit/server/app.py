@@ -1,4 +1,4 @@
-"""FastAPI: a WebSocket on /ws and the files of the compiled frontend."""
+"""FastAPI: a WebSocket on /ws, what is saved and loaded as a file, and the files of the compiled frontend."""
 
 from __future__ import annotations
 
@@ -10,13 +10,17 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .lobby import Lobby
 from .session import InvalidCommand
+from .session_file import write_session
 
 SNAPSHOT_INTERVAL = 0.1  # seconds between two snapshots
+LARGEST_FILE = 1 << 28  # bytes
+FILE_TYPE = "application/zip"
 WEB_DIR = Path(__file__).resolve().parents[2] / "web" / "dist"
 log = logging.getLogger("uvicorn.error")
 
@@ -78,6 +82,40 @@ def create_app(lobby: Lobby | None = None) -> FastAPI:
             pass
         finally:
             clients.discard(websocket)
+
+    @app.exception_handler(InvalidCommand)
+    async def refuse(_: Request, error: InvalidCommand) -> JSONResponse:
+        return JSONResponse({"type": "error", "code": error.code}, 400)
+
+    @app.get("/session")
+    async def save() -> Response:
+        """The file of the simulation under way."""
+        async with turn:
+            if lobby.session is None:
+                raise InvalidCommand("invalid_command")
+            tick, data = lobby.session.engine.tick, write_session(lobby.session)
+        return Response(data, media_type=FILE_TYPE, headers={"X-Tick": str(tick)})
+
+    @app.post("/session")
+    async def load(request: Request) -> Response:
+        """Go on from a file. The type is there because no other site can send it from the browser."""
+        if request.headers.get("content-type") != FILE_TYPE:
+            raise InvalidCommand("invalid_session")
+        data = bytearray()
+        async for part in request.stream():
+            data += part
+            if len(data) > LARGEST_FILE:
+                raise InvalidCommand("invalid_session")
+        async with turn:
+            await broadcast(lobby.load(bytes(data)))
+        return Response(status_code=204)
+
+    @app.get("/statistics")
+    async def statistics() -> dict[str, Any]:
+        async with turn:
+            if lobby.session is None:
+                raise InvalidCommand("invalid_command")
+            return lobby.session.report()
 
     if WEB_DIR.is_dir():
         app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

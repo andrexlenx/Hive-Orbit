@@ -8,6 +8,7 @@ from hive_orbit.settings import list_scenarios
 
 from .saves import Saves
 from .session import PROTOCOL_VERSION, InvalidCommand, Session
+from .session_file import read_session
 from .setup import InvalidSetup, Setup, default_setup, describe_world, read_setup
 
 
@@ -54,6 +55,12 @@ class Lobby:
         if self.session is None:
             raise InvalidCommand("invalid_command")
         return self.session.command(d)
+
+    def load(self, data: bytes) -> list[dict[str, Any]]:
+        """Go on with the simulation of a file, instead of what is there now."""
+        self.session = read_session(data)
+        self.setup = self.session.setup
+        return self.hello()
 
     def _saves(self) -> list[dict[str, Any]]:
         return [{"id": id, "setup": setup.to_dict()} for id, setup in self.saves.all().items()]

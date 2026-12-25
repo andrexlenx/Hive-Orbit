@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -77,6 +78,16 @@ class Ephemeris:
         self._bodies = bodies
         self._first, self._count = 0, 0  # samples held: the first one, and how many
         self._samples = np.empty((HORIZON // GRID + 8 * _BLOCK, len(bodies), 2))
+
+    def __getstate__(self) -> dict[str, Any]:
+        """With the samples held, and not the room for more."""
+        return {**vars(self), "_samples": self._samples[:self._count]}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        vars(self).update(state)
+        held = self._samples
+        self._samples = np.empty((max(HORIZON // GRID + 8 * _BLOCK, len(held)), *held.shape[1:]))
+        self._samples[:len(held)] = held
 
     def positions(self, start: int, stop: int) -> Vectors:
         """Samples start..stop, both included. Shape (samples, bodies, 2). They are not a copy:

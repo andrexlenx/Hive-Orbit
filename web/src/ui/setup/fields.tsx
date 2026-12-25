@@ -18,6 +18,13 @@ export interface Editor {
 
 export const unitOf = (t: I18n["t"], p: Parameter): string => (p.kind === "switch" ? "" : isShare(p) ? "%" : t.parameters.units[p.unit] ?? p.unit);
 
+/** A value as people read it, with its unit. */
+export function written({ t, exact }: I18n, p: Parameter, value: Setting): string {
+  if (typeof value === "boolean") return value ? t.setup.advanced.on : t.setup.advanced.off;
+  const unit = unitOf(t, p), text = [value].flat().map((x) => exact(isShare(p) ? x * 100 : x)).join(", ");
+  return unit === "%" ? `${text}%` : `${text} ${unit}`.trim();
+}
+
 /** The field of a number, with its unit. `index`: which one, where a parameter holds more than one. */
 export function ParameterField({ edit: { world, setup, set }, path, index, id, label }: { edit: Editor; path: string; index?: number; id?: string; label?: string }) {
   const { t } = useI18n(), p = parameter(world, path), unit = unitOf(t, p);

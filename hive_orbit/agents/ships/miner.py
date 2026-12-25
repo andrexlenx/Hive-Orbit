@@ -22,7 +22,7 @@ class Miner(ShipAgent):
     def __init__(self, model: HiveOrbit, ship: int) -> None:
         super().__init__(model, ship)
         self.threshold = model.rng.uniform(*self.behaviour.miner.explore_threshold)
-        self.transport = Initiator(self, "transport", lambda o: o.arrival)
+        self.transport = Initiator(self, "transport", "arrival")
         self.called = -self.behaviour.miner.call_interval
         self.poor = 0.0  # yield below which a site is not worth it
         self.way_home = 0.0  # energy to go home with this load

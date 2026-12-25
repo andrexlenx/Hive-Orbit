@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -79,14 +80,26 @@ class BodySystem:
         # asteroids turn once per orbit and keep the same side towards the star, as on the map
         self._turning = np.array([b.kind == "asteroid" for b in self.bodies])
         self.attractors = np.flatnonzero(self.mu > 0)
-        self._recent: dict[float, Vectors] = {}
-        # states of all bodies at whole ticks, computed once: tick t is in row t % (BLOCK * BLOCKS)
-        self._pos, self._vel = np.empty((2, BLOCK * BLOCKS, n, 2))
-        self._held = np.full(BLOCKS, -1)  # which block is in each place
+        self._forget()
         # deepest in the tree first: the first one that contains a point wins
         self._by_dominance = self.attractors[
             np.argsort(-self.depth[self.attractors], kind="stable")
         ]
+
+    def _forget(self) -> None:
+        """Empty the tables of what has already been computed."""
+        self._recent: dict[float, Vectors] = {}
+        # states of all bodies at whole ticks, computed once: tick t is in row t % (BLOCK * BLOCKS)
+        self._pos, self._vel = np.empty((2, BLOCK * BLOCKS, len(self.bodies), 2))
+        self._held = np.full(BLOCKS, -1)  # which block is in each place
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Without the tables: they are large, and come back the same from the orbits."""
+        return {k: v for k, v in vars(self).items() if k not in ("_recent", "_pos", "_vel", "_held")}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        vars(self).update(state)
+        self._forget()
 
     def _depth(self, i: int) -> int:
         d, seen = 0, {i}

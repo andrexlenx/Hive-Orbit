@@ -2,21 +2,13 @@
 
 import { Fragment, useState } from "react";
 import { CATALOG, pathsOf, type Section } from "../../catalog.ts";
-import { useI18n, type I18n } from "../../i18n/index.ts";
-import { isShare, parameter, settingOf, tabOf } from "../../parameters.ts";
-import type { Parameter, Setting } from "../../protocol.ts";
+import { useI18n } from "../../i18n/index.ts";
+import { parameter, settingOf, tabOf } from "../../parameters.ts";
 import { Switch } from "../controls.tsx";
 import { UndoIcon } from "../icons.tsx";
-import { ParameterField, unitOf, type Editor } from "./fields.tsx";
+import { ParameterField, written, type Editor } from "./fields.tsx";
 
 const COUNT = CATALOG.flatMap((c) => c.sections.flatMap(pathsOf)).length;
-
-/** A value as people read it, with its unit. */
-function written({ t, exact }: I18n, p: Parameter, value: Setting): string {
-  if (typeof value === "boolean") return value ? t.setup.advanced.on : t.setup.advanced.off;
-  const unit = unitOf(t, p), text = [value].flat().map((x) => exact(isShare(p) ? x * 100 : x)).join(", ");
-  return unit === "%" ? `${text}%` : `${text} ${unit}`.trim();
-}
 
 export function Advanced({ edit }: { edit: Editor }) {
   const i18n = useI18n(), { t, number } = i18n, s = t.setup.advanced, names = t.parameters;

@@ -48,7 +48,7 @@ Inside `hive_orbit/`:
 | `physics` | the engine. It depends only on the settings, numpy and Numba, and knows nothing about the agents |
 | `agents` | who decides: ships and stations, and the messages between them |
 | `simulation` | a whole simulation: the Mesa model, what the agents act on, the metrics, the experiments |
-| `server` | FastAPI and WebSocket: the setup page, the saved scenarios, the simulation under way |
+| `server` | FastAPI and WebSocket: the setup page, the saved scenarios, the simulation under way and its file |
 
 Inside `physics/`:
 
@@ -70,7 +70,7 @@ Inside `agents/`:
 | `ships/` | `ship`: what all ships have in common. `miner`, `hauler`, `collector`, `founder` |
 | `stations/` | `station`: the MegaStation. `terminals`: who docks next. `production`: what it builds. `upgrading`: its levels. `founding`: new stations. `arcs`: how the stations share the Dyson ring |
 
-Inside `simulation/`, `model` is the Mesa model, `environment` holds deposits, beacons and warehouses, `energy` is how the stations divide what the ring gathers, and `metrics` is what is measured.
+Inside `simulation/`, `model` is the Mesa model, `environment` holds deposits, beacons and warehouses, `energy` is how the stations divide what the ring gathers, `metrics` is what is measured, and `state` turns a whole simulation into bytes and back.
 
 `python -m tests.trace_engine` prints a fingerprint of some whole simulations: a refactoring must not change it.
 
@@ -85,7 +85,7 @@ The setup page comes first. A scenario starts from a world, and four tabs hold w
 | Asteroids | how many they are, how large, how much ore they have and of what. The preview compares it with what the ring takes |
 | Advanced | all the other [parameters](#parameters), by subject, with a search. Each one that has changed can go back to its value |
 
-- **Scenarios**: "Save scenario" keeps the parameters on the server, in `saves/`. "Export file" and "Load from file" move them to another computer. They hold the initial parameters, not a simulation under way. A file with a value out of its limits is not read.
+- **Scenarios**: "Save scenario" keeps the parameters on the server, in `saves/`. "Export scenario" and "Load scenario" move them to another computer. They hold the initial parameters, not a simulation under way. A file with a value out of its limits is not read.
 - **Ships**: each station has room for 40 at the start.
 - **Slots**: from 12 to as many as stand side by side, which depends on the world scale: 120 at 1× in `base`, 960 at 8×.
 
@@ -96,6 +96,18 @@ Then the simulation has three views. The server runs one simulation at a time: a
 | Map | the world, with the fleet by kind and the messages between the agents. Both panels close. A click on a ship, a station or an asteroid opens a window about it, and the pin keeps that window open |
 | Statistics | charts and tables over the ticks. Of the simulation: energy, ships, ore mined, collectors. Of each station: queue, stock, ships built |
 | Dyson ring | the ring, still. Each slot has the colour of the station that built its collector: lit if the collector is there, dark if it is on its way or the slot is reserved |
+
+### Saving a simulation
+
+"Save simulation", under the gear, downloads a `.hive` file with the simulation as it is at that tick. "Load simulation", there and on the setup page, goes on from that file, in pause. The simulation then does exactly what it would have done without stopping, faults and random choices included. The one that was under way is lost, unless it has been saved too.
+
+- **What it holds**: everything, from the ships on their way to the messages not yet delivered and the statistics since the start. The panel of the messages starts empty, as it does when the page is opened again.
+- **From other people**: the server only accepts the classes that a simulation is made of, and never runs code from a file.
+- **Versions**: a file goes on only with the version of the simulator that saved it. When a class of `physics`, `agents`, `simulation` or `settings` changes its attributes, `STATE_VERSION` in `hive_orbit/simulation/state.py` has to increase: a test says when. So export the report too, because that one always opens.
+
+### Report
+
+"Export report", in the statistics, downloads the results of the simulation as a page that opens in any browser, without the simulator, and prints well: charts and final values, all the measures, each station, messages, events, and every parameter with what has changed. Its two links give all the numbers in CSV, one row every 50 ticks, for a spreadsheet. For the report of a saved simulation, load it and export.
 
 ## Agents
 

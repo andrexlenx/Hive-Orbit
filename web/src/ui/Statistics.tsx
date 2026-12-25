@@ -12,7 +12,7 @@ const RANGES = [0, 10_000, 2_000]; // ticks, 0 = all
 const TABLE_ROWS = 14;
 const COLOR = { ring: "#7ff6ff", miner: "#ffd36b", hauler: "#8fb4e8", metal: "#b9c8da", silicate: "#d98f52" };
 
-export const Statistics = memo(function Statistics({ init, history }: { init: Init; history: readonly StatRow[] }) {
+export const Statistics = memo(function Statistics({ init, history, onExport }: { init: Init; history: readonly StatRow[]; onExport: () => void }) {
   const { t, number } = useI18n(), s = t.stats;
   const [about, setAbout] = useState<"simulation" | "stations">("simulation");
   const [range, setRange] = useState(0);
@@ -24,6 +24,7 @@ export const Statistics = memo(function Statistics({ init, history }: { init: In
         <Choice label={t.statistics} value={about} onChange={setAbout} options={[{ value: "simulation", label: s.simulation }, { value: "stations", label: s.stations }]} />
         <Choice label={s.range} value={range} onChange={setRange} options={RANGES.map((n) => ({ value: n, label: n ? s.lastTicks(number(n)) : s.allTicks }))} />
         <Choice label={s.view} value={view} onChange={setView} options={[{ value: "charts", label: s.charts }, { value: "table", label: s.table }]} />
+        <button disabled={history.length < 2} onClick={onExport}>{s.export}</button>
       </header>
       {history.length < 2 ? <p className="muted">{s.empty}</p>
         : about === "simulation" ? <OfSimulation init={init} history={history} range={range} table={view === "table"} />

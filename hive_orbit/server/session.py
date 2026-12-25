@@ -15,12 +15,12 @@ from hive_orbit.agents.messages.acl import Message
 from hive_orbit.agents.ships.founder import Founder
 from hive_orbit.agents.stations.station import Station
 from hive_orbit.physics import Event, Trip
-from hive_orbit.settings import load_settings
+from hive_orbit.settings import describe, load_settings
 from hive_orbit.simulation import HiveOrbit
 
 from .setup import Setup, default_setup
 
-PROTOCOL_VERSION = 14
+PROTOCOL_VERSION = 15
 SPEEDS = (0.5, 1, 5, 20, 50)  # ticks per snapshot: below 1, some snapshots are skipped
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner",
                "state")
@@ -40,18 +40,24 @@ class InvalidCommand(ValueError):
 
 
 class Session:
-    def __init__(self, setup: Setup | None = None, fault_rate: float = 0.0) -> None:
-        self.setup = s = setup or default_setup()
+    def __init__(self, setup: Setup | None = None, fault_rate: float = 0.0, *, model: HiveOrbit | None = None,
+                 installed: dict[int, int] | None = None) -> None:
+        """A new simulation or, with a `model` that comes from a file, one that goes on."""
+        self.setup = setup or default_setup()
         self.paused = False
         self.speed: float = 1
         self._due = 0.0  # part of a tick already waited for
-        settings = load_settings(s.world, {"ships.fault_rate": fault_rate, **s.settings})
-        self.model = HiveOrbit(s.world, s.seed, s.world_scale, settings, s.stations, s.ships, s.slots, s.stock)
+        self.model = model or self._start(self.setup, fault_rate)
         self.engine = self.model.engine
-        self._installed: dict[int, int] = {}  # tick at which each collector has reached its slot
+        self.installed = installed or {}  # tick at which each collector has reached its slot
         self._ring = self.ring()  # the last one sent
         self._bodies = self._shapes()  # that the clients know
         self._sent = self._measures()  # rows of the statistics that the clients have
+
+    @staticmethod
+    def _start(s: Setup, fault_rate: float) -> HiveOrbit:
+        settings = load_settings(s.world, {"ships.fault_rate": fault_rate, **s.settings})
+        return HiveOrbit(s.world, s.seed, s.world_scale, settings, s.stations, s.ships, s.slots, s.stock)
 
     def hello(self) -> list[dict[str, Any]]:
         """What a client needs to draw the world from scratch."""
@@ -141,7 +147,7 @@ class Session:
         """Who holds each slot, as [collector, station that built it, tick of arrival or -1], and
         the arcs that the stations have agreed on, as [station, first slot, slots]."""
         builders = self.model.environment.builders
-        slots = [None if ship < 0 else [ship, builders.get(ship, -1), self._installed.get(ship, -1)]
+        slots = [None if ship < 0 else [ship, builders.get(ship, -1), self.installed.get(ship, -1)]
                  for ship in self.engine.ring.slots.tolist()] if self.engine.ring else []
         arcs = [[s.body, s.arcs.arc.first, s.arcs.arc.slots] for s in self.model.stations.values() if s.arcs.agreed]
         return {"type": "ring", "slots": slots, "arcs": arcs}
@@ -160,6 +166,21 @@ class Session:
             for i in range(first, self._measures())
         ]
         return {"type": "stats", "first": first, "rows": rows}
+
+    def report(self) -> dict[str, Any]:
+        """All that has been measured since the start, for the file with the statistics."""
+        m, ships = self.model, self.engine.ships
+        now, initial = describe(m.settings), describe(load_settings(self.setup.world))
+        return {
+            "protocol": PROTOCOL_VERSION, "tick": self.engine.tick, "setup": self.setup.to_dict(),
+            "slots": self.engine.scenario.ring.slot_count if self.engine.scenario.ring else 0,
+            "measures": m.metrics.model_vars, "stations": m.metrics.tables["stations"],
+            "messages": {str(p): n for p, n in m.network.sent.items()}, "undelivered": m.network.lost,
+            "events": dict(m.happened),
+            "news": [{"type": "event", "tick": e.tick, "kind": e.kind, "ship": e.ship, "data": e.data} for e in m.news],
+            "hulls": {e.ship: ships.hull[e.ship] for e in m.news if e.ship >= 0},
+            "parameters": [{**p, "initial": q["value"]} for p, q in zip(now, initial, strict=True)],
+        }
 
     def _measures(self) -> int:
         return len(self.model.metrics.model_vars["tick"])
@@ -218,7 +239,7 @@ class Session:
     def _follow_collectors(self, events: list[Event]) -> None:
         for e in events:
             if e.kind == "installed":
-                self._installed[e.ship] = e.tick
+                self.installed[e.ship] = e.tick
 
     def command(self, d: Any) -> list[dict[str, Any]]:
         """Run a command from the browser and return the messages for all clients."""

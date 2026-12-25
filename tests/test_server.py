@@ -1,4 +1,6 @@
+import io
 import json
+import zipfile
 
 import numpy as np
 import pytest
@@ -8,9 +10,11 @@ from hive_orbit.server.app import create_app
 from hive_orbit.server.lobby import Lobby
 from hive_orbit.server.saves import Saves
 from hive_orbit.server.session import HISTORY, SHIP_FIELDS, STATION_HISTORY, InvalidCommand, Session
+from hive_orbit.server.session_file import read_session, write_session
 from hive_orbit.server.setup import default_setup, read_setup
 from hive_orbit.settings import list_scenarios
 from hive_orbit.simulation import HiveOrbit
+from hive_orbit.simulation.metrics import REPORTERS, STATION_COLUMNS
 
 from .generate_web_orbits import TARGET, WORLDS, cases, worlds
 
@@ -293,3 +297,80 @@ def test_reference_orbits_of_the_client_are_current():
 def test_the_worlds_of_the_client_tests_are_current():
     """If this fails: python -m tests.generate_web_orbits"""
     assert json.loads(WORLDS.read_text(encoding="utf-8")) == json.loads(json.dumps(worlds()))
+
+
+def test_a_simulation_goes_on_from_its_file(lobby):
+    with TestClient(create_app(lobby)) as c, c.websocket_connect("/ws") as ws:
+        assert c.get("/session").status_code == c.get("/statistics").status_code == 400  # nothing is under way
+        ws.send_json({"command": "start", "setup": default_setup("planetary", name="Far", seed=7).to_dict()})
+        ws.send_json({"command": "speed", "value": 50})
+        while receive(ws, "snapshot")["tick"] < 200:
+            pass
+        ws.send_json({"command": "pause", "value": True})
+        answer = c.get("/session")
+        saved = lobby.session.hello()
+        assert answer.status_code == 200 and int(answer.headers["X-Tick"]) == lobby.session.engine.tick
+        ws.send_json({"command": "exit"})
+        receive(ws, "setup")
+        assert c.post("/session", content=answer.content, headers={"Content-Type": "application/zip"}).status_code == 204
+        assert receive(ws, "init")["setup"]["name"] == "Far"
+        now = receive(ws, "snapshot")
+        assert now["paused"] and now["speed"] == 50
+        loaded = lobby.session.hello()
+        assert [m for m in loaded if m["type"] != "init"] == [m for m in saved if m["type"] != "init"]
+        assert loaded[0] == saved[0]
+
+
+def test_the_ring_is_the_same_after_loading(session):
+    s, _ = session
+    loaded = read_session(write_session(s))
+    assert loaded.ring() == s.ring() and any(x and x[2] >= 0 for x in loaded.ring()["slots"])
+    assert loaded.report() == s.report() and loaded.advance() == []
+
+
+def changed_file(data, **changes):
+    """The file of a simulation with another header."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as old, zipfile.ZipFile(out, "w") as new:
+        new.writestr("session.json", json.dumps({**json.loads(old.read("session.json")), **changes}))
+        new.writestr("state", old.read("state"))
+    return out.getvalue()
+
+
+def test_files_that_are_not_simulations_change_nothing(lobby):
+    lobby.command({"command": "start", "setup": default_setup().to_dict()})
+    session, data = lobby.session, write_session(lobby.session)
+    broken = [b"", b"{}", data[:-100], changed_file(data, kind="other"), changed_file(data, speed=3),
+              changed_file(data, setup={}), changed_file(data, installed=5)]
+    for code, files in {"invalid_session": broken, "other_version": [changed_file(data, version="0")]}.items():
+        for bad in files:
+            with pytest.raises(InvalidCommand) as error:
+                lobby.load(bad)
+            assert error.value.code == code and lobby.session is session
+    assert lobby.load(changed_file(data))[0]["type"] == "init" and lobby.session is not session
+
+
+def test_other_sites_cannot_load_a_simulation(lobby):
+    lobby.command({"command": "start", "setup": default_setup().to_dict()})
+    session = lobby.session
+    with TestClient(create_app(lobby)) as c:
+        answer = c.post("/session", content=write_session(session), headers={"Content-Type": "text/plain"})
+        assert answer.status_code == 400 and answer.json()["code"] == "invalid_session" and lobby.session is session
+
+
+def test_the_report_holds_all_that_is_measured(session):
+    s, messages = session
+    r = json.loads(json.dumps(s.report(), allow_nan=False))
+    assert set(r["measures"]) == set(REPORTERS) and set(r["stations"]) == set(STATION_COLUMNS)
+    assert {len(v) for v in r["measures"].values()} == {len(s.stats(0)["rows"])}
+    events = [m["kind"] for m in messages if m["type"] == "event"]
+    assert r["events"] == {k: events.count(k) for k in set(events)}
+    assert sum(r["messages"].values()) == r["measures"]["messages"][-1] or s.engine.tick % 50
+    assert all(p["value"] == p["initial"] for p in r["parameters"])
+
+
+def test_the_report_names_what_the_simulation_measures():
+    """If this fails, the new name is missing in web/src/i18n/en.ts."""
+    text = (TARGET.parents[1] / "src" / "i18n" / "en.ts").read_text(encoding="utf-8")
+    names = text[text.index("  measures: {"):text.index("  /** The kinds of events, in the plural. */")]
+    assert [k for k in REPORTERS if k != "tick" and f" {k}: " not in names] == []
