@@ -35,7 +35,9 @@ To work on the interface, keep `python -m hive_orbit.server` running and start `
 | `web/` | map in PixiJS, pages and panels in React |
 | `web/src/i18n/` | texts of the interface |
 | `web/src/art/` | drawings of ships, stations and celestial bodies, in SVG |
+| `web/src/sound/` | music and sound effects, in MP3 |
 | `art/` | scripts that make the drawings, and [how to animate them](art/README.md) |
+| `sound/` | scripts that make [music and sounds](sound/README.md) |
 | `tests/` | tests of the simulator and the drawings |
 
 Inside `hive_orbit/`:
@@ -80,7 +82,7 @@ The setup page comes first. It chooses the world, the initial fleet and resource
 - **Ships**: each station has room for 40 at the start.
 - **Slots**: from 12 to as many as stand side by side, which depends on the world scale: 120 at 1× in `base`, 960 at 8×.
 
-Then the simulation has three views. The server runs one simulation at a time: all the browsers see the same one, and "Exit", under the gear, ends it. "Animations", there too, turns the animations of the drawings on and off: the choice stays in the browser and does not touch the simulation.
+Then the simulation has three views. The server runs one simulation at a time: all the browsers see the same one, and "Exit", under the gear, ends it. "Animations", there too, turns the animations of the drawings on and off: the choice stays in the browser and does not touch the simulation. So do "Sound" and the volumes of music and effects.
 
 | View | What it shows |
 | --- | --- |
@@ -295,6 +297,17 @@ engine.power(), engine.harvested           # energy per tick, energy gathered so
 - A miner puts out its legs to land on an asteroid and its drill once it is there, and a collector opens its wings in its slot. What else moves, such as engine flames, is listed in `web/src/motion.ts`.
 - A founder and the place of a new station have no drawing yet, only an icon.
 - From afar the Dyson ring is a line, bright where the collectors are.
+
+## Sounds
+
+Browsers allow sound only after a click or a key, so a page opened on a simulation under way is silent until then.
+
+- **Music**: one piece in six layers that play in step. At first there is only the calm one. The others come in while the ring fills, and the last ones once it is almost complete.
+- **Effects**: what happens in the view is heard, louder from nearby and from its own side. From afar only the main news are left, such as a crash or a new station, and faint messages.
+- **Crowds**: engines, drills and yards have one voice for each kind, louder with more of them. The same effect waits a little before it plays again, and longer above 5×.
+- **Silence**: ships and stations are silent in pause, and the music gets softer. Everything stops in a hidden tab.
+
+`web/src/sounds.ts` lists the sounds, `web/src/soundscape.ts` decides what is heard, `web/src/player.ts` plays it.
 
 ## Adding a planet or a moon
 

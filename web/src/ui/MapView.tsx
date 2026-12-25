@@ -2,8 +2,10 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/index.ts";
+import type { Player } from "../player.ts";
 import type { RingState } from "../protocol.ts";
 import { Scene } from "../scene.ts";
+import type { Soundscape } from "../soundscape.ts";
 import type { Frame, Selection, World } from "../world.ts";
 import { Cards, same, type Thing } from "./Cards.tsx";
 import { Fleet } from "./Fleet.tsx";
@@ -11,8 +13,8 @@ import { Messages } from "./Messages.tsx";
 
 const PANELS_MS = 150; // panels do not need 60 Hz
 
-export const MapView = memo(function MapView({ world, ring, visible, animations }: {
-  world: World; ring: RingState | null; visible: boolean; animations: boolean;
+export const MapView = memo(function MapView({ world, sound, player, ring, visible, animations }: {
+  world: World; sound: Soundscape; player: Player; ring: RingState | null; visible: boolean; animations: boolean;
 }) {
   const { bodyName } = useI18n();
   const host = useRef<HTMLDivElement>(null);
@@ -26,7 +28,7 @@ export const MapView = memo(function MapView({ world, ring, visible, animations 
 
   useEffect(() => {
     let alive = true, last = 0, created: Scene | null = null;
-    void Scene.create(host.current!, setSelection, (f) => {
+    void Scene.create(host.current!, (s) => { if (s) player.play("select"); setSelection(s); }, (f) => {
       const now = performance.now();
       if (now - last < PANELS_MS) return;
       last = now;
@@ -37,14 +39,14 @@ export const MapView = memo(function MapView({ world, ring, visible, animations 
     }).then((s) => {
       if (!alive) { s.destroy(); return; }
       created = s;
-      s.load(world);
+      s.load(world, sound);
       setScene(s);
     });
     return () => {
       alive = false;
       created?.destroy();
     };
-  }, [world]);
+  }, [world, sound, player]);
 
   useEffect(() => { scene?.setLabels(bodyName); }, [scene, bodyName]);
   useEffect(() => { scene?.setRunning(visible); }, [scene, visible]);
