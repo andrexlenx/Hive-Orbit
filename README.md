@@ -318,7 +318,7 @@ engine.power(), engine.harvested           # energy per tick, energy gathered so
 
 - Drawings keep the proportions of the engine: a Hauler fits the terminal where it docks.
 - Planets and asteroids are lit from the side of the star.
-- Planets take the drawing with their name, moons share the one of the Moon. A planet without a drawing keeps its icon.
+- Planets take the drawing with their name, and so do the Moon, Io, Europa, Ganymede and Callisto. Any other moon looks like the Moon, and any other planet keeps its icon.
 - A miner puts out its legs to land on an asteroid and its drill once it is there, and a collector opens its wings in its slot. What else moves, such as engine flames, is listed in `web/src/motion.ts`.
 - A founder and the place of a new station have no drawing yet, only an icon.
 - From afar the Dyson ring is a line, bright where the collectors are.

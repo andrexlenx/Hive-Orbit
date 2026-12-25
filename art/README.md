@@ -1,15 +1,15 @@
 # Drawings
 
-The 24 Orbit illustrations, cut into named parts so that each part can be animated on its own. The SVG files are in `web/src/art/`; the scripts that draw them are here. Change a script, not an SVG.
+The 28 Orbit illustrations, cut into named parts so that each part can be animated on its own. The SVG files are in `web/src/art/`; the scripts that draw them are here. Change a script, not an SVG.
 
 ```sh
 pip install -e ".[art]"
 python art/make_all.py        # or one of them: python art/make_hauler.py
 ```
 
-At rest, every drawing looks the same as the original, pixel for pixel. There are two exceptions: the legs of the `Miner` come out from under the hull, not from on top of it, and the ships have attitude thrusters. The `Founder` and the levels 2 and 3 of the station, `MegaStation2` and `MegaStation3`, are new: they have no original.
+At rest, every drawing looks the same as the original, pixel for pixel. There are two exceptions: the legs of the `Miner` come out from under the hull, not from on top of it, and the ships have attitude thrusters. The `Founder` and the levels 2 and 3 of the station, `MegaStation2` and `MegaStation3`, are new: they have no original. So are the four large moons of Jupiter: `Io`, `Europa`, `Ganymede` and `Callisto`.
 
-`orbit_modules.py` holds the modules that the three levels share.
+`orbit_modules.py` holds the modules that the three levels share, `orbit_moons.py` what the moons of Jupiter share: craters, rays and long lines on the sphere. Their main features are where they are on the real moons, in a simpler shape.
 
 `make_outlines.py` measures the outline of the three asteroids of the map and writes it for the engine, so that ships land where the rock is drawn. `make_all.py` runs it at the end; after `make_asteroid.py` alone, run it yourself.
 
@@ -56,7 +56,8 @@ These follow the engine. The rest is only for the eyes and runs in the browser: 
 | `Shipyard`, `MegaStation` | `robot-N-arm`, `robot-N-forearm`, `robot-N-torch`, `crane-*`, `bay-lights-*`, `departure-lane`, `core-ring`, `core-glow`, `radiator-*-glow`, `rack-*container-*` |
 | `MegaStation` | `crucible-*`, `ingot-*`, `battery-*-charge`, `comms-dish`, `fabricator-*-glow`, `corridor-lights-*`, `node-lights-*`, `crew-windows-*` |
 | `MegaStation2`, `MegaStation3` | the same as the `MegaStation`, with the place at the end of the name: `robot-1-arm-left`, `furnace-ring-right`. `MegaStation3` also has `habitat-ring` |
-| Planets and Moon | `lighting` (turn it to face the star; at rest the light comes from the upper left), `clouds`, `surface`, `glow` |
+| Planets and moons | `lighting` (turn it to face the star; at rest the light comes from the upper left), `clouds`, `surface`, `glow` |
+| `Io` | `lava` (it shines on the night side too), `plume-north` and `plume-south` (behind the edge of the disk) |
 | `Sun` | `corona`, `granulation`, `fine-granulation`, `prominence`, `sunspots`, `glow` |
 | Asteroids | `asteroid` (turn it to tumble; its shading turns with it) |
 
