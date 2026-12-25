@@ -8,6 +8,7 @@ import type { Command } from "../protocol.ts";
 import type { SoundSettings } from "../settings.ts";
 import { Choice, FileButton, LanguageMenu, Switch, useDismiss } from "./controls.tsx";
 import { GearIcon } from "./icons.tsx";
+import { LossDialog } from "./LossDialog.tsx";
 
 export type View = "map" | "statistics" | "ring";
 const VIEWS: View[] = ["map", "statistics", "ring"];
@@ -19,6 +20,8 @@ export function TopBar({ name, view, tick, paused, speed, speeds, animations, so
 }) {
   const { t, number, percent } = useI18n();
   const [menu, setMenu] = useState(false), gear = useRef<HTMLDivElement>(null);
+  /** What would end the simulation, until the person confirms: the exit, or a file to load. */
+  const [ending, setEnding] = useState<"exit" | File | null>(null);
   useDismiss(menu, gear, () => setMenu(false));
   return (
     <header className="bar">
@@ -52,12 +55,16 @@ export function TopBar({ name, view, tick, paused, speed, speeds, animations, so
               ))}
               <hr />
               <button className="quiet" onClick={() => { onSave(); setMenu(false); }}>{t.saveSimulation}</button>
-              <FileButton className="quiet" accept={SESSION_FILE} onFile={(f) => { onLoad(f); setMenu(false); }}>{t.loadSimulation}</FileButton>
-              <button className="quiet" data-sound="none" onClick={() => send({ command: "exit" })}>{t.exit}</button>
+              <FileButton className="quiet" accept={SESSION_FILE} onFile={(f) => { setEnding(f); setMenu(false); }}>{t.loadSimulation}</FileButton>
+              <button className="quiet" onClick={() => { setEnding("exit"); setMenu(false); }}>{t.exit}</button>
             </div>
           )}
         </div>
       </div>
+      {ending && (
+        <LossDialog title={ending === "exit" ? t.exitTitle : t.loadTitle(ending.name)} action={ending === "exit" ? t.exit : t.loadConfirm} silent={ending === "exit"} onCancel={() => setEnding(null)}
+          onConfirm={() => { setEnding(null); if (ending === "exit") send({ command: "exit" }); else onLoad(ending); }} />
+      )}
     </header>
   );
 }

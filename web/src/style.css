@@ -219,6 +219,11 @@ li:has(.delete) .scenario span { padding-right: 24px; }
   position: absolute; z-index: 5; top: 76px; left: 50%; translate: -50% 0; max-width: min(420px, calc(100vw - 24px));
   display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; min-height: 44px; color: var(--warning);
 }
+.loss { width: min(380px, calc(100vw - 24px)); padding: 20px; color: var(--ink); pointer-events: auto; }
+.loss::backdrop { background: #02040bb3; }
+.loss h2 { overflow-wrap: anywhere; }
+.loss p { margin: 8px 0 20px; color: var(--ink-soft); }
+.loss > div { display: flex; justify-content: end; gap: 8px; }
 
 /* map */
 .map, .scene { position: fixed; inset: 0; overflow: hidden; }

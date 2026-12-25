@@ -89,7 +89,7 @@ The setup page comes first. A scenario starts from a world, and four tabs hold w
 - **Ships**: each station has room for 40 at the start.
 - **Slots**: from 12 to as many as stand side by side, which depends on the world scale: 120 at 1× in `base`, 960 at 8×.
 
-Then the simulation has three views. The server runs one simulation at a time: all the browsers see the same one, and "Exit", under the gear, ends it. "Animations", there too, turns the animations of the drawings on and off: the choice stays in the browser and does not touch the simulation. So do "Sound" and the volumes of music and effects.
+Then the simulation has three views. The server runs one simulation at a time: all the browsers see the same one, and "Exit", under the gear, ends it after a confirmation. "Animations", there too, turns the animations of the drawings on and off: the choice stays in the browser and does not touch the simulation. So do "Sound" and the volumes of music and effects.
 
 | View | What it shows |
 | --- | --- |
@@ -99,7 +99,7 @@ Then the simulation has three views. The server runs one simulation at a time: a
 
 ### Saving a simulation
 
-"Save simulation", under the gear, downloads a `.hive` file with the simulation as it is at that tick. "Load simulation", there and on the setup page, goes on from that file, in pause. The simulation then does exactly what it would have done without stopping, faults and random choices included. The one that was under way is lost, unless it has been saved too.
+"Save simulation", under the gear, downloads a `.hive` file with the simulation as it is at that tick. "Load simulation", there and on the setup page, goes on from that file, in pause. The simulation then does exactly what it would have done without stopping, faults and random choices included. The one that was under way is lost, unless it has been saved too: the page asks for a confirmation first.
 
 - **What it holds**: everything, from the ships on their way to the messages not yet delivered and the statistics since the start. The panel of the messages starts empty, as it does when the page is opened again.
 - **From other people**: the server only accepts the classes that a simulation is made of, and never runs code from a file.
