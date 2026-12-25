@@ -1,6 +1,6 @@
 // Small controls that more than one page uses.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { locales, saveLocale, useI18n } from "../i18n/index.ts";
 import type { Range } from "../parameters.ts";
 import { clamp } from "../setup.ts";
@@ -38,6 +38,20 @@ export function NumberField({ id, label, value, range, whole = true, factor = 1,
 
 export function Switch({ id, checked, onChange }: { id?: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return <input id={id} type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />;
+}
+
+/** A button that asks for a file. */
+export function FileButton({ accept, className, disabled, onFile, children }: {
+  accept: string; className?: string; disabled?: boolean; onFile: (file: File) => void; children: ReactNode;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const choose = (files: FileList | null) => { if (files?.[0]) onFile(files[0]); };
+  return (
+    <>
+      <button className={className} disabled={disabled} onClick={() => input.current?.click()}>{children}</button>
+      <input ref={input} type="file" accept={accept} hidden onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
+    </>
+  );
 }
 
 /** Appears by itself once there are two languages. */

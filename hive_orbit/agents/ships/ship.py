@@ -70,7 +70,7 @@ class ShipAgent(FipaAgent):
         self.waiting: dict[int, tuple[float, int]] = {}  # cargo at each asteroid, and the tick of the news
         self.dock_request: Message | None = None
         self.terminal = -1
-        self.rescue = Initiator(self, "rescue", lambda o: (o.cargo, o.arrival))
+        self.rescue = Initiator(self, "rescue", "cargo", "arrival")
         self.next_call = 0  # tick of the next call for help
         self.call_gap = self.behaviour.contracts.rescue_interval
 

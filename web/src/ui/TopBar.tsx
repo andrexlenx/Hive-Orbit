@@ -3,17 +3,19 @@
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n/index.ts";
 import logo from "../logo.svg";
+import { SESSION_FILE } from "../files.ts";
 import type { Command } from "../protocol.ts";
 import type { SoundSettings } from "../settings.ts";
-import { Choice, LanguageMenu, Switch, useDismiss } from "./controls.tsx";
+import { Choice, FileButton, LanguageMenu, Switch, useDismiss } from "./controls.tsx";
 import { GearIcon } from "./icons.tsx";
 
 export type View = "map" | "statistics" | "ring";
 const VIEWS: View[] = ["map", "statistics", "ring"];
 
-export function TopBar({ name, view, tick, paused, speed, speeds, animations, sound, onView, onAnimations, onSound, send, onLanguage }: {
+export function TopBar({ name, view, tick, paused, speed, speeds, animations, sound, onView, onAnimations, onSound, send, onLanguage, onSave, onLoad }: {
   name: string; view: View; tick: number; paused: boolean; speed: number; speeds: number[];
   animations: boolean; onAnimations: (on: boolean) => void; sound: SoundSettings; onSound: (s: SoundSettings) => void; onView: (v: View) => void; send: (c: Command) => void; onLanguage: (locale: string) => void;
+  onSave: () => void; onLoad: (file: File) => void;
 }) {
   const { t, number, percent } = useI18n();
   const [menu, setMenu] = useState(false), gear = useRef<HTMLDivElement>(null);
@@ -48,6 +50,9 @@ export function TopBar({ name, view, tick, paused, speed, speeds, animations, so
                   <input type="range" min="0" max="100" step="5" disabled={!sound.on} value={sound[k]} onChange={(e) => onSound({ ...sound, [k]: Number(e.target.value) })} />
                 </label>
               ))}
+              <hr />
+              <button className="quiet" onClick={() => { onSave(); setMenu(false); }}>{t.saveSimulation}</button>
+              <FileButton className="quiet" accept={SESSION_FILE} onFile={(f) => { onLoad(f); setMenu(false); }}>{t.loadSimulation}</FileButton>
               <button className="quiet" data-sound="none" onClick={() => send({ command: "exit" })}>{t.exit}</button>
             </div>
           )}

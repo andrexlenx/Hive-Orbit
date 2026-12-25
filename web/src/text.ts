@@ -7,13 +7,19 @@ import type { DrawnShip, Selection } from "./world.ts";
 /** Kept as data, so that it changes language with the rest of the interface. */
 export type Notice = WorldEvent | ServerError | { type: "protocol_mismatch" };
 
-export function noticeText(n: Notice, init: Init | null, { t, number, bodyName, shipName }: I18n): string {
+export function noticeText(n: Notice, init: Init | null, i18n: I18n): string {
+  const { t } = i18n;
   if (n.type === "protocol_mismatch") return t.protocolMismatch;
   if (n.type === "error") return t.errors[n.code];
-  const tick = number(n.tick), ship = shipName(init?.ships[n.ship]?.hull ?? "", n.ship);
+  return eventText(n, (ship) => init?.ships[ship]?.hull ?? "", i18n);
+}
+
+/** Empty for the events that are routine. */
+export function eventText(n: WorldEvent, hullOf: (ship: number) => string, { t, number, bodyName, shipName }: I18n): string {
+  const tick = number(n.tick), name = (ship: number) => shipName(hullOf(ship), ship), ship = name(n.ship);
   switch (n.kind) {
     case "impact": return t.events.impact(tick, ship, bodyName(n.data.body));
-    case "exchange": return t.events.exchange(tick, ship, shipName(init?.ships[n.data.other]?.hull ?? "", n.data.other));
+    case "exchange": return t.events.exchange(tick, ship, name(n.data.other));
     case "founded": return t.events.founded(tick, bodyName(n.data.body));
     case "upgraded": return t.events.upgraded(tick, bodyName(n.data.body), number(n.data.level));
     case "left_world": case "derelict": return t.events[n.kind](tick, ship);

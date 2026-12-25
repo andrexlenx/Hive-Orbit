@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Connection } from "./connection.ts";
+import { Refused, atTick, download, loadSimulation, readReport, saveSimulation } from "./files.ts";
 import { I18nContext, createI18n, initialLocale } from "./i18n/index.ts";
 import { Player } from "./player.ts";
 import {
@@ -11,6 +12,7 @@ import { noticeText, type Notice } from "./text.ts";
 import { clickSound } from "./ui/clicks.ts";
 import { CrossIcon } from "./ui/icons.tsx";
 import { MapView } from "./ui/MapView.tsx";
+import { reportPage } from "./ui/Report.tsx";
 import { RingPage } from "./ui/RingPage.tsx";
 import { SetupPage } from "./ui/setup/SetupPage.tsx";
 import { Statistics } from "./ui/Statistics.tsx";
@@ -140,6 +142,20 @@ export function App() {
     if (c.command === "start") setStarting(true);
     connection.current?.send(c);
   }, []);
+  /** Work on a file: if it goes wrong, the person has to know why. */
+  const attempt = useCallback((work: () => Promise<void>) => {
+    setNotice(null);
+    work().catch((problem: unknown) => {
+      setStarting(false);
+      if (!(problem instanceof Refused)) throw problem;
+      setNotice({ type: "error", code: problem.code });
+    });
+  }, []);
+  const load = useCallback((file: File) => attempt(() => { setStarting(true); return loadSimulation(file); }), [attempt]);
+  const exportReport = useCallback(() => attempt(async () => {
+    const report = await readReport();
+    download(reportPage(report, i18n), "text/html", atTick(i18n.setupName(report.setup), report.tick, "html"));
+  }), [attempt, i18n]);
   const problem = !connected ? i18n.t.waitingForServer : notice && noticeText(notice, init, i18n);
 
   return (
@@ -147,7 +163,8 @@ export function App() {
       {world && init && soundscape ? (
         <div className="simulator">
           <TopBar name={i18n.setupName(init.setup)} view={view} {...now} speeds={init.speeds} onView={setView} send={send} onLanguage={setLocale}
-            animations={animations} onAnimations={(on) => { saveAnimations(on); setAnimations(on); }} sound={sound} onSound={(s) => { saveSound(s); setSound(s); }} />
+            animations={animations} onAnimations={(on) => { saveAnimations(on); setAnimations(on); }} sound={sound} onSound={(s) => { saveSound(s); setSound(s); }}
+            onSave={() => attempt(() => saveSimulation(i18n.setupName(init.setup)))} onLoad={load} />
           {problem && (
             <div className="card toast" role="status">
               <span>{problem}</span>
@@ -155,10 +172,10 @@ export function App() {
             </div>
           )}
           <MapView world={world} sound={soundscape} player={player} ring={ring} visible={view === "map"} animations={animations} />
-          {view === "statistics" && <Statistics init={init} history={history} />}
+          {view === "statistics" && <Statistics init={init} history={history} onExport={exportReport} />}
           {view === "ring" && ring && <RingPage init={init} ring={ring} power={now.power} />}
         </div>
-      ) : page ? <SetupPage page={page} starting={starting} notice={problem} send={send} onLanguage={setLocale} />
+      ) : page ? <SetupPage page={page} starting={starting} notice={problem} send={send} onLanguage={setLocale} onLoad={load} />
         : <p className="waiting">{problem ?? i18n.t.waitingForServer}</p>}
     </I18nContext>
   );

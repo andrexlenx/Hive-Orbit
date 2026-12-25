@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from .acl import Message, Performative, Protocol
@@ -16,10 +15,10 @@ class Initiator:
     """One call at a time: it waits for proposals until a deadline, accepts the best one and
     then waits for the work to be done, but not forever."""
 
-    def __init__(self, agent: FipaAgent, name: str, cost: Callable[[Offer], Any]) -> None:
+    def __init__(self, agent: FipaAgent, name: str, *cost: str) -> None:
         self.agent = agent
         self.name = name  # in the metrics
-        self.cost = cost  # the lowest wins
+        self.cost = cost  # what to compare in the offers, the first one first: the lowest wins
         self.action: PickUp | Rescue | None = None
         self.conversation = ""
         self.deadline = 0  # for the proposals, then for the contract
@@ -73,7 +72,7 @@ class Initiator:
             self._count("unanswered")
             self.close()
         else:
-            best, offer = min(self.proposals, key=lambda p: self.cost(p[1]))
+            best, offer = min(self.proposals, key=lambda p: [getattr(p[1], name) for name in self.cost])
             for m, _ in self.proposals:
                 if m is not best:
                     a.reply(m, Performative.REJECT_PROPOSAL, Because(Reason.OUTBID))

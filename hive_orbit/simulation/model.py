@@ -25,6 +25,7 @@ from .environment import Environment
 from .metrics import collector_of_metrics, measure_station
 
 METRICS_INTERVAL = 50
+NEWS = ("founded", "upgraded", "derelict", "impact", "left_world")  # events that the statistics list one by one
 
 
 class HiveOrbit(mesa.Model):
@@ -55,6 +56,8 @@ class HiveOrbit(mesa.Model):
             self.add_ship(ship)
         self.delivered: list[Message] = []  # messages that arrived in the last tick
         self.events: list[Event] = []  # of the last tick, from the engine
+        self.happened: Counter[str] = Counter()  # events of each kind so far, for the metrics
+        self.news: list[Event] = []  # those worth telling, so far
         self.metrics = collector_of_metrics()
         self._measure()
 
@@ -107,6 +110,8 @@ class HiveOrbit(mesa.Model):
                 self.stations[e.data["body"]].events.append(e)
             if e.ship in self.ships and self.engine.ships.status[e.ship] == ShipStatus.LOST:
                 self.ships.pop(e.ship).remove()
+        self.happened.update(e.kind for e in self.events)
+        self.news += [e for e in self.events if e.kind in NEWS]
         self.environment.collect(self.engine.power())
         if self.engine.tick % METRICS_INTERVAL == 0:
             self._measure()

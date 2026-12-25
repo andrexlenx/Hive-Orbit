@@ -1,6 +1,6 @@
 // Messages exchanged with hive_orbit/server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 14;
+export const PROTOCOL_VERSION = 15;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -162,7 +162,8 @@ export type WorldEvent = { type: "event"; tick: number; ship: number } & (
 );
 export type ErrorCode =
   | "invalid_command" | "unknown_scenario" | "invalid_name" | "invalid_seed" | "invalid_world_scale" | "invalid_stations"
-  | "invalid_ships" | "invalid_stock" | "invalid_slots";
+  | "invalid_ships" | "invalid_stock" | "invalid_slots" | "invalid_settings"
+  | "invalid_session" | "other_version" | "no_answer"; // the last one comes from the browser itself
 export interface ServerError { type: "error"; code: ErrorCode }
 /** A ship built after `init`. */
 export type NewShip = { type: "ship" } & ShipInfo;
@@ -170,6 +171,18 @@ export type NewShip = { type: "ship" } & ShipInfo;
 export interface NewBody { type: "body"; id: number; body: Body }
 export type Message =
   | SetupPage | Saves | Init | RingState | Stats | NewShip | NewBody | Snapshot | Route | WorldEvent | Sent | Beacon | ServerError;
+
+/** What GET /statistics gives: all that has been measured. Each list has one value for each measure, every 50 ticks.
+ * `measures` are the REPORTERS of hive_orbit/simulation/metrics.py, `stations` its STATION_COLUMNS. */
+export interface Report {
+  protocol: number; tick: number; setup: Setup; slots: number;
+  measures: Record<string, number[]> & { tick: number[] };
+  stations: Record<string, (number | string)[]>; // one row for each station and measure
+  messages: Partial<Record<Performative, number>>; undelivered: number; // sent so far, and those that found nobody in range
+  events: Record<string, number>; // how many of each kind so far
+  news: WorldEvent[]; hulls: Record<string, string>; // the hulls of the ships that they are about
+  parameters: (Parameter & { initial: Setting })[]; // initial: in the world, before the changes of the setup
+}
 
 export type Command =
   | { command: "pause"; value: boolean }

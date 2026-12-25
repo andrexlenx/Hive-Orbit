@@ -94,6 +94,6 @@ export function writeSetup(s: Setup): string {
   return JSON.stringify(s, null, 2) + "\n";
 }
 
-export function fileName(name: string): string {
-  return `${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "scenario"}.json`;
+export function fileName(name: string, extension = "json"): string {
+  return `${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "scenario"}.${extension}`;
 }

@@ -2,7 +2,7 @@
 
 import type { StatRow } from "./protocol.ts";
 
-const QUEUE_ROWS = 4; // the length of the queue is a mean over these: 200 ticks
+export const QUEUE_ROWS = 4; // the length of the queue is a mean over these: 200 ticks
 const POINTS = 600; // of a line: more would not show
 
 /** The rows of the last `ticks` ticks, or all of them if it is 0. */

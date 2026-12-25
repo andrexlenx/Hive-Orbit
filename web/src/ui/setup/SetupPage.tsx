@@ -1,12 +1,13 @@
 // The page before the simulation: its initial parameters, and the scenarios that hold them.
 
-import { useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import { useI18n } from "../../i18n/index.ts";
+import { SESSION_FILE, download } from "../../files.ts";
 import logo from "../../logo.svg";
 import type { Command, Setup, SetupPage as Page } from "../../protocol.ts";
 import { TABS, changeSettings, type Tab } from "../../parameters.ts";
 import { LONGEST_NAME, changesOf, fileName, fit, readSetup, sameSetup, writeSetup } from "../../setup.ts";
-import { LanguageMenu } from "../controls.tsx";
+import { FileButton, LanguageMenu } from "../controls.tsx";
 import { CrossIcon } from "../icons.tsx";
 import { Advanced } from "./Advanced.tsx";
 import { Asteroids } from "./Asteroids.tsx";
@@ -17,8 +18,8 @@ import { Stations } from "./Stations.tsx";
 
 const PAGES: Record<Tab, ComponentType<{ edit: Editor }>> = { general: General, stations: Stations, asteroids: Asteroids, advanced: Advanced };
 
-export function SetupPage({ page, starting, notice, send, onLanguage }: {
-  page: Page; starting: boolean; notice: ReactNode; send: (c: Command) => void; onLanguage: (locale: string) => void;
+export function SetupPage({ page, starting, notice, send, onLanguage, onLoad }: {
+  page: Page; starting: boolean; notice: ReactNode; send: (c: Command) => void; onLanguage: (locale: string) => void; onLoad: (file: File) => void;
 }) {
   const { t, number, setupName } = useI18n();
   const s = t.setup;
@@ -27,7 +28,6 @@ export function SetupPage({ page, starting, notice, send, onLanguage }: {
   const [origin, setOrigin] = useState(() => (page.saves.some((x) => sameSetup(x.setup, page.setup)) ? `save ${page.setup.name}` : page.setup.world));
   const [deleting, setDeleting] = useState<string | null>(null);
   const [badFile, setBadFile] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
   const world = page.worlds.find((w) => w.defaults.world === setup.world)!;
   const [tab, setTab] = useState<Tab>("general");
   const edit: Editor = {
@@ -45,15 +45,10 @@ export function SetupPage({ page, starting, notice, send, onLanguage }: {
   const saved = page.saves.find((x) => x.setup.name === named.name);
   const upToDate = !!saved && sameSetup(saved.setup, named);
 
-  const load = async (f: File | undefined) => {
-    const read = f && readSetup(await f.text(), page.worlds);
+  const load = async (f: File) => {
+    const read = readSetup(await f.text(), page.worlds);
     if (read) open(read, "file");
-    else setBadFile(!!f);
-  };
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([writeSetup(named)], { type: "application/json" }));
-    Object.assign(document.createElement("a"), { href: url, download: fileName(named.name) }).click();
-    URL.revokeObjectURL(url);
+    else setBadFile(true);
   };
 
   return (
@@ -91,9 +86,8 @@ export function SetupPage({ page, starting, notice, send, onLanguage }: {
           </ul>
           <div className="load">
             {badFile && <p className="warning" role="alert">{s.notAScenario}</p>}
-            <button onClick={() => file.current?.click()}>{s.load}</button>
-            <input ref={file} type="file" accept=".json,application/json" hidden
-              onChange={(e) => { void load(e.target.files?.[0]); e.target.value = ""; }} />
+            <FileButton accept=".json,application/json" onFile={(f) => void load(f)}>{s.load}</FileButton>
+            <FileButton accept={SESSION_FILE} disabled={starting} onFile={onLoad}>{t.loadSimulation}</FileButton>
           </div>
         </section>
         <section className="card parameters">
@@ -114,7 +108,7 @@ export function SetupPage({ page, starting, notice, send, onLanguage }: {
         <button disabled={upToDate} onClick={() => { send({ command: "save", setup: named }); setOrigin(`save ${named.name}`); }}>
           {upToDate ? s.saved : saved ? s.replace : s.save}
         </button>
-        <button onClick={download}>{s.export}</button>
+        <button onClick={() => download(writeSetup(named), "application/json", fileName(named.name))}>{s.export}</button>
         <div className="changes">
           <span>{count ? s.changes(number(count), count === 1, worldName) : s.noChanges(worldName)}</span>
           {count > 0 && <button className="quiet" onClick={() => setSetup({ ...world.defaults, name: setup.name })}>{s.resetAll}</button>}
