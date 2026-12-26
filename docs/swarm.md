@@ -522,43 +522,38 @@ No ship is indispensable. A contract that is not honoured expires, a terminal th
 
 ### How much cooperation counts
 
-Contract Net is decisive: without it, after 20,000 ticks there are 31 collectors instead of 49. The news about the sites, that is beacons and reports, does not make the ring faster at present.
+Both forms of cooperation make the ring faster. Contract Net counts most: without it there are 31 collectors instead of 49 after 20,000 ticks. The news about the sites, that is beacons and reports, completes the ring 2,200 ticks earlier.
 
-| `base`, mean of 8 seeds | Collectors at 20,000 ticks | Ore delivered | Half of the ring (tick) | Complete ring (tick) |
-| --- | --- | --- | --- | --- |
-| All the mechanisms | 49 | 278 | 22,300 | 32,100 |
-| Without beacons and reports | 57 | 297 | 20,600 | 32,400 |
-| Without Contract Net for the transport | 31 | 178 | not measured | not measured |
-| Without either | 27 | 162 | not measured | not measured |
+All these runs use `base` with one initial station and the default parameters, at commit `f9bee97`. `planetary` has not been tested.
 
-- **Contract Net**: with the same seed, taking it away costs 18 collectors on average, and the result is worse with all 8 seeds.
-- **Beacons and reports**: without them, half of the ring is ready 1,700 ticks earlier on average, and with 7 seeds out of 8. At the end the difference is about 200 ticks, well within what changes from one seed to another.
+#### Contract Net
 
-These runs, seeds 1 to 8, use one initial station and the default parameters, at commit `f9bee97`. To repeat them:
+| Mean of 8 seeds, after 20,000 ticks | Collectors | Ore delivered |
+| --- | --- | --- |
+| All the mechanisms | 49 | 278 |
+| Without Contract Net for the transport | 31 | 178 |
+
+With the same seed, the result is worse without it with all 8 seeds. To repeat the runs:
 
 ```sh
 python -m hive_orbit.simulation --seeds 1-8 --ticks 20000
 python -m hive_orbit.simulation --seeds 1-8 --ticks 20000 --set behaviour.contracts.transport=false
-python -m hive_orbit.simulation --seeds 1-8 --ticks 20000 --set behaviour.news.beacons=false --set behaviour.news.reports=false
 ```
 
-#### Why the news does not help more
+#### News about the sites
 
-It helps the Miners and harms the Haulers, and the two effects almost cancel out. This shows when only one kind of ship follows the news about the sites, and the other ignores it (Haulers still pass it on). These runs changed the code of the agents, so no parameter repeats them:
-
-| Who follows the news | Half of the ring (tick) | Complete ring (tick) |
+| Who follows the news, mean of 48 seeds | Half of the ring (tick) | Complete ring (tick) |
 | --- | --- | --- |
-| Nobody | 20,600 | 32,400 |
-| Everybody, as in the code | 22,300 | 32,100 |
-| Only the Haulers | 23,300 | 37,000 |
-| Only the Miners | 21,000 | 30,100 |
+| Nobody | 21,800 | 34,900 |
+| Everybody, as in the code | 22,400 | 32,700 |
+| Only the Miners | 21,800 | 31,500 |
 
-- **Haulers crowd together.** They all go where a beacon says that cargo waits, and nothing tells them that others are on their way. In the first 16,000 ticks, there is already another Hauler on the asteroid in 57% of their arrivals, and in 29% without the news. In 20,000 ticks, the calls for transport with no Hauler in range are 20% more.
-- **With the news for Haulers only**, the ring is complete later than with no news at all, with all 8 seeds.
-- **With the news for Miners only**, it is complete earlier than with the present rules with 7 seeds out of 8, but earlier than with no news with only 5, so that advantage is not certain.
-- **Upgrades make the news less useful.** Where all the stations stay at level 1 and found no others, the news completes the ring 7,200 ticks earlier, with all 8 seeds. The most likely reason is that better furnaces need less ore, so the ring is complete before the rich deposits run out, which is when the news helps most.
+- **The news helps in the end.** With the same seed, the ring is complete 2,200 ± 1,260 ticks earlier (95% interval), with 34 seeds out of 48. At half of the ring there is no difference that these runs can prove. The effect is small beside what changes from one seed to another: 8 seeds are not enough to see it.
+- **It helps the Miners, but makes the Haulers crowd together.** They all go where a beacon says that cargo waits, and nothing tells them that others are on their way. When a Hauler arrives, there is already another one on the asteroid 59% of the times, and 33% without the news. The calls for transport with no Hauler in range are 7% more.
+- **So it would help more if only the Miners followed it**: the ring would be complete another 1,200 ± 580 ticks earlier, with 34 seeds out of 48. With only the Haulers it is later than with no news at all, by 4,600 ticks on average and with all of the 8 seeds tried.
+- **Upgrades make it less useful.** Where all the stations stay at level 1 and found no others, the news completes the ring 7,200 ticks earlier, with all of the 8 seeds tried. The most likely reason is that better furnaces need less ore, so the ring is complete before the rich deposits run out, which is when the news helps most.
 
-All this is about `base` with one initial station. `planetary` has not been tested.
+`--set behaviour.news.beacons=false --set behaviour.news.reports=false` takes the news away. No parameter gives it to one kind of ship only: for those runs the code of the agents was changed.
 
 ## Limits of the model
 
