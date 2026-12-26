@@ -1,5 +1,5 @@
-"""Hauler: it waits where it expects cargo, answers the calls of the miners and helps the ships
-without energy. On its way it brings the news of the stations to the belt."""
+"""Hauler: it waits where it expects cargo and no other hauler, answers the calls of the miners and
+helps the ships without energy. On its way it brings the news of the stations to the belt."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from hive_orbit.simulation.model import HiveOrbit
 
 USUAL_COST = 1.1  # energy for a unit of cargo, before the hauler has its own figures
+FAINTEST = 0.02  # share of its appeal that an asteroid keeps under a fresh mark
 
 
 @dataclass
@@ -35,6 +36,7 @@ class Job:
 class Hauler(ShipAgent):
     def __init__(self, model: HiveOrbit, ship: int) -> None:
         super().__init__(model, ship)
+        self.threshold = model.rng.uniform(*self.behaviour.hauler.follow_threshold)
         self.job: Job | None = None
         self.spent, self.carried = 0.0, 0.0  # energy and cargo of the last journeys
         self.way_home = 0.0  # energy to go home from the last asteroid with a full hold
@@ -47,21 +49,40 @@ class Hauler(ShipAgent):
     # --- where to wait -----------------------------------------------------------------------
 
     def choose_zone(self) -> bool:
-        """Where cargo has been heard of or, without news or a way there, near and rich asteroids."""
+        """Where cargo has been heard of, or near and rich asteroids. It follows the news with a probability
+        that grows with the strongest sign (a response threshold), and an asteroid where another hauler was
+        waiting has less appeal, until the mark that it left evaporates."""
         b, e = self.behaviour, self.environment
         near = 1 / (1 + self.distances() / b.trips.near)
-        cargo = np.zeros(len(e.asteroids))
+        free = self._free()
+        cargo, signs = np.zeros(len(e.asteroids)), np.zeros(len(e.asteroids))
+        hold = self.engine.scenario.hulls["miner"].capacity
         for k, a in enumerate(e.asteroids.tolist()):
             amount, tick = self.waiting.get(a, (0.0, 0))
             if amount > 0 and a != self.body and self.tick - tick < b.news.waiting_expiry:
                 trust = np.exp(-(self.tick - tick) / b.news.waiting_lifetime)
-                cargo[k] = (amount + b.hauler.smallest_pickup) * trust * near[k]
+                cargo[k] = (amount + b.hauler.smallest_pickup) * trust * near[k] * free[k]
+                signs[k] = amount / hold * trust * free[k]
         grades = np.array([self.settings.asteroids.expected_grade(e.spectral_class(a)) for a in e.asteroids.tolist()])
-        for weight in (cargo, grades * near**2 * (e.asteroids != self.body)):
+        guess = grades * near**2 * (e.asteroids != self.body) * free
+        sign = signs.max()
+        follow = self.model.rng.random() < sign**2 / (sign**2 + self.threshold**2)
+        for weight in (cargo, guess) if follow else (guess, cargo):
             if weight.any() and self._leave_for(weight):
                 self.enter(State.PATROLLING)
                 return True
         return False
+
+    def _free(self) -> NDArray[np.float64]:
+        """How much of its appeal each asteroid keeps: little under a fresh mark, all of it when there is none."""
+        ages = np.array([self.tick - self.marks.get(a, -np.inf) for a in self.environment.asteroids.tolist()])
+        return np.maximum(1 - np.exp(-ages / self.behaviour.news.mark_lifetime), FAINTEST)
+
+    def _leave_mark(self) -> None:
+        """As the ants that mark the trails where it is not worth going."""
+        if self.behaviour.news.marks and self.body in self.environment.asteroids:
+            self.marks[self.body] = self.tick
+            self.environment.leave_mark(self.body, self.tick)
 
     def _leave_for(self, weight: NDArray[np.float64]) -> bool:
         e, b = self.environment, self.behaviour
@@ -75,6 +96,7 @@ class Hauler(ShipAgent):
 
     def arrived(self) -> None:
         self.enter(State.LISTENING)
+        self._leave_mark()
         self._measure_way_home()
         listeners = self.in_range("miner", "hauler")
         for need in self.needs.values() if listeners else ():
@@ -99,6 +121,7 @@ class Hauler(ShipAgent):
                 self.later()
         elif self.state == State.LISTENING and self.job is None:
             if (self.tick + self.ship) % b.news.beacon_interval == 0:
+                self._leave_mark()
                 self._measure_way_home()
             waited = self.tick - self.since
             crowded = self.need.queue >= b.hauler.long_queue

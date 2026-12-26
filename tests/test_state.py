@@ -18,7 +18,7 @@ from .trace_engine import follow
 
 # The version of the state, and what it is made of. If the test below fails, increase STATE_VERSION in
 # hive_orbit/simulation/state.py, so that older files are refused, and write here what the test says.
-SHAPE = (1, "b5ff23abaafdc4b8")
+SHAPE = (2, "1875f1fe9a0957af")
 
 
 def busy(name: str, ticks: int) -> HiveOrbit:

@@ -22,6 +22,8 @@ class News(Group):
     reports: bool = switch(True)
     report_interval: int = number(100, 1, TICKS, "ticks")
     report_sites: int = number(8, 1, 100)
+    marks: bool = switch(True)  # a hauler that waits at an asteroid leaves a mark that keeps the others away
+    mark_lifetime: float = number(800.0, 1, TICKS, "ticks")  # in which a mark evaporates to 1/e
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class Miner(Group):
 
 @dataclass(frozen=True)
 class Hauler(Group):
+    follow_threshold: tuple[float, float] = numbers((0.3, 0.7), 0.001, 10)  # each hauler has its own, between these
     reserve: float = number(0.275, 0, 1)  # 3.3 out of 12
     smallest_pickup: float = number(0.5, 0.01, 100, "cargo")
     loading: int = number(40, 0, TICKS, "ticks")  # spent beside a miner

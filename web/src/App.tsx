@@ -99,6 +99,7 @@ export function App() {
           heard?.message(m, performance.now());
           break;
         case "beacon": current?.beacons.set(m.body, m); break;
+        case "mark": current?.marks.set(m.body, m.tick); break;
         case "event":
           heard?.event(m, performance.now());
           current?.handle(m);
