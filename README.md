@@ -4,11 +4,15 @@
 
 # Hive-Orbit
 
-Project for the teaching "Artifical And Swarm Intelligence"
+Project for the course "Artificial And Swarm Intelligence"
 
 Multi-agent simulation in space: autonomous ships mine asteroids and build a Dyson swarm, with no central coordinator.
 
 Miners look for ore, Haulers collect it, and the MegaStations turn it into collectors for the Dyson ring. Each one decides by itself and talks to the others with FIPA-ACL messages. A physics engine moves everything: orbits, gravity, guidance, docking, landing. The browser shows it on a map.
+
+![The map during a simulation: the ships, their routes and their messages between the asteroid belt, the MegaStation and the Dyson ring around the star](docs/images/map.webp)
+
+The [documentation](docs/README.md) goes deeper into [the swarm](docs/swarm.md), with its agents, state machines and messages, and into [the software](docs/software.md).
 
 ## Getting started
 
@@ -40,6 +44,7 @@ To work on the interface, keep `python -m hive_orbit.server` running and start `
 | `web/src/i18n/` | texts of the interface |
 | `web/src/art/` | drawings of ships, stations and celestial bodies, in SVG |
 | `web/src/sound/` | music and sound effects, in MP3 |
+| `docs/` | [documentation](docs/README.md) of the swarm and of the software |
 | `art/` | scripts that make the drawings, and [how to animate them](art/README.md) |
 | `sound/` | scripts that make [music and sounds](sound/README.md) |
 | `tests/` | tests of the simulator and the drawings |
@@ -328,7 +333,7 @@ engine.power(), engine.harvested           # energy per tick, energy gathered so
 - Planets and asteroids are lit from the side of the star.
 - Planets take the drawing with their name, and so do the Moon, Io, Europa, Ganymede and Callisto. Any other moon looks like the Moon, and any other planet keeps its icon.
 - A miner puts out its legs to land on an asteroid and its drill once it is there, and a collector opens its wings in its slot. What else moves, such as engine flames, is listed in `web/src/motion.ts`.
-- A founder and the place of a new station have no drawing yet, only an icon.
+- The place reserved for a new station has no drawing, only an icon.
 - From afar the Dyson ring is a line, bright where the collectors are.
 
 ## Sounds
