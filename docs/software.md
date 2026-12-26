@@ -96,7 +96,7 @@ sequenceDiagram
 
 ## Parameters and scenarios
 
-156 values can be changed, all in `hive_orbit/settings/`. Each one is declared once, with default, limits and unit:
+159 values can be changed, all in `hive_orbit/settings/`. Each one is declared once, with default, limits and unit:
 
 ```python
 dig_rate: float = number(0.01, 0.0001, 1, "cargo/tick")
@@ -111,7 +111,7 @@ A parameter is known by its path, such as `mining.dig_rate`. The groups are immu
 | `ships` | 19 | Mass, hold, thrust and battery of the hulls; radio, transfers, faults |
 | `ring` | 4 | Energy of the collectors and how it is divided |
 | `stations` | 33 | Terminals, costs, times, levels, new stations |
-| `behaviour` | 80 | Thresholds, margins and waiting times with which the agents decide |
+| `behaviour` | 83 | Thresholds, margins and waiting times with which the agents decide |
 
 The final value comes from three steps, each of which prevails over the one before:
 
@@ -290,7 +290,7 @@ The name of a ship is its hull and a number, counted from 1, such as `miner-3`. 
 | Module of `simulation/` | Task |
 | --- | --- |
 | `model` | `HiveOrbit`, the Mesa model: creates everything and advances by one tick |
-| `environment` | Deposits, beacons, what the cargo is made of, warehouses. It decides nothing |
+| `environment` | Deposits, beacons, marks of the Haulers, what the cargo is made of, warehouses. It decides nothing |
 | `energy` | Rules to divide the energy of the ring among the stations |
 | `metrics` | Measures taken every 50 ticks, none of which the agents can see |
 | `state` | Turns a whole simulation into bytes and back |
@@ -349,6 +349,7 @@ On an error, routes answer 400 with `{"type": "error", "code": "…"}`. On the W
 | `event` | Event of the engine | Tick, kind, ship, data |
 | `message` | Delivery of a message between agents | FIPA-ACL message with the names of the standard |
 | `beacon` | A Miner writes on a beacon | Grade, share left, cargo that waits |
+| `mark` | A Hauler that waits at an asteroid leaves a mark | Asteroid, tick |
 | `ring` | The ring changes | Who is in each slot, arcs reserved |
 | `stats` | New measures | Rows of the statistics from an index on |
 | `error` | Invalid command | Code of the error |
@@ -368,7 +369,7 @@ The fields of a ship are, in order: `id`, `x`, `y`, `vx`, `vy`, `heading`, `stat
 
 ### Version of the protocol
 
-`PROTOCOL_VERSION`, now 15, is declared in `server/session.py` and in `web/src/protocol.ts`. The two must grow together: if they differ, the interface asks to be compiled again.
+`PROTOCOL_VERSION`, now 16, is declared in `server/session.py` and in `web/src/protocol.ts`. The two must grow together: if they differ, the interface asks to be compiled again.
 
 ## Web interface
 

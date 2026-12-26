@@ -45,7 +45,7 @@ It is an agent-based model (ABM) in discrete time and continuous two-dimensional
 ### What happens in a tick
 
 1. The network delivers the messages of the previous tick to those who are still in range.
-2. All agents run `perceive`: they read their mail, the beacons nearby and the physical events that concern them.
+2. All agents run `perceive`: they read their mail, the beacons and the marks nearby, and the physical events that concern them.
 3. All agents run `act`, in random order: they answer messages, change state, ask the engine for an action.
 4. The physics engine advances by one tick: guidance, avoidance, motion, contacts, arrivals. The agents will perceive its events in the next tick.
 5. The energy gathered by the ring reaches the warehouses of the stations.
@@ -59,6 +59,7 @@ Since `perceive` and `act` are apart, those who act first gain nothing from what
 | Asteroids (90) | position and spectral class, C, S or M, each with its own proportions of metal and silicate | everybody |
 | Deposit | grade and share left. Rich ones are rare | only the Miner that digs there |
 | Beacon | the latest measure that a Miner has written on that asteroid | ships within radio range |
+| Mark | when a Hauler was last waiting at that asteroid | ships within radio range |
 | Ring | which slots are free | stations and collectors |
 | Warehouse | metal, silicate and energy of a station | only that station |
 
@@ -74,6 +75,7 @@ Every agent is a hybrid one. It has reactive rules, such as going home when the 
 | --- | --- | --- |
 | Sites: grade and share left | its own measures, beacons, reports of other ships | the weight falls to 1/e in 6,000 ticks |
 | Cargo that waits at an asteroid | beacons, reports, calls for transport | falls to 1/e in 1,500 ticks, ignored after 2,500 |
+| Marks of the Haulers | its own, those nearby, reports of other ships | their effect falls to 1/e in 800 ticks |
 | Needs, queue and terminals of each station | announcements of the station, repeated by the Haulers | the queue falls to 1/e in 1,500 ticks |
 | Itself | energy, cargo, position | exact |
 
@@ -178,7 +180,14 @@ stateDiagram-v2
     loading --> idle: rescue, has handed over cargo
 ```
 
-- **Where to wait**: first the asteroids where it knows that there is cargo. Without news, those that are near and of a promising class.
+**Where to wait.** A Hauler either goes where it has heard of cargo, or looks near asteroids of a promising class. The sign *s* is the strongest it knows: the cargo that waits, as a share of the hold of a Miner, weighted by the freshness of the news and by the marks. It follows the news with this probability, and if that way fails it tries the other one:
+
+$$P(\text{follow}) = \frac{s^2}{s^2 + \theta^2}, \qquad \theta \in [0.3,\ 0.7]$$
+
+Each Hauler draws its own threshold θ when it is built, as Miners do, so they do not all make the same choice.
+
+**Marks.** While it waits at an asteroid, a Hauler leaves a mark there, and renews it every 100 ticks. The mark repels the others: a fresh one leaves an asteroid only 2% of its appeal. It evaporates, and after 800 ticks the asteroid has 63% of its appeal back. Pharaoh's ants do something similar, with a pheromone that repels on the trails that are not worth following ([Robinson et al., 2005](https://doi.org/10.1038/438442a)).
+
 - **One commitment at a time**: a Hauler that has already made an offer refuses the other calls, with the reason `busy`. An offer holds for 12 ticks.
 - **Reserve**: for a transport it never promises the energy that it needs to go home with a full hold, nor goes below 27.5% of its battery.
 - **Going home**: with 75% of the hold, or after waiting for 400 ticks with more than 40%. If it knows that at least 4 ships are in the queue of the station, it waits until it has 75%.
@@ -297,6 +306,7 @@ Agents talk with short-range FIPA-ACL messages, and influence each other without
 | Radio | 200 units in `base`, 960 in `planetary` | all the messages of the ships, also with the stations |
 | Bridge between stations | the whole system | agreements on the ring, news of a new station |
 | Beacons (stigmergy) | the same as the radio | a Miner writes what the site yields, and the beacon stays when it leaves |
+| Marks (stigmergy) | the same as the radio | a Hauler that waits at an asteroid keeps the others away, until the mark evaporates |
 | Motion of the other ships | 40 ticks of travel | each ship moves aside a little to avoid the others |
 
 ### The way of a message
@@ -315,7 +325,7 @@ It follows [FIPA ACL Message Structure, SC00061G](http://www.fipa.org/specs/fipa
 | Parameter | Use in Hive-Orbit |
 | --- | --- |
 | `performative` | the communicative act: what the sender wants to obtain |
-| `sender`, `receiver` | names such as `miner-4` or `MegaStation-2` |
+| `sender`, `receiver` | names such as `miner-23` or `MegaStation-2` |
 | `content` | a JSON object of the `hive-orbit` ontology |
 | `language`, `encoding`, `ontology` | always `json`, `utf-8`, `hive-orbit` |
 | `protocol` | one of the three protocols, missing in the news |
@@ -329,17 +339,17 @@ A real proposal, from the `base` simulation with seed 1 (cargo rounded):
 ```json
 {
   "performative": "propose",
-  "sender": "hauler-1",
-  "receiver": ["miner-4"],
-  "content": {"concept": "offer", "arrival": 597, "cargo": 1.52, "energy": 0.0},
+  "sender": "hauler-2",
+  "receiver": ["miner-23"],
+  "content": {"concept": "offer", "arrival": 586, "cargo": 1.18, "energy": 0.0},
   "language": "json",
   "encoding": "utf-8",
   "ontology": "hive-orbit",
   "protocol": "fipa-contract-net",
-  "conversation-id": "miner-4:1",
-  "reply-with": "hauler-1:2",
-  "in-reply-to": "miner-4:1",
-  "reply-by": 431
+  "conversation-id": "miner-23:1",
+  "reply-with": "hauler-2:2",
+  "in-reply-to": "miner-23:1",
+  "reply-by": 493
 }
 ```
 
@@ -413,7 +423,7 @@ The sequences are those of FIPA [Contract Net](http://www.fipa.org/specs/fipa000
 
 A message is a pair: an act (`performative`) and a content. The same `inform` can announce a queue, a terminal or a job done, so the meaning is in the content and in the conversation. The tables write the pair as `act` · `content`.
 
-In a `base` simulation of 40,000 ticks (seed 1) the agents sent 9,161 messages: 4,826 of Contract Net, 2,930 of news and 1,405 for the terminals. Of 32,194 deliveries, 45 failed because the receiver had gone out of range.
+In a `base` simulation of 40,000 ticks (seed 1) the agents sent 8,523 messages: 4,436 of Contract Net, 2,694 of news and 1,393 for the terminals. Of 25,566 deliveries, 41 failed because the receiver had gone out of range.
 
 ### Transport of cargo (Contract Net)
 
@@ -460,13 +470,13 @@ The acts are those of the transport. What changes is the content of the call and
 
 ### News (`inform` without a protocol)
 
-They expect no answer. For needs and sites, whoever receives them updates what it knows only if the news is more recent than its own.
+They expect no answer. For needs, sites and marks, whoever receives them updates what it knows only if the news is more recent than its own.
 
 | Content | From → to | When | Meaning |
 | --- | --- | --- | --- |
 | `need` | station → ships in range | every 50 ticks | how much metal and silicate are missing (from 0 to 1), ships in the queue, number of terminals |
 | `need` | Hauler → ships in range | when it arrives at an asteroid | repeats what it knows of each station |
-| `site-report` | ship in the queue or at a terminal → ships in range | every 100 ticks | the 8 sites it has the latest news about: grade, share left, cargo that waits |
+| `site-report` | ship in the queue or at a terminal → ships in range | every 100 ticks | the 8 sites it has the latest news about (grade, share left, cargo that waits) and the 8 latest marks of Haulers |
 | `fill-arc` | station → its new collector | when it leaves the bay | in which arc to choose a slot |
 | `found` | station → its founder | when it leaves the bay | where to open the new station |
 | `found` | station → other stations | when it starts to build the founder | "I will do it": the others wait 3,000 ticks before they found one |
@@ -501,6 +511,8 @@ No agent knows the plan, because there is none. How many ships there are, which 
 | Individual threshold between exploring and exploiting | Miner | foraging bees, ABC | part of the swarm is always looking for new sites |
 | Random choice weighted by value and nearness | Miner, Hauler | ants, ACO | ships spread out instead of all going to the same place |
 | Beacons on the asteroids | all ships | stigmergy: the weight falls with age, as pheromone evaporates | the environment remembers what a Miner has found |
+| Marks that repel | Hauler | pheromone that repels, in Pharaoh's ants | Haulers spread out instead of following the same beacon |
+| Individual threshold to follow the news | Hauler | response thresholds | some look for cargo that nobody has told them about |
 | Reports among those who wait | Miner, Hauler | dance of the bees | the station becomes a place where news is exchanged |
 | Leaving a site that yields less than the average | Miner | marginal value theorem | deposits are emptied gradually and visited again |
 | Response thresholds | MegaStation | division of labour among ants | the fleet adapts: more Miners or more Haulers, whichever is missing |
@@ -513,25 +525,26 @@ No agent knows the plan, because there is none. How many ships there are, which 
 
 - **Positive**: more collectors give more energy, so more ships, more ore and more collectors.
 - **Negative, the queue**: more ships wait longer for a terminal, and the station stops building them.
+- **Negative, the marks**: an asteroid where a Hauler waits attracts fewer Haulers, which holds back the positive feedback of the beacons.
 - **Negative, the deposits**: digging makes the sites poorer, and the Miners move on.
 - **Negative, the energy**: if the recharges use more than what arrives, the station prefers collectors to ships.
 
 ### Robustness
 
-No ship is indispensable. A contract that is not honoured expires, a terminal that is not used becomes free, and the place kept for a founder that is lost can be used again. The parameter `ships.fault_rate` breaks batteries on purpose: in a run of 30,000 ticks at 0.0003 (seed 3), 17 ships became derelicts, 17 rescues succeeded and 2 ships were lost.
+No ship is indispensable. A contract that is not honoured expires, a terminal that is not used becomes free, and the place kept for a founder that is lost can be used again. The parameter `ships.fault_rate` breaks batteries on purpose: in a run of 30,000 ticks at 0.0003 (seed 3), 21 ships became derelicts and 1 was lost. 29 rescues succeeded, because ships at rest that lack the energy to leave call for help too.
 
 ### How much cooperation counts
 
-Both forms of cooperation make the ring faster. Contract Net counts most: without it there are 31 collectors instead of 49 after 20,000 ticks. The news about the sites, that is beacons and reports, completes the ring 2,200 ticks earlier.
+Both forms of cooperation make the ring faster. Contract Net counts most: without it there are 27 collectors instead of 59 after 20,000 ticks. The news about the sites, that is beacons and reports, completes the ring 2,900 ticks earlier.
 
-All these runs use `base` with one initial station and the default parameters, at commit `f9bee97`. `planetary` has not been tested.
+Unless said otherwise, these runs use `base` with one initial station and the default parameters.
 
 #### Contract Net
 
 | Mean of 8 seeds, after 20,000 ticks | Collectors | Ore delivered |
 | --- | --- | --- |
-| All the mechanisms | 49 | 278 |
-| Without Contract Net for the transport | 31 | 178 |
+| All the mechanisms | 59 | 299 |
+| Without Contract Net for the transport | 27 | 176 |
 
 With the same seed, the result is worse without it with all 8 seeds. To repeat the runs:
 
@@ -542,18 +555,25 @@ python -m hive_orbit.simulation --seeds 1-8 --ticks 20000 --set behaviour.contra
 
 #### News about the sites
 
-| Who follows the news, mean of 48 seeds | Half of the ring (tick) | Complete ring (tick) |
+Beacons and reports help the swarm, and marks and thresholds keep them from drawing all the Haulers to the same place. The last two were added after the first two, so the runs compare three versions of the rules.
+
+| `base`, mean of 48 seeds | Half of the ring (tick) | Complete ring (tick) |
 | --- | --- | --- |
-| Nobody | 21,800 | 34,900 |
-| Everybody, as in the code | 22,400 | 32,700 |
-| Only the Miners | 21,800 | 31,500 |
+| No news about the sites | 21,800 | 34,900 |
+| Beacons and reports, always followed | 22,400 | 32,700 |
+| With marks and thresholds too, as in the code | 21,700 | 32,000 |
 
-- **The news helps in the end.** With the same seed, the ring is complete 2,200 ± 1,260 ticks earlier (95% interval), with 34 seeds out of 48. At half of the ring there is no difference that these runs can prove. The effect is small beside what changes from one seed to another: 8 seeds are not enough to see it.
-- **It helps the Miners, but makes the Haulers crowd together.** They all go where a beacon says that cargo waits, and nothing tells them that others are on their way. When a Hauler arrives, there is already another one on the asteroid 59% of the times, and 33% without the news. The calls for transport with no Hauler in range are 7% more.
-- **So it would help more if only the Miners followed it**: the ring would be complete another 1,200 ± 580 ticks earlier, with 34 seeds out of 48. With only the Haulers it is later than with no news at all, by 4,600 ticks on average and with all of the 8 seeds tried.
-- **Upgrades make it less useful.** Where all the stations stay at level 1 and found no others, the news completes the ring 7,200 ticks earlier, with all of the 8 seeds tried. The most likely reason is that better furnaces need less ore, so the ring is complete before the rich deposits run out, which is when the news helps most.
+- **The news helps in the end.** With the present rules the ring is complete 2,900 ± 1,210 ticks earlier than without news (95% interval), with 36 seeds out of 48. At half of the ring there is no difference that these runs can prove.
+- **Marks spread the Haulers out.** Beacons alone make them crowd: when a Hauler arrives, there is already another one on the asteroid 64% of the times. With marks and thresholds, 20%.
+- **How much time that saves is less certain**: 700 ± 750 ticks on average, with 31 seeds out of 48, so it can still be chance.
+- **In `planetary`** marks and thresholds bring the same arrivals from 52% to 11%. After 40,000 ticks there are 138 collectors instead of 132, again within chance (+5 ± 9, 32 seeds).
+- **The effect is small** beside what changes from one seed to another: 8 seeds are not enough to see it.
 
-`--set behaviour.news.beacons=false --set behaviour.news.reports=false` takes the news away. No parameter gives it to one kind of ship only: for those runs the code of the agents was changed.
+The first two rows come from commit `f9bee97`, before marks and thresholds, the last one from the present rules. These parameters bring back the rules of the second row; adding `--set behaviour.news.beacons=false --set behaviour.news.reports=false` takes the news away too:
+
+```sh
+python -m hive_orbit.simulation --set behaviour.news.marks=false --set "behaviour.hauler.follow_threshold=[0.001,0.001]"
+```
 
 ## Limits of the model
 
@@ -579,7 +599,7 @@ Paths start from `hive_orbit/`.
 | MegaStation | `agents/stations/`: `station.py`, `terminals.py`, `production.py`, `arcs.py`, `upgrading.py`, `founding.py` |
 | Messages, ontology, network, Contract Net | `agents/messages/`: `acl.py`, `ontology.py`, `network.py`, `contract_net.py` |
 | Order of the phases of a tick | `simulation/model.py` |
-| Deposits, beacons, warehouses | `simulation/environment.py` |
+| Deposits, beacons, marks, warehouses | `simulation/environment.py` |
 | Thresholds, times and margins of the decisions | `settings/behaviour.py` |
 
 `python -m hive_orbit.simulation --list` shows all the parameters with their values and limits. The structure of the program is in [The software](software.md).
