@@ -99,6 +99,7 @@ class HiveOrbit(mesa.Model):
     def step(self) -> None:
         self.delivered = self.network.deliver()
         self.environment.updated.clear()
+        self.environment.marked.clear()
         self.agents.do("perceive")
         self.agents.shuffle_do("act")
         self._break_batteries()

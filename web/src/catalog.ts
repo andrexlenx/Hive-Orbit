@@ -73,7 +73,7 @@ export const CATALOG: Category[] = [
         id: "news", paths: [
           "behaviour.news.lifetime", "behaviour.news.waiting_lifetime", "behaviour.news.waiting_expiry", "behaviour.news.queue_lifetime",
           "behaviour.news.beacons", "behaviour.news.beacon_interval", "behaviour.news.reports", "behaviour.news.report_interval",
-          "behaviour.news.report_sites",
+          "behaviour.news.report_sites", "behaviour.news.marks", "behaviour.news.mark_lifetime",
         ],
       },
       {
@@ -119,8 +119,9 @@ export const CATALOG: Category[] = [
     id: "haulers", group: "agents", sections: [
       {
         id: "cargo", paths: [
-          "behaviour.hauler.smallest_pickup", "behaviour.hauler.loading", "behaviour.hauler.full_enough", "behaviour.hauler.patience",
-          "behaviour.hauler.patient_load", "behaviour.hauler.long_queue", "behaviour.hauler.reserve",
+          "behaviour.hauler.follow_threshold", "behaviour.hauler.smallest_pickup", "behaviour.hauler.loading",
+          "behaviour.hauler.full_enough", "behaviour.hauler.patience", "behaviour.hauler.patient_load", "behaviour.hauler.long_queue",
+          "behaviour.hauler.reserve",
         ],
       },
       {

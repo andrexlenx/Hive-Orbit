@@ -67,7 +67,7 @@ export function contentText(c: Content, init: Init, { t, number, percent, bodyNa
   }
   if ("predicate" in c) {
     return c.predicate === "need" ? t.contents.need(bodyName(c.station), percent(c.metal), percent(c.silicate), number(c.queue), number(c.terminals))
-      : t.contents.siteReport(number(c.sites.length));
+      : t.contents.siteReport(number(c.sites.length), number(c.marks.length));
   }
   switch (c.concept) {
     case "terminal": return t.contents.terminal(number(c.number + 1));

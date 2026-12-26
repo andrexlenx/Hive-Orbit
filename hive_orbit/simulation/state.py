@@ -20,7 +20,7 @@ from .model import HiveOrbit
 
 # To be increased when a class of the simulation gets, loses or renames an attribute: what was
 # saved before cannot go on. tests/test_state.py finds out when this is needed.
-STATE_VERSION = 1
+STATE_VERSION = 2
 VERSION = f"{STATE_VERSION}, mesa {mesa.__version__}"  # Mesa's own objects are in the state too
 
 PACKAGES = ("hive_orbit.agents.", "hive_orbit.physics.", "hive_orbit.settings.", "hive_orbit.simulation.")

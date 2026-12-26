@@ -125,7 +125,7 @@ At each tick the messages of the last one are delivered, all agents perceive the
 | Agent | What it does |
 | --- | --- |
 | Miner | explores or goes back to a site it knows, with a probability that grows with the richest one it knows. It digs, calls a Hauler before its hold is full, and leaves when the site is poor in comparison with the others it knows |
-| Hauler | waits where it has heard of cargo, answers the calls with an offer or a reason to refuse, and helps the ships without energy when it is worth it: it takes their cargo or, if its own hold is full, hands over part of it and goes on collecting |
+| Hauler | waits where it has heard of cargo, or near rich asteroids when the news is weak, and prefers those where no other Hauler has been lately. It answers the calls with an offer or a reason to refuse, and helps the ships without energy when it is worth it: it takes their cargo or, if its own hold is full, hands over part of it and goes on collecting |
 | MegaStation | manages only what it owns: it assigns its terminals and chooses what to build, with a response threshold for each kind of ship. A long queue holds back new ships, and the energy for a collector comes before the recharges. It only thinks of a Miner, a Hauler or something larger while it has the energy for it, and drops that goal if the energy goes elsewhere: a collector costs little and brings more, so it is always possible. A ship takes `stations.build_time` ticks, 40, and the next one can start as soon as it has left the bay. It can also save for its next level. With the other stations it agrees on the arc of the ring for its next collector |
 | Collector | chooses a slot, better if beside other collectors, and stays there. With more than one station, it chooses in the arc that they have agreed on |
 | Founder | goes to the place that its station has told it, and opens into a new station |
@@ -137,9 +137,17 @@ What they say follows four FIPA standards: ACL messages ([SC00061G](http://www.f
 | transport of cargo, rescue | `cfp`, then `propose` or `refuse`, then `accept-proposal` or `reject-proposal`, then `inform` or `failure`; `cancel` if it is no longer needed |
 | a terminal at the station | `request`, `agree`, then `inform` with the terminal, or `failure` |
 | an arc of the ring, between stations | `propose`, then `accept-proposal` or `reject-proposal`, then `inform` when the collector has left; `cancel` if the station gives up |
-| news | `inform`: what the station needs, how long its queue is and how many terminals it has, the sites known by the ships that wait there, and which station is founding another |
+| news | `inform`: what the station needs, how long its queue is and how many terminals it has, the sites and the marks known by the ships that wait there, and which station is founding another |
 
-Agents also talk without messages, as ants do: a Miner writes how rich its site is on a beacon, which stays there for whoever passes by. A message only reaches those within `ships.communication_radius`, one tick later, and the sender does not know who has heard it. Only the stations have bridges that reach each other from any distance.
+Agents also talk without messages, as ants do: a Miner writes how rich its site is on a beacon, which stays there for whoever passes by. A Hauler that waits at an asteroid leaves a mark, which says the opposite: do not come here.
+
+- **Why two signs**: beacons alone draw all the Haulers to the same few asteroids. Some ants solve this in the same way: Pharaoh's ants also have a pheromone that repels, for the trails that are not worth following ([Robinson et al., 2005](https://doi.org/10.1038/438442a)).
+- **The mark evaporates**: an asteroid loses almost all its appeal when the mark is fresh, and has 63% of it back after `behaviour.news.mark_lifetime` ticks, 800. The Hauler renews it while it waits.
+- **Not everybody follows**: the chance that a Hauler follows the news of cargo is s²/(s² + θ²). The sign s is the strongest one it knows, as a share of the hold of a Miner: it fades with the age of the news and under a fresh mark. The threshold θ is different for each Hauler (`behaviour.hauler.follow_threshold`), so they do not all make the same choice.
+
+`--set behaviour.news.marks=false` takes the marks away.
+
+A message only reaches those within `ships.communication_radius`, one tick later, and the sender does not know who has heard it. Only the stations have bridges that reach each other from any distance.
 
 Rich deposits are rare (`asteroids.rarity`), so it pays to share the news about them.
 

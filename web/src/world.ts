@@ -27,6 +27,7 @@ export class World {
   init: Init; // another object when a body is added or changes
   readonly messages: Heard[] = []; // the latest ones, oldest first
   readonly beacons = new Map<number, Beacon>(); // by asteroid
+  readonly marks = new Map<number, number>(); // by asteroid, the tick of the last one
   private readonly routes = new Map<number, Route>();
   private readonly founded = new Map<number, Selection>(); // the station that each founder has become
   private from: Snapshot | null = null;

@@ -20,7 +20,7 @@ from hive_orbit.simulation import HiveOrbit
 
 from .setup import Setup, default_setup
 
-PROTOCOL_VERSION = 15
+PROTOCOL_VERSION = 16
 SPEEDS = (0.5, 1, 5, 20, 50)  # ticks per snapshot: below 1, some snapshots are skipped
 SHIP_FIELDS = ("id", "x", "y", "vx", "vy", "heading", "status", "energy", "load", "body", "opening", "partner",
                "state")
@@ -62,7 +62,8 @@ class Session:
     def hello(self) -> list[dict[str, Any]]:
         """What a client needs to draw the world from scratch."""
         return [self.init(), self.snapshot(), self.ring(), self.stats(0), *(self.route(t) for t in self.engine.trips.values()),
-                *(self.beacon(a) for a in self.model.environment.beacons)]
+                *(self.beacon(a) for a in self.model.environment.beacons),
+                *(self.mark(a) for a in self.model.environment.marks)]
 
     def init(self) -> dict[str, Any]:
         """What a client needs once: it derives the positions of the bodies from here. New ships
@@ -195,6 +196,10 @@ class Session:
         return {"type": "beacon", "body": asteroid, "grade": round(site.grade, 3),
                 "remaining": round(site.remaining, 3), "waiting": round(site.waiting, 3), "tick": site.tick}
 
+    def mark(self, asteroid: int) -> dict[str, Any]:
+        """That a hauler was waiting at an asteroid, and when."""
+        return {"type": "mark", "body": asteroid, "tick": self.model.environment.marks[asteroid]}
+
     def route(self, trip: Trip) -> dict[str, Any]:
         """The planned path of a ship, as [tick, x, y] points."""
         k = np.unique(np.linspace(0, trip.duration, ROUTE_POINTS).round().astype(int))
@@ -226,6 +231,7 @@ class Session:
             # after the events, which put an end to the previous trip of a ship
             messages += [self.route(t) for t in self.engine.trips.values() if t.start == tick]
             messages += [self.beacon(a) for a in sorted(self.model.environment.updated)]
+            messages += [self.mark(a) for a in sorted(self.model.environment.marked)]
             messages += [self.message(m, tick) for m in self.model.delivered]
         ring = self.ring()
         if ring != self._ring:

@@ -69,6 +69,15 @@ class Site(Content):
 
 
 @dataclass(frozen=True)
+class Mark(Content):
+    """A hauler was waiting at this asteroid: better to look elsewhere."""
+
+    NAME: ClassVar[str] = "mark"
+    asteroid: str
+    tick: int
+
+
+@dataclass(frozen=True)
 class Found(Content):
     """A station pays for a founder, which goes to open another one."""
 
@@ -97,6 +106,7 @@ class SiteReport(Content):
     KIND: ClassVar[str] = "predicate"
     NAME: ClassVar[str] = "site-report"
     sites: tuple[Site, ...]
+    marks: tuple[Mark, ...]
 
 
 @dataclass(frozen=True)
@@ -170,7 +180,7 @@ class Because(Content):
 
 
 CONTENTS = {(c.KIND, c.NAME): c for c in (
-    Cargo, Site, Found, Need, SiteReport, PickUp, Rescue, Dock, Terminal, FillArc, Offer, Because)}
+    Cargo, Site, Mark, Found, Need, SiteReport, PickUp, Rescue, Dock, Terminal, FillArc, Offer, Because)}
 
 
 def decode(d: Any) -> Content:
@@ -206,4 +216,8 @@ def _value(kind: str, v: Any) -> Any:
             sites = tuple(decode(x) for x in v)
             if all(isinstance(x, Site) for x in sites):
                 return sites
+        case "tuple[Mark, ...]" if isinstance(v, (list, tuple)):
+            marks = tuple(decode(x) for x in v)
+            if all(isinstance(x, Mark) for x in marks):
+                return marks
     raise InvalidContent(f"not a {kind}: {v!r}")
