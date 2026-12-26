@@ -22,6 +22,7 @@ def hauler_learn(self,site):  # it passes the news on, but does not follow them
     a=self.environment.names.get(site.asteroid,-1)
     if a>=0 and (a not in self.sites or self.sites[a].tick<site.tick): self.sites[a]=site
 def patch(names):
+    ACTIVE.update(names)
     from hive_orbit.agents.ships import miner,hauler,ship
     if "minerdeaf" in names: miner.Miner.learn=lambda self,site:None
     if "haulerdeaf" in names: hauler.Hauler.learn=hauler_learn
@@ -93,6 +94,29 @@ def _repel():
         f=np.array([1-np.exp(-(self.tick-own[a])/TAU[0]) if a in own else 1. for a in self.environment.asteroids.tolist()])
         return leave(self,weight*np.maximum(f,.02))
     Hauler._leave_for=lf
+def _threshold():
+    """The simulator follows the news of cargo whenever there is any. Here a hauler follows them with a probability that grows
+    with the strongest sign, as a miner does (a response threshold, its own), and otherwise looks elsewhere."""
+    from hive_orbit.agents.ships.hauler import Hauler
+    from hive_orbit.agents.ships.ship import State
+    def choose_zone(self):
+        b,e=self.behaviour,self.environment; near=1/(1+self.distances()/b.trips.near); rocks=e.asteroids.tolist()
+        if not hasattr(self,"threshold"): self.threshold=self.model.rng.uniform(.3,.7)
+        cargo=np.zeros(len(rocks)); sign=0.; marks=self.__dict__.get("marks",{})
+        for k,a in enumerate(rocks):
+            amount,tick=self.waiting.get(a,(0.,0))
+            if amount>0 and a!=self.body and self.tick-tick<b.news.waiting_expiry:
+                trust=np.exp(-(self.tick-tick)/b.news.waiting_lifetime); cargo[k]=(amount+b.hauler.smallest_pickup)*trust*near[k]
+                free=1-np.exp(-(self.tick-marks[a])/TAU[0]) if "repel" in ACTIVE and a in marks else 1.
+                sign=max(sign,amount/2*trust*free)
+        grades=np.array([self.settings.asteroids.expected_grade(e.spectral_class(a)) for a in rocks])
+        guess=grades*near**2*(e.asteroids!=self.body)
+        follow=self.model.rng.random()<sign**2/(sign**2+self.threshold**2)
+        for weight in ((cargo,guess) if follow else (guess,cargo)):
+            if weight.any() and self._leave_for(weight): self.enter(State.PATROLLING); return True
+        return False
+    Hauler.choose_zone=choose_zone
+ACTIVE=set()
 def _damp():
     """A miner leaves no sign of cargo while haulers are around, as ants leave less pheromone on crowded food."""
     from hive_orbit.agents.ships.miner import Miner
@@ -100,8 +124,8 @@ def _damp():
     Miner._mark=lambda self,waiting: mark(self,0.0 if waiting>0 and self.in_range("hauler") else waiting)
 def _slow(): TAU[0]=2000.
 def _fast(): TAU[0]=300.
-EXTRA={"repel":_repel,"damp":_damp,"slow":_slow,"fast":_fast,"balance":_balance,"poorown":_poorown,"solo":_solo}
-V.update({"repel_fast":({},("repel","fast")),"repel":({},("repel",)),"damp":({},("damp",)),"repel_damp":({},("repel","damp")),"repel_slow":({},("repel","slow")),"repel_L1":(OLD,("repel",)),"repel_solo":({},("repel","solo")),"haulerdeaf_L1":(OLD,("haulerdeaf",)),"haulerdeaf_solo":({},("haulerdeaf","solo")),"haulerdeaf_balance":({},("haulerdeaf","balance")),"none_solo":(NB,("solo",)),"all_balance":({},("balance",)),"none_balance":(NB,("balance",)),"all_poorown":({},("poorown",)),"all_solo":({},("solo",)),
+EXTRA={"repel":_repel,"damp":_damp,"threshold":_threshold,"slow":_slow,"fast":_fast,"balance":_balance,"poorown":_poorown,"solo":_solo}
+V.update({"thr":({},("threshold",)),"thr_repel":({},("threshold","repel")),"thr_repel_slow":({},("threshold","repel","slow")),"thr_damp":({},("threshold","damp")),"thr_repel_L1":(OLD,("threshold","repel")),"repel_fast":({},("repel","fast")),"repel":({},("repel",)),"damp":({},("damp",)),"repel_damp":({},("repel","damp")),"repel_slow":({},("repel","slow")),"repel_L1":(OLD,("repel",)),"repel_solo":({},("repel","solo")),"haulerdeaf_L1":(OLD,("haulerdeaf",)),"haulerdeaf_solo":({},("haulerdeaf","solo")),"haulerdeaf_balance":({},("haulerdeaf","balance")),"none_solo":(NB,("solo",)),"all_balance":({},("balance",)),"none_balance":(NB,("balance",)),"all_poorown":({},("poorown",)),"all_solo":({},("solo",)),
  "all_poor7":({"behaviour.miner.poor":0.7},()),"none_poor7":({**NB,"behaviour.miner.poor":0.7},())})
 def run(a):
     name,seed,T,out=a; t0=time.time()
