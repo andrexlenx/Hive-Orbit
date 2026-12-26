@@ -533,7 +533,6 @@ Contract Net is decisive: without it, after 20,000 ticks there are 31 collectors
 
 - **Contract Net**: with the same seed, taking it away costs 18 collectors on average, and the result is worse with all 8 seeds.
 - **Beacons and reports**: without them, half of the ring is ready 1,700 ticks earlier on average, and with 7 seeds out of 8. At the end the difference is about 200 ticks, well within what changes from one seed to another.
-- **The cause** has not been established yet.
 
 These runs, seeds 1 to 8, use one initial station and the default parameters, at commit `f9bee97`. To repeat them:
 
@@ -542,6 +541,24 @@ python -m hive_orbit.simulation --seeds 1-8 --ticks 20000
 python -m hive_orbit.simulation --seeds 1-8 --ticks 20000 --set behaviour.contracts.transport=false
 python -m hive_orbit.simulation --seeds 1-8 --ticks 20000 --set behaviour.news.beacons=false --set behaviour.news.reports=false
 ```
+
+#### Why the news does not help more
+
+It helps the Miners and harms the Haulers, and the two effects almost cancel out. This shows when only one kind of ship follows the news about the sites, and the other ignores it (Haulers still pass it on). These runs changed the code of the agents, so no parameter repeats them:
+
+| Who follows the news | Half of the ring (tick) | Complete ring (tick) |
+| --- | --- | --- |
+| Nobody | 20,600 | 32,400 |
+| Everybody, as in the code | 22,300 | 32,100 |
+| Only the Haulers | 23,300 | 37,000 |
+| Only the Miners | 21,000 | 30,100 |
+
+- **Haulers crowd together.** They all go where a beacon says that cargo waits, and nothing tells them that others are on their way. In the first 16,000 ticks, there is already another Hauler on the asteroid in 57% of their arrivals, and in 29% without the news. In 20,000 ticks, the calls for transport with no Hauler in range are 20% more.
+- **With the news for Haulers only**, the ring is complete later than with no news at all, with all 8 seeds.
+- **With the news for Miners only**, it is complete earlier than with the present rules with 7 seeds out of 8, but earlier than with no news with only 5, so that advantage is not certain.
+- **Upgrades make the news less useful.** Where all the stations stay at level 1 and found no others, the news completes the ring 7,200 ticks earlier, with all 8 seeds. The most likely reason is that better furnaces need less ore, so the ring is complete before the rich deposits run out, which is when the news helps most.
+
+All this is about `base` with one initial station. `planetary` has not been tested.
 
 ## Limits of the model
 
