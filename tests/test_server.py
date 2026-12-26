@@ -112,7 +112,9 @@ def test_the_browser_hears_the_agents(session):
     assert {"cfp", "propose", "inform"} <= {m["performative"] for m in heard}
     assert all({m["sender"], *m["receiver"]} <= names for m in heard)
     asteroids = {i for i, b in enumerate(messages[0]["bodies"]) if b["kind"] == "asteroid"}
-    assert set() != {m["body"] for m in messages if m["type"] == "beacon"} <= asteroids
+    for sign in ("beacon", "mark"):
+        assert set() != {m["body"] for m in messages if m["type"] == sign} <= asteroids
+    assert {m["body"] for m in s.hello() if m["type"] == "mark"} == set(s.model.environment.marks)
 
 
 def test_faults_make_derelicts():

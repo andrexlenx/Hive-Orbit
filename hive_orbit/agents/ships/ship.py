@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 from hive_orbit.agents.agent import FipaAgent
 from hive_orbit.agents.messages.acl import Message, Performative, Protocol
 from hive_orbit.agents.messages.contract_net import Initiator
-from hive_orbit.agents.messages.ontology import Content, Dock, Need, Rescue, Site, SiteReport, Terminal
+from hive_orbit.agents.messages.ontology import Content, Dock, Mark, Need, Rescue, Site, SiteReport, Terminal
 from hive_orbit.physics import Trip
 from hive_orbit.physics.ships import ShipStatus
 
@@ -68,6 +68,7 @@ class ShipAgent(FipaAgent):
         self.home = self.environment.stations[0]  # station where it would go now
         self.sites: dict[int, Site] = {}  # by asteroid, the latest news
         self.waiting: dict[int, tuple[float, int]] = {}  # cargo at each asteroid, and the tick of the news
+        self.marks: dict[int, int] = {}  # by asteroid, the last tick at which a hauler was waiting there
         self.dock_request: Message | None = None
         self.terminal = -1
         self.rescue = Initiator(self, "rescue", "cargo", "arrival")
@@ -123,11 +124,14 @@ class ShipAgent(FipaAgent):
 
     def perceive(self) -> None:
         super().perceive()
-        if self.behaviour.news.beacons and (self.tick + self.ship) % 10 == 0:
+        news, e = self.behaviour.news, self.environment
+        if (news.beacons or news.marks) and (self.tick + self.ship) % 10 == 0:
             near = self.distances() * self.engine.scenario.world_scale <= self.model.network.radius
-            for a in self.environment.asteroids[near].tolist():
-                if a in self.environment.beacons:
-                    self.learn(self.environment.beacons[a])
+            for a in e.asteroids[near].tolist():
+                if a in e.beacons:
+                    self.learn(e.beacons[a])
+                if a in e.marks:
+                    self.learn_mark(a, e.marks[a])
         for e in self.events:
             self.notice(e.kind, e.data)
         self.events = []
@@ -140,12 +144,18 @@ class ShipAgent(FipaAgent):
         elif isinstance(content, SiteReport):
             for site in content.sites:
                 self.learn(site)
+            for mark in content.marks:
+                if mark.asteroid in self.environment.names:
+                    self.learn_mark(self.environment.names[mark.asteroid], mark.tick)
 
     def learn(self, site: Site) -> None:
         a = self.environment.names.get(site.asteroid, -1)
         if a >= 0 and (a not in self.sites or self.sites[a].tick < site.tick):
             self.sites[a] = site
             self.expect_cargo(a, site.waiting, site.tick)
+
+    def learn_mark(self, asteroid: int, tick: int) -> None:
+        self.marks[asteroid] = max(self.marks.get(asteroid, tick), tick)
 
     def expect_cargo(self, asteroid: int, amount: float, tick: int) -> None:
         if asteroid not in self.waiting or self.waiting[asteroid][1] < tick:
@@ -310,10 +320,12 @@ class ShipAgent(FipaAgent):
 
     def _report(self) -> None:
         """Like the dance of the bees: those who wait tell each other where it is worth going."""
-        latest = sorted(self.sites.values(), key=lambda s: -s.tick)[:self.behaviour.news.report_sites]
+        most = self.behaviour.news.report_sites
+        sites = sorted(self.sites.values(), key=lambda s: -s.tick)[:most]
+        marks = [Mark(self._name(a), tick) for a, tick in sorted(self.marks.items(), key=lambda m: -m[1])[:most]]
         listeners = self.in_range("miner", "hauler")
-        if latest and listeners:
-            self.send(Performative.INFORM, listeners, SiteReport(tuple(latest)))
+        if (sites or marks) and listeners:
+            self.send(Performative.INFORM, listeners, SiteReport(tuple(sites), tuple(marks)))
 
     # --- without energy ------------------------------------------------------------------------
 

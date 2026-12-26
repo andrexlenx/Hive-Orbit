@@ -109,11 +109,13 @@ function aboutBody(id: number, world: World, frame: Frame, ring: RingState | nul
   rows.push([t.kind, t.kinds[b.kind]]);
   if (b.spectralClass) rows.push([t.spectralClass, t.spectralClasses[b.spectralClass]]);
   rows.push([t.radius, t.units(number(b.radius, 1))]);
-  const beacon = world.beacons.get(id);
+  const beacon = world.beacons.get(id), mark = world.marks.get(id);
+  const ago = (tick: number) => t.ticksAgo(number(Math.max(0, Math.floor(frame.tick) - tick)));
   if (beacon) {
     rows.push([t.grade, percent(beacon.grade)], [t.remaining, percent(beacon.remaining)], [t.waitingCargo, number(beacon.waiting, 1)],
-      [t.beaconAge, t.ticksAgo(number(Math.max(0, Math.floor(frame.tick) - beacon.tick)))]);
+      [t.beaconAge, ago(beacon.tick)]);
   }
+  if (mark !== undefined) rows.push([t.markAge, ago(mark)]);
   const parent = init.bodies[b.parent], q = frame.bodies[b.parent];
   if (b.orbit && parent && q) {
     rows.push([t.orbits, bodyName(parent.name)], [t.distance, t.units(number(Math.hypot(p.x - q.x, p.y - q.y), 1))],

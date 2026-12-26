@@ -50,6 +50,8 @@ class Environment:
         self._left = dict(self._initial)
         self.beacons: dict[int, Site] = {}  # by asteroid: they stay when the miner leaves
         self.updated: set[int] = set()  # beacons written in this tick
+        self.marks: dict[int, int] = {}  # by asteroid: the last tick at which a hauler was waiting there
+        self.marked: set[int] = set()  # in this tick
         self.mined = np.zeros(len(MATERIALS))  # by everybody, so far
         self._on_board: dict[int, NDArray[np.float64]] = {}  # materials in the hold, by ship
         self.stations = list(engine.harbors)
@@ -110,6 +112,10 @@ class Environment:
     def write_beacon(self, asteroid: int, site: Site) -> None:
         self.beacons[asteroid] = site
         self.updated.add(asteroid)
+
+    def leave_mark(self, asteroid: int, tick: int) -> None:
+        self.marks[asteroid] = tick
+        self.marked.add(asteroid)
 
     # --- new stations ----------------------------------------------------------------------
 

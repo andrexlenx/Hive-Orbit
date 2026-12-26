@@ -1,6 +1,6 @@
 // Messages exchanged with hive_orbit/server/session.py. Change them together.
 
-export const PROTOCOL_VERSION = 15;
+export const PROTOCOL_VERSION = 16;
 
 export interface Orbit { a: number; e: number; omega: number; m0: number; n: number }
 
@@ -140,7 +140,7 @@ export type Content =
   | { action: "found"; station: string; place: string }
   | { action: "fill-arc"; station: string; first: number; slots: number; built: number }
   | { predicate: "need"; station: string; metal: number; silicate: number; queue: number; terminals: number; tick: number }
-  | { predicate: "site-report"; sites: unknown[] }
+  | { predicate: "site-report"; sites: unknown[]; marks: unknown[] }
   | { concept: "terminal"; number: number }
   | { concept: "offer"; arrival: number; cargo: number; energy: number }
   | { concept: "reason"; code: Reason };
@@ -148,6 +148,8 @@ export interface Sent { type: "message"; tick: number; message: AclMessage }
 
 /** What a miner has written on the beacon of an asteroid. */
 export interface Beacon { type: "beacon"; body: number; grade: number; remaining: number; waiting: number; tick: number }
+/** The last tick at which a hauler was waiting at an asteroid: its mark keeps the others away until it evaporates. */
+export interface Mark { type: "mark"; body: number; tick: number }
 
 export type WorldEvent = { type: "event"; tick: number; ship: number } & (
   | { kind: "impact"; data: { body: string } }
@@ -170,7 +172,7 @@ export type NewShip = { type: "ship" } & ShipInfo;
 /** A body added after `init`, or one that has changed: a site that is now a station. */
 export interface NewBody { type: "body"; id: number; body: Body }
 export type Message =
-  | SetupPage | Saves | Init | RingState | Stats | NewShip | NewBody | Snapshot | Route | WorldEvent | Sent | Beacon | ServerError;
+  | SetupPage | Saves | Init | RingState | Stats | NewShip | NewBody | Snapshot | Route | WorldEvent | Sent | Beacon | Mark | ServerError;
 
 /** What GET /statistics gives: all that has been measured. Each list has one value for each measure, every 50 ticks.
  * `measures` are the REPORTERS of hive_orbit/simulation/metrics.py, `stations` its STATION_COLUMNS. */

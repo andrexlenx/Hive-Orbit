@@ -14,6 +14,7 @@ from hive_orbit.agents.messages.ontology import (
     Dock,
     FillArc,
     InvalidContent,
+    Mark,
     Need,
     Offer,
     PickUp,
@@ -32,7 +33,8 @@ from hive_orbit.simulation import HiveOrbit
 
 CARGO = Cargo(0.5, 1.0)
 CONTENTS = [
-    CARGO, Need("MegaStation", 0.2, 0.9, 3, 2, 50), SiteReport((Site("AST-001", 0.7, 0.9, 1.5, 40), Site("AST-002", 0.1, 1.0, 0.0, 7))),
+    CARGO, Need("MegaStation", 0.2, 0.9, 3, 2, 50),
+    SiteReport((Site("AST-001", 0.7, 0.9, 1.5, 40), Site("AST-002", 0.1, 1.0, 0.0, 7)), (Mark("AST-002", 30),)),
     PickUp("AST-001", CARGO, 0.004, 2.5), Rescue("hauler-3", (1.0, 2.0), (0.1, -0.2), CARGO, 0.1),
     Dock("MegaStation", CARGO, 3.0), Terminal(1), FillArc("MegaStation", 118, 6, 2), Offer(340, 1.5, 2.0), Because(Reason.BUSY),
 ]
@@ -110,7 +112,8 @@ def test_numpy_numbers_are_numbers():
     {"concept": "offer", "arrival": True, "cargo": 1.0, "energy": 1.0},
     {"concept": "offer", "arrival": 3, "cargo": float("nan"), "energy": 1.0},
     {"concept": "reason", "code": "because"},
-    {"predicate": "site-report", "sites": [{"concept": "terminal", "number": 1}]},
+    {"predicate": "site-report", "sites": [{"concept": "terminal", "number": 1}], "marks": []},
+    {"predicate": "site-report", "sites": [], "marks": [Site("AST-001", 0.7, 0.9, 1.5, 40).encode()]},
 ])
 def test_other_contents_are_refused(content):
     with pytest.raises(InvalidContent):
@@ -248,6 +251,84 @@ def test_calls_for_help_that_nobody_accepts_grow_apart(model):
     gaps = np.diff(ticks)
     assert stranded.state == State.STRANDED and len(gaps) >= 3
     assert (np.diff(gaps) >= 0).all() and gaps[0] < 120 and gaps[-1] >= 400
+
+
+# --- signs on the asteroids -------------------------------------------------------------------
+
+
+def choices(model, hauler, times=400):
+    """Where a hauler would go, if it could reach any asteroid."""
+    found = Counter()
+
+    def leave(weight):
+        found[int(model.rng.choice(model.environment.asteroids, p=weight / weight.sum()))] += 1
+        return True
+
+    hauler._leave_for = leave
+    for _ in range(times):
+        hauler.choose_zone()
+    return found
+
+
+def test_a_waiting_hauler_leaves_a_mark_that_those_in_range_read(model):
+    here, there = neighbours(model)
+    waiting = at_an_asteroid(model, "hauler", here, State.LISTENING)
+    other = at_an_asteroid(model, "hauler", there, State.LISTENING)
+    assert model.environment.marks == {here: 0, there: 0}
+    run(model, 11)
+    assert other.marks[here] == 0 and waiting.marks[there] == 0
+    run(model, 200)
+    assert model.environment.marks[here] > 100, "the mark is not renewed"
+
+
+def test_marks_reach_far_ships_with_the_reports(model):
+    here, _ = neighbours(model)
+    hauler = at_an_asteroid(model, "hauler", here, State.LISTENING)
+    name, far = model.engine.scenario.bodies[here].name, int(model.environment.asteroids[-1])
+    for tick in (50, 20):  # older news does not cancel the latest
+        hauler.hear(SiteReport((), (Mark(model.engine.scenario.bodies[far].name, tick), Mark("nowhere", 9))))
+    assert hauler.marks == {here: 0, far: 50}
+    heard = []
+    hauler.in_range = lambda *hulls: ["hauler-9"]
+    hauler.send = lambda performative, receivers, content: heard.append(content)
+    hauler._report()
+    assert heard == [SiteReport((), (Mark(model.engine.scenario.bodies[far].name, 50), Mark(name, 0)))]
+
+
+def test_a_mark_keeps_the_others_away_until_it_evaporates(model):
+    here, there = neighbours(model)
+    hauler = at_an_asteroid(model, "hauler", there, State.LISTENING)
+    hauler.expect_cargo(here, 2.0, 0)
+    free = choices(model, hauler)[here]
+    hauler.learn_mark(here, 0)
+    marked = choices(model, hauler)[here]
+    hauler.marks[here] = -10 * int(hauler.behaviour.news.mark_lifetime)
+    evaporated = choices(model, hauler)[here]
+    assert marked < 0.1 * free and evaporated > 0.9 * free
+
+
+def test_a_hauler_follows_strong_signs_more_often_than_weak_ones(model):
+    here, there = neighbours(model)
+    hauler = at_an_asteroid(model, "hauler", there, State.LISTENING)
+    hauler.threshold = 0.5
+    followed = []
+    for amount in (0.2, 1.0, 2.0):
+        hauler.waiting[here] = (amount, 0)
+        followed.append(choices(model, hauler)[here] / 400)
+    weak, middle, strong = followed
+    assert weak < 0.3 < middle < 0.7 < strong
+
+
+def test_without_marks_and_doubts_haulers_always_follow_the_news(monkeypatch):
+    monkeypatch.setattr("hive_orbit.simulation.model.load_scenario", lambda *a: replace(load_scenario(*a), ships=()))
+    model = HiveOrbit(settings=load_settings("base", {
+        "behaviour.news.marks": False, "behaviour.hauler.follow_threshold": [0.001, 0.001]}))
+    here, there = neighbours(model)
+    hauler = at_an_asteroid(model, "hauler", there, State.LISTENING)
+    run(model, 200)
+    assert not model.environment.marks and not hauler.marks
+    hauler.waiting[here] = (1.0, model.engine.tick)
+    assert choices(model, hauler) == {here: 400}
 
 
 def test_a_long_queue_holds_back_new_ships(model):
