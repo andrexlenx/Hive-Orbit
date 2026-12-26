@@ -285,7 +285,7 @@ def test_marks_reach_far_ships_with_the_reports(model):
     here, _ = neighbours(model)
     hauler = at_an_asteroid(model, "hauler", here, State.LISTENING)
     name, far = model.engine.scenario.bodies[here].name, int(model.environment.asteroids[-1])
-    for tick in (50, 20):  # older news do not cancel the latest
+    for tick in (50, 20):  # older news does not cancel the latest
         hauler.hear(SiteReport((), (Mark(model.engine.scenario.bodies[far].name, tick), Mark("nowhere", 9))))
     assert hauler.marks == {here: 0, far: 50}
     heard = []
